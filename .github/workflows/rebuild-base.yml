@@ -1,0 +1,72 @@
+name: Weekly image rebuild
+
+# Verifies main still builds and passes tests once a week, then rebuilds the
+# container image from the pinned base (docs/spec.md §10). Base image
+# updates arrive as Dependabot PRs that bump the digest in server/Dockerfile;
+# they do not come from this workflow.
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test (Swift)
+    runs-on: ubuntu-latest
+    container: swift:6.4-trixie@sha256:c19ad401b9d3c02fa92251dde56db48af06be2fcb91336eb3a5547f18d8130f1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Build
+        working-directory: server
+        run: swift build
+      - name: Test
+        working-directory: server
+        run: swift test
+
+  rebuild:
+    name: Rebuild and push image
+    runs-on: ubuntu-latest
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Compute image tag
+        id: tag
+        # Same tag format as ci.yml; a pushed tag is never overwritten.
+        # The SHA comes from the checked-out main HEAD, not github.sha, so a
+        # manual dispatch from another ref cannot tag the image with the
+        # wrong commit.
+        run: echo "tag=$(git rev-parse --short=7 HEAD)-$(date -u +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build image without cache and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          no-cache: true
+          pull: true
+          push: true
+          tags: ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+      - name: Write the image digest to the job summary
+        if: steps.build.outputs.digest != ''
+        run: |
+          {
+            echo "## Container image (weekly rebuild)"
+            echo "- Tag: \`ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}\`"
+            echo "- Digest: \`ghcr.io/yaslab/ota-box-api@${{ steps.build.outputs.digest }}\`"
+            echo "Deploys specify the digest, not the tag (docs/spec.md §4)."
+          } >> "$GITHUB_STEP_SUMMARY"

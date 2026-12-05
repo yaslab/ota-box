@@ -1,0 +1,14 @@
+# Swift
+.build/
+.swiftpm/
+
+# Environment / secrets
+.env
+
+# Local data (development)
+data/
+
+# Editors / OS
+.DS_Store
+*.xcodeproj
+xcuserdata/

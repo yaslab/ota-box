@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test (Swift)
+    runs-on: ubuntu-latest
+    # Pinned by digest, same as server/Dockerfile, so CI and the shipped
+    # image never drift apart.
+    container: swift:6.4-trixie@sha256:c19ad401b9d3c02fa92251dde56db48af06be2fcb91336eb3a5547f18d8130f1
+    steps:
+      # v7 is required: this repository uses the SHA-256 object format,
+      # which actions/checkout only supports since v6.0.3.
+      - uses: actions/checkout@v7
+      - name: Build
+        working-directory: server
+        run: swift build
+      - name: Test
+        working-directory: server
+        run: swift test
+
+  image:
+    name: Build container image
+    runs-on: ubuntu-latest
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compute image tag
+        id: tag
+        # Tag format is <commit-sha>-<build datetime UTC, YYYYMMDDHHMM> and a
+        # pushed tag is never overwritten (docs/spec.md §4).
+        run: echo "tag=$(echo '${{ github.sha }}' | cut -c1-7)-$(date -u +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build image (and push on main)
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+      - name: Write the image digest to the job summary
+        # Only when the image was actually pushed; a digest from a PR build
+        # does not exist in GHCR and must not be mistaken for a deploy target.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.build.outputs.digest != ''
+        run: |
+          {
+            echo "## Container image"
+            echo "- Tag: \`ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}\`"
+            echo "- Digest: \`ghcr.io/yaslab/ota-box-api@${{ steps.build.outputs.digest }}\`"
+            echo "Deploys specify the digest, not the tag (docs/spec.md §4)."
+          } >> "$GITHUB_STEP_SUMMARY"
