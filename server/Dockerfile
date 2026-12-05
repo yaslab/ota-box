@@ -1,0 +1,34 @@
+# Build stage: pinned by digest for a reproducible compiler. This stage is
+# not shipped, so it does not need security patches; updates arrive as
+# Dependabot PRs that bump the digest.
+FROM swift:6.4-trixie@sha256:c19ad401b9d3c02fa92251dde56db48af06be2fcb91336eb3a5547f18d8130f1 AS build
+WORKDIR /build
+COPY . .
+# The standard library is linked statically so the runtime image needs no
+# Swift runtime. Linux Swift has no ABI stability guarantee, so a pinned
+# build stage next to an unpinned Swift runtime could drift apart; with a
+# static stdlib that problem disappears.
+RUN swift build -c release --static-swift-stdlib \
+    && cp "$(swift build -c release --show-bin-path)/ota-box" /build/ota-box
+
+# Runtime stage: deliberately not pinned. Every build upgrades the Debian
+# packages, so security patches land quickly (the weekly rebuild runs with
+# no cache, keeping the delay at one week at most). What runs in production
+# is tracked by the built image's digest, not by the base image (ADR-0004).
+# The server runs as a non-root user (uid 10001); the data directory on the
+# host must be owned by this uid (the Ansible app role takes care of it).
+# libstdc++6 is listed explicitly: the binary dynamically links libstdc++
+# and libgcc_s, and they should not depend on the base image's defaults.
+FROM debian:trixie-slim
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata libstdc++6 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid app --no-create-home app
+WORKDIR /app
+COPY --from=build /build/ota-box /app/ota-box
+ENV HOST=0.0.0.0 PORT=8080
+EXPOSE 8080
+USER app
+CMD ["/app/ota-box"]

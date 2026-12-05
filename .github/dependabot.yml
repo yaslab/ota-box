@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: swift
+    directory: /server
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /server
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  # Images referenced from compose files (Mailpit in compose.dev.yaml) are
+  # pinned by digest and updated through Dependabot like everything else
+  # (docs/spec.md §4). The /infra/compose entry lives in the step 1 PR,
+  # which introduces that directory.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly

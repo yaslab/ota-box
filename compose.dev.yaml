@@ -1,0 +1,23 @@
+# Local development stack: API server + a mock SMTP server (Mailpit).
+# Usage: docker compose -f compose.dev.yaml up --build
+services:
+  api:
+    build:
+      context: server
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8080"
+      SMTP_HOST: mail
+      SMTP_PORT: "1025"
+    ports:
+      - "8080:8080"
+    depends_on:
+      - mail
+
+  mail:
+    image: axllent/mailpit:v1.34@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    ports:
+      # Web UI for inspecting captured mail
+      - "8025:8025"
+      # SMTP
+      - "1025:1025"

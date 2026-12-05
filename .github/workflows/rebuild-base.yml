@@ -1,0 +1,88 @@
+name: Weekly image rebuild
+
+# Verifies main still builds and passes tests once a week, then rebuilds the
+# container image with no cache (docs/spec.md §10). The runtime stage is not
+# pinned: the no-cache rebuild is what picks up Debian security updates for
+# it. The build stage stays pinned by digest; its updates arrive as
+# Dependabot PRs that bump the digest in server/Dockerfile.
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test (Swift)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      # Same as ci.yml: tests run inside the Dockerfile build stage.
+      - name: Build the Dockerfile build stage
+        run: docker build --target build -t ota-box-build -f server/Dockerfile server/
+      - name: Test
+        run: docker run --rm ota-box-build swift test
+
+  rebuild:
+    name: Rebuild and push image
+    runs-on: ubuntu-latest
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Compute image tag
+        id: tag
+        # Same tag format as ci.yml; a pushed tag is never overwritten.
+        # The SHA comes from the checked-out main HEAD, not github.sha, so a
+        # manual dispatch from another ref cannot tag the image with the
+        # wrong commit.
+        run: echo "tag=$(git rev-parse --short=7 HEAD)-$(date -u +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Same shape as ci.yml: build, boot the very same image, then push it.
+      # The runtime stage changes the most on this path (no cache), so the
+      # boot check matters here most.
+      - name: Build image without cache
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          no-cache: true
+          pull: true
+          load: true
+          tags: ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+      - name: Boot the built image and check /healthz
+        run: |
+          docker run -d --name smoke -p 8080:8080 ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+          ok=""
+          for i in $(seq 1 30); do
+            if curl -fs http://localhost:8080/healthz; then
+              ok=1
+              break
+            fi
+            sleep 1
+          done
+          docker logs smoke
+          docker rm -f smoke
+          [ -n "$ok" ]
+      - name: Push the verified image and write its digest to the job summary
+        run: |
+          docker push ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }})
+          {
+            echo "## Container image (weekly rebuild)"
+            echo "- Tag: \`ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}\`"
+            echo "- Digest: \`$digest\`"
+            echo "Deploys specify the digest, not the tag (docs/spec.md §4)."
+          } >> "$GITHUB_STEP_SUMMARY"

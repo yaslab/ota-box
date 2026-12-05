@@ -8,10 +8,12 @@
 
 - Swift: `Package.swift` の `swift-tools-version` と、ビルドに使うコンテナイメージのタグ
 - Swift のパッケージ（Hummingbird、sqlite-nio など）: `Package.swift` でメジャーバージョンを指定し、`Package.resolved` をリポジトリに含めて正確なバージョンを固定する
-- コンテナのベースイメージ: Swift の公式イメージの Debian 13 版を使い、Dockerfile でタグとダイジェストを指定する
+- コンテナのベースイメージ: 段階ごとに扱いが違う（ADR-0008 の追記）
+  - ビルド段階: Swift の公式イメージの Debian 13 版を使い、Dockerfile でタグとダイジェストを指定して固定する。更新は Dependabot の PR で取り込む
+  - 実行段階: 素の Debian 13（trixie-slim）を固定せず、ビルドのたびに `apt-get upgrade` でセキュリティ更新を取り込む。標準ライブラリは `--static-swift-stdlib` で静的に組み込むため、実行段階に Swift のランタイムは置かない。「何が動いているか」は、できあがったイメージのダイジェストで追跡する（ADR-0004）
 - ホストの OS: Ansible の初期設定で Debian 13 であることを確かめ、違えば止める
 
-更新は Dependabot の PR で確認してから取り込む（仕様書 セクション10）。Swift のマイナーバージョンや Hummingbird のメジャーバージョンを上げる場合は、PR で動作を確認する。
+固定したものの更新は Dependabot の PR で確認してから取り込む（仕様書 セクション10）。Swift のマイナーバージョンや Hummingbird のメジャーバージョンを上げる場合は、PR で動作を確認する。
 
 ## Caddy の設定（大きなファイルの受け取り）
 
