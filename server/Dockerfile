@@ -17,10 +17,12 @@ RUN swift build -c release --static-swift-stdlib \
 # is tracked by the built image's digest, not by the base image (ADR-0004).
 # The server runs as a non-root user (uid 10001); the data directory on the
 # host must be owned by this uid (the Ansible app role takes care of it).
+# libstdc++6 is listed explicitly: the binary dynamically links libstdc++
+# and libgcc_s, and they should not depend on the base image's defaults.
 FROM debian:trixie-slim
 RUN apt-get update \
     && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata libstdc++6 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --no-create-home app
