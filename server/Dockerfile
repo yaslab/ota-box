@@ -28,6 +28,9 @@ RUN apt-get update \
     && useradd --uid 10001 --gid app --no-create-home app
 WORKDIR /app
 COPY --from=build /build/ota-box /app/ota-box
+# Default data directory (DATA_DIR=./data, relative to WORKDIR). Production
+# compose overrides DATA_DIR=/data and mounts the host volume there.
+RUN mkdir -p /app/data && chown 10001:10001 /app/data
 ENV HOST=0.0.0.0 PORT=8080
 EXPOSE 8080
 USER app
