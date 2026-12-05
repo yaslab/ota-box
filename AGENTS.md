@@ -17,7 +17,7 @@ OTA Box（テストビルドの自前配布サーバー）の開発ガイド。�
 
 設計書は `docs/design/` に置く。種類は次の5つ。
 
-- `api.md`: API設計
+- `api.md`: API設計。OpenAPI で記述する
 - `ui/`: UI設計。1画面につき1つのHTMLファイルで作成する
 - `data-model.md`: テーブル設計
 - `security.md`: セキュリティ設計
