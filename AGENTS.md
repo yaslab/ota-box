@@ -25,6 +25,24 @@ OTA Box（テストビルドの自前配布サーバー）の開発ガイド。�
 
 仕様書と設計書の役割分担: 仕様書には「何を満たすか（要件・制約）」を書き、設計書には「どう実現するか（詳細）」を書く。内容が重なる場合は詳細を設計書に置き、仕様書からは参照する。
 
+## リポジトリ構成
+
+```
+ota-box/
+├── README.md / AGENTS.md / LICENSE
+├── compose.dev.yaml        # ローカル開発用
+├── .env.example            # .env の雛形（実物は置かない）
+├── .gitignore
+├── docs/                   # spec.md、adr/、design/、plan/
+├── server/                 # Swift パッケージ（Hummingbird）。Package.swift、Sources/、Tests/、Dockerfile
+├── infra/
+│   ├── ansible/            # プレイブック、inventory、roles
+│   ├── compose/            # 本番用 docker-compose.yml
+│   └── caddy/              # Caddyfile
+├── scripts/                # 開発・確認用の補助スクリプト
+└── .github/workflows/
+```
+
 ## ルール
 
 - ドキュメントは日本語で書く（README のみ英語）
