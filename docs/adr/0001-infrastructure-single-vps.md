@@ -37,6 +37,7 @@ OTA Box は iOS / Android / Desktop のテストビルドを社内・テスタ�
 
 - **実行形態は Docker とする**: Caddy と APIサーバーは Docker コンテナとして動かし、構成は Docker Compose で管理する。SQLite ファイルとビルド保存ディレクトリはホスト側のボリュームに永続化し、コンテナの作り直しでデータを失わないようにする
 - **初期設定とデプロイは Ansible で行う**: VPS の初期設定（ユーザー、ファイアウォール、Docker の導入等）と、アプリのデプロイ（イメージ取得、Compose の更新、再起動）は Ansible プレイブックとしてコード化し、手作業の手順書運用にはしない
+- **VPS の OS は Debian とする**（2026-12-06に追記）: 軽量で、セキュリティ更新（unattended-upgrades 等）まわりの運用実績が豊富なため
 
 ## 帰結（Consequences）
 
