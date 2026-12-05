@@ -12,14 +12,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
-  # Images referenced from compose files (Mailpit in compose.dev.yaml,
-  # Caddy and the API image in infra/compose) are pinned by digest and
-  # updated through Dependabot like everything else (docs/spec.md §4).
+  # Images referenced from compose files (Mailpit in compose.dev.yaml) are
+  # pinned by digest and updated through Dependabot like everything else
+  # (docs/spec.md §4). The /infra/compose entry lives in the step 1 PR,
+  # which introduces that directory.
   - package-ecosystem: docker-compose
     directory: /
-    schedule:
-      interval: weekly
-  - package-ecosystem: docker-compose
-    directory: /infra/compose
     schedule:
       interval: weekly
