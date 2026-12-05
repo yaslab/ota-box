@@ -25,7 +25,7 @@ jobs:
         run: docker run --rm ota-box-build swift test
 
   image:
-    name: Build container image
+    name: Build, verify and push container image
     runs-on: ubuntu-latest
     needs: test
     permissions:
@@ -45,48 +45,37 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build image (and push on main)
-        id: build
-        uses: docker/build-push-action@v6
-        with:
-          context: server
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          tags: ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
-      - name: Write the image digest to the job summary
-        # Only when the image was actually pushed; a digest from a PR build
-        # does not exist in GHCR and must not be mistaken for a deploy target.
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.build.outputs.digest != ''
-        run: |
-          {
-            echo "## Container image"
-            echo "- Tag: \`ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}\`"
-            echo "- Digest: \`ghcr.io/yaslab/ota-box-api@${{ steps.build.outputs.digest }}\`"
-            echo "Deploys specify the digest, not the tag (docs/spec.md §4)."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  smoke:
-    name: Boot the built image
-    runs-on: ubuntu-latest
-    needs: test
-    steps:
-      - uses: actions/checkout@v7
-      # The runtime stage changes on every build (Debian packages are
-      # upgraded), so verify the shipped image actually starts and serves.
+      # One job builds, boots and pushes the same image: the runtime stage
+      # changes on every build (Debian packages are upgraded), so the image
+      # that is verified must be the image that ships.
       - name: Build the image
         uses: docker/build-push-action@v6
         with:
           context: server
           load: true
-          tags: ota-box:smoke
-      - name: Run the image and check /healthz
+          tags: ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+      - name: Boot the built image and check /healthz
         run: |
-          docker run -d --name smoke -p 8080:8080 -e DATA_DIR=/tmp/data ota-box:smoke
+          docker run -d --name smoke -p 8080:8080 ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+          ok=""
           for i in $(seq 1 30); do
             if curl -fs http://localhost:8080/healthz; then
-              docker rm -f smoke
-              exit 0
+              ok=1
+              break
             fi
             sleep 1
           done
           docker logs smoke
-          exit 1
+          docker rm -f smoke
+          [ -n "$ok" ]
+      - name: Push the verified image and write its digest to the job summary
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          docker push ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }})
+          {
+            echo "## Container image"
+            echo "- Tag: \`ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}\`"
+            echo "- Digest: \`$digest\`"
+            echo "Deploys specify the digest, not the tag (docs/spec.md §4)."
+          } >> "$GITHUB_STEP_SUMMARY"
