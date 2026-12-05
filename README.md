@@ -14,13 +14,17 @@ A self-hosted server for distributing test builds (iOS / Android / Desktop) with
   - [ADR-0002](docs/adr/0002-authentication.md) — Personal accounts with mandatory TOTP; admin-invited registration
   - [ADR-0003](docs/adr/0003-swift-hummingbird.md) — API implemented in Swift with Hummingbird
   - [ADR-0004](docs/adr/0004-deployment-pipeline.md) — Deployment via GitHub Actions → GHCR → Ansible
+  - [ADR-0005](docs/adr/0005-design-documents.md) — Structure and format of design documents
+  - [ADR-0006](docs/adr/0006-adr-addendum.md) — Recording non-overturning changes as ADR addenda
+  - [ADR-0007](docs/adr/0007-mvp-scope.md) — Separating the operations platform from the MVP
+- [Design documents](docs/design/) (Japanese)
 
 ## Tech Stack
 
 - API server: Swift + Hummingbird, SQLite
 - Infrastructure: a single VPS (Debian), Docker / Docker Compose, Caddy (HTTPS)
-- Build & deploy: Ansible, GitHub Actions, GHCR
-- Operations: restic (backups), Loki / Prometheus / Grafana (logs and metrics)
+- Build & deploy: Ansible, GitHub Actions, GHCR (approval-gated deployment with artifact attestation, from phase 1.5)
+- Operations: restic (backups), VictoriaMetrics / VictoriaLogs / Vector / Grafana (logs and metrics, from phase 1.5)
 
 ## Status
 
