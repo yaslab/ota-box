@@ -1,9 +1,10 @@
 name: Weekly image rebuild
 
 # Verifies main still builds and passes tests once a week, then rebuilds the
-# container image from the pinned base (docs/spec.md §10). Base image
-# updates arrive as Dependabot PRs that bump the digest in server/Dockerfile;
-# they do not come from this workflow.
+# container image with no cache (docs/spec.md §10). The runtime stage is not
+# pinned: the no-cache rebuild is what picks up Debian security updates for
+# it. The build stage stays pinned by digest; its updates arrive as
+# Dependabot PRs that bump the digest in server/Dockerfile.
 on:
   schedule:
     - cron: "0 3 * * 1"
@@ -16,17 +17,15 @@ jobs:
   test:
     name: Build and test (Swift)
     runs-on: ubuntu-latest
-    container: swift:6.4-trixie@sha256:c19ad401b9d3c02fa92251dde56db48af06be2fcb91336eb3a5547f18d8130f1
     steps:
       - uses: actions/checkout@v7
         with:
           ref: main
-      - name: Build
-        working-directory: server
-        run: swift build
+      # Same as ci.yml: tests run inside the Dockerfile build stage.
+      - name: Build the Dockerfile build stage
+        run: docker build --target build -t ota-box-build -f server/Dockerfile server/
       - name: Test
-        working-directory: server
-        run: swift test
+        run: docker run --rm ota-box-build swift test
 
   rebuild:
     name: Rebuild and push image
