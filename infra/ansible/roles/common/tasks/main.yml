@@ -14,6 +14,8 @@
       - unattended-upgrades
       - ufw
       - msmtp
+      # The deploy script takes an online backup of the database with it.
+      - sqlite3
       - ca-certificates
       - curl
     state: present
@@ -27,13 +29,17 @@
       APT::Periodic::Update-Package-Lists "1";
       APT::Periodic::Unattended-Upgrade "1";
 
+# apt.conf lists add up across files, so the Debian default patterns in
+# 50unattended-upgrades (which include point-release updates) are cleared
+# first. The security archive's codename is "<release>-security".
 - name: Restrict unattended-upgrades to security updates, reboot at 04:00 if needed
   ansible.builtin.copy:
     dest: /etc/apt/apt.conf.d/52ota-box-unattended-upgrades
     mode: "0644"
     content: |
+      #clear Unattended-Upgrade::Origins-Pattern;
       Unattended-Upgrade::Origins-Pattern {
-          "origin=Debian,codename=${distro_codename},label=Debian-Security";
+          "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
       };
       Unattended-Upgrade::Automatic-Reboot "true";
       Unattended-Upgrade::Automatic-Reboot-Time "04:00";

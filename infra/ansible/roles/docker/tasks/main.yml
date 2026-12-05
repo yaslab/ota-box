@@ -8,13 +8,18 @@
       - gnupg
     state: present
 
+- name: Create the apt keyring directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+# get_url does not download again while dest exists (force defaults to no).
 - name: Add Docker's signing key
   ansible.builtin.get_url:
     url: https://download.docker.com/linux/debian/gpg
     dest: /etc/apt/keyrings/docker.asc
     mode: "0644"
-  args:
-    creates: /etc/apt/keyrings/docker.asc
 
 - name: Add Docker's apt repository
   ansible.builtin.apt_repository:

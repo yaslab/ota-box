@@ -1,52 +1,81 @@
 ---
-# Application layout on the host: directories, compose/Caddy files, .env.
-- name: Create application directories
+# Application layout on the host (docs/design/infrastructure.md "ホスト上の配置").
+- name: Create root-owned directories
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ ota_base_dir }}/{{ item.path }}"
     state: directory
-    mode: "0755"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
   loop:
-    - "{{ ota_base_dir }}"
-    - "{{ ota_base_dir }}/compose"
-    - "{{ ota_base_dir }}/caddy"
+    - { path: "", mode: "0755" }
+    - { path: compose, mode: "0755" }
+    - { path: caddy, mode: "0755" }
+    - { path: caddy/config, mode: "0755" }
+    - { path: state, mode: "0700" }
+    - { path: backups, mode: "0755" }
 
-- name: Create data directories owned by the container user (uid 10001)
+- name: Create directories owned by the container user (uid 10001)
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ ota_base_dir }}/{{ item.path }}"
     state: directory
-    mode: "0755"
     owner: "10001"
     group: "10001"
+    mode: "{{ item.mode }}"
   loop:
-    - "{{ ota_base_dir }}/data"
-    - "{{ ota_base_dir }}/data/db"
-    - "{{ ota_base_dir }}/data/builds"
+    - { path: data, mode: "0755" }
+    - { path: data/db, mode: "0755" }
+    - { path: data/builds, mode: "0755" }
+    - { path: backups/pre-deploy, mode: "0700" }
 
 - name: Install the production compose file
   ansible.builtin.copy:
-    src: ../../../compose/docker-compose.yml
+    src: "{{ playbook_dir }}/../../compose/docker-compose.yml"
     dest: "{{ ota_base_dir }}/compose/docker-compose.yml"
+    owner: root
+    group: root
     mode: "0644"
+  notify: Apply the compose stack
+
+- name: Install the Caddy environment
+  ansible.builtin.template:
+    src: caddy.env.j2
+    dest: "{{ ota_base_dir }}/caddy/caddy.env"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply the compose stack
 
 - name: Install the Caddyfile
   ansible.builtin.copy:
-    src: ../../../caddy/Caddyfile
-    dest: "{{ ota_base_dir }}/caddy/Caddyfile"
+    src: "{{ playbook_dir }}/../../caddy/Caddyfile"
+    dest: "{{ ota_base_dir }}/caddy/config/Caddyfile"
+    owner: root
+    group: root
     mode: "0644"
+  notify: Reload Caddy
+
+- name: Install the deploy script
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../deploy/ota-box-deploy.sh"
+    dest: /usr/local/sbin/ota-box-deploy
+    owner: root
+    group: root
+    mode: "0755"
 
 - name: Check that the env files exist (placed manually, never by this repo)
   ansible.builtin.stat:
-    path: "{{ item }}"
+    path: "{{ ota_base_dir }}/{{ item }}"
   loop:
-    - "{{ ota_base_dir }}/.env"
-    - "{{ ota_base_dir }}/app.env"
+    - .env
+    - app.env
   register: env_files
 
 - name: Warn when an env file is missing
   ansible.builtin.debug:
     msg: >-
-      {{ item.item }} does not exist yet. Create the env files from
-      .env.example in the repository root before running the deploy
-      playbook (.env for the host, app.env for the API container).
+      {{ item.stat.path }} does not exist yet. Create it from .env.example in
+      the repository root (owner root, mode 0600) before running the deploy
+      playbook: .env holds the [host] values, app.env the [app] values.
   loop: "{{ env_files.results }}"
   when: not item.stat.exists

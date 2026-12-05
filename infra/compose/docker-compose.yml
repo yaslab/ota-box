@@ -1,23 +1,33 @@
-# Production stack for the VPS (deployed by Ansible, see infra/ansible).
-# The API image is specified by digest, not by tag (docs/spec.md §4).
-# Ansible passes OTA_DOMAIN and OTA_IMAGE_DIGEST as environment variables;
-# for manual runs use `docker compose --env-file ../.env ...`.
+# Production stack for the VPS, installed by Ansible as
+# /srv/ota-box/compose/docker-compose.yml (docs/design/infrastructure.md).
+#
+# The API image is specified by digest, not by tag (docs/spec.md §4). The
+# digest lives in ./.env next to this file, which Compose reads on its own;
+# only the deploy script (infra/deploy/ota-box-deploy.sh) writes it. So plain
+# `docker compose ...` works on the host, e.g. for admin commands:
+#   cd /srv/ota-box/compose && docker compose exec api /app/ota-box ...
 #
 # Environment variables for the API container live in ../app.env, a separate
-# file from ../.env, so host-only values (GHCR_TOKEN, OTA_IMAGE_DIGEST, ...)
-# never enter the container.
+# file from ../.env, so host-only values (GHCR_TOKEN, ...) never enter the
+# container.
+name: ota-box
+
 services:
   caddy:
     image: caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
     restart: unless-stopped
-    environment:
-      OTA_DOMAIN: ${OTA_DOMAIN:?OTA_DOMAIN is required}
+    mem_limit: 256m
+    env_file:
+      # OTA_DOMAIN, written by Ansible from the inventory.
+      - ../caddy/caddy.env
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     volumes:
-      - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # A directory, not the single file: Ansible replaces files by rename,
+      # which a single-file bind mount would not see.
+      - ../caddy/config:/etc/caddy:ro
       - caddy_data:/data
       - caddy_config:/config
       - caddy_logs:/var/log/caddy
@@ -25,8 +35,9 @@ services:
       - api
 
   api:
-    image: ghcr.io/yaslab/ota-box-api@${OTA_IMAGE_DIGEST:?OTA_IMAGE_DIGEST is required}
+    image: ghcr.io/yaslab/ota-box-api@${OTA_IMAGE_DIGEST:?OTA_IMAGE_DIGEST is required (run the deploy script)}
     restart: unless-stopped
+    mem_limit: 768m
     env_file:
       - ../app.env
     environment:
@@ -34,9 +45,9 @@ services:
       PORT: "8080"
       DATA_DIR: /data
     volumes:
-      # SQLite database and uploaded builds live on a host volume (ADR-0001).
-      # Owned by uid 10001, the user the container runs as.
-      - /srv/ota-box/data:/data
+      # SQLite database and uploaded builds live on a host directory
+      # (ADR-0001), owned by uid 10001, the user the container runs as.
+      - ../data:/data
     expose:
       - "8080"
 

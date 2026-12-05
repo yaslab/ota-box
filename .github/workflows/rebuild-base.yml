@@ -44,7 +44,13 @@ jobs:
         # The SHA comes from the checked-out main HEAD, not github.sha, so a
         # manual dispatch from another ref cannot tag the image with the
         # wrong commit.
-        run: echo "tag=$(git rev-parse --short=7 HEAD)-$(date -u +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+        # The build time also goes into the org.opencontainers.image.created
+        # label (same as ci.yml).
+        run: |
+          now=$(date -u +%s)
+          echo "tag=$(git rev-parse --short=7 HEAD)-$(date -u -d "@$now" +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
@@ -62,6 +68,9 @@ jobs:
           pull: true
           load: true
           tags: ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+          labels: |
+            org.opencontainers.image.created=${{ steps.tag.outputs.created }}
+            org.opencontainers.image.revision=${{ steps.tag.outputs.revision }}
       - name: Boot the built image and check /healthz
         run: |
           docker run -d --name smoke -p 8080:8080 ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}

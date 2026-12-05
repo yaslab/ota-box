@@ -1,0 +1,14 @@
+---
+# Both handlers do nothing until the first deploy has written the image
+# digest to compose/.env; that deploy starts the whole stack.
+- name: Apply the compose stack
+  ansible.builtin.command:
+    cmd: docker compose up -d
+    chdir: "{{ ota_base_dir }}/compose"
+    removes: "{{ ota_base_dir }}/compose/.env"
+
+- name: Reload Caddy
+  ansible.builtin.command:
+    cmd: docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+    chdir: "{{ ota_base_dir }}/compose"
+    removes: "{{ ota_base_dir }}/compose/.env"

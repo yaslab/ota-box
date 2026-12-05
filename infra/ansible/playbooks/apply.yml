@@ -1,0 +1,11 @@
+---
+# 構成の反映 (docs/spec.md §4): applies changes to the compose file, the
+# Caddyfile, the Caddy domain and the deploy script. Third-party image
+# updates (e.g. a new Caddy digest from Dependabot) also go out this way.
+# The API server image is not changed here; use deploy.yml for that.
+#   ansible-playbook playbooks/apply.yml
+- name: Apply the OTA Box configuration
+  hosts: vps
+  become: true
+  roles:
+    - app

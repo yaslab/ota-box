@@ -69,7 +69,7 @@
   - DB: SQLite（ファイル1つ）
   - ビルド実ファイル: ローカルディスク上の専用ディレクトリ
 - 実行形態: Caddy、APIサーバー、監視・ログ基盤（VictoriaMetrics、VictoriaLogs、Vector、node_exporter、Grafana）は Docker コンテナとして動かし、Docker Compose で管理する。SQLite ファイルとビルド保存ディレクトリはホスト側のボリュームに永続化する（ADR-0001）
-- 構築・デプロイ: VPS の初期設定と構成の反映は Ansible プレイブックで行い、手順をコードとしてリポジトリに残す（ADR-0001）。プレイブックは「初期設定」と「構成の反映」の2本に絞り、過度に作り込まない。APIサーバーのイメージの入れ替えは、Ansible が VPS に配置したデプロイスクリプトを GitHub Actions から承認付きで呼び出して行う（ADR-0004。フェーズ1.5で導入し、MVP の間は手元の Ansible から呼び出す。ADR-0007。詳細は以下）
+- 構築・デプロイ: VPS の初期設定と構成の反映は Ansible プレイブックで行い、手順をコードとしてリポジトリに残す（ADR-0001）。プレイブックは「初期設定」と「構成の反映」の2本に絞り、過度に作り込まない（このほかに、デプロイスクリプトを呼び出すだけの薄いプレイブックを置く）。APIサーバーのイメージの入れ替えは、Ansible が VPS に配置したデプロイスクリプトを GitHub Actions から承認付きで呼び出して行う（ADR-0004。フェーズ1.5で導入し、MVP の間は手元の Ansible から呼び出す。ADR-0007。詳細は以下）
 - CI/CD: APIサーバーのコンテナイメージは GitHub Actions でビルドし、GHCR（GitHub Container Registry）に保存する。デプロイは管理者が GitHub 上で承認すると、GitHub Actions が VPS 上のデプロイスクリプトを呼び出し、新しいイメージを取得して Docker Compose で入れ替える（ADR-0004。承認付きのデプロイはフェーズ1.5で導入する。デプロイフローの詳細は以下）
 - メール送信: 招待メールとログイン通知メールを送るため、メール送信手段が別途必要になる。VPS からの直接送信は迷惑メール判定などで到達率が低いため、外部のメール送信サービス（SMTPリレー）経由とする
 - VPSのサイズ: メモリ **2GB程度**を前提とする。VPS上で動かすのは Caddy、APIサーバー、監視・ログ基盤（VictoriaMetrics、VictoriaLogs、Vector、node_exporter、Grafana）。監視・ログ基盤は Prometheus / Loki より省メモリな VictoriaMetrics / VictoriaLogs を使い、合計で 500MB 程度に収める（セクション10「監視・メトリクス」）。各コンテナには Compose でメモリ上限（`mem_limit`）を設定し、監視・ログ基盤の暴走でAPIサーバーが OOM で落ちないようにする
@@ -150,7 +150,7 @@
 - `POST /api/apps/{app_id}/releases` : マルチパートでビルドをアップロード。1リクエストで複数ファイル（デスクトップの各OS向け、AndroidのABI別APK）を受け付け、1つのリリースにまとめる
   - iOS / Android: サーバー側でIPA/APKからメタデータ（bundle_id / package名、バージョン、ビルド番号、アイコン）を自動抽出して登録する。抽出した bundle_id / package名がアプリの登録値と一致しない場合は拒否する
   - iOS: あわせて `embedded.mobileprovision` からプロファイルの種類・有効期限・含まれる端末（UDID）を取り出して記録する（`release_artifacts`、`release_provisioned_devices`）。プロファイルが見つからない、または有効期限切れの IPA は拒否する（インストールできないビルドを配布しないため）
-  - サイズの上限: 1ファイル 2GB、1リクエストの合計 4GB。超えた場合は `413` を返す。上限は設定で変更できるようにする（大きなファイルを受けるための処理方式は設計書 `docs/design/api/api.md`、プロキシ側の設定は `docs/design/infrastructure.md`）
+  - サイズの上限: 1ファイル 2GB、1リクエストの合計 4GB（ここでの GB は 2^30 バイト）。超えた場合は `413` を返す。上限は設定で変更できるようにする（大きなファイルを受けるための処理方式は設計書 `docs/design/api/api.md`、プロキシ側の設定は `docs/design/infrastructure.md`）
   - アップロードが途中で切れた場合、受信途中のファイルは残さない（リリースも作らない）
   - デスクトップ: ファイルからメタデータを自動抽出できないため、バージョンとビルド番号をリクエストのフィールドで必須指定する。各ファイルの種別（macos / windows / linux）も指定する
 - `POST /api/apps`, `PATCH /api/apps/{app_id}` : アプリの登録・変更（名前、プラットフォーム、bundle_id / package名）。アップロードやバージョンチェックの前に、アプリを登録しておく

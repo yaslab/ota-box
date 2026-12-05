@@ -1,6 +1,7 @@
 ---
-# Initial VPS setup: base OS settings, Docker, application directories.
-# Run once per host (idempotent, safe to re-run).
+# 初期設定 (docs/spec.md §4): base OS settings, Docker, and the application
+# layout. Run once per host; idempotent, safe to re-run.
+#   ansible-playbook playbooks/setup.yml
 - name: Set up the OTA Box host
   hosts: vps
   become: true
