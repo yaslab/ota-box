@@ -51,21 +51,38 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build image without cache and push
-        id: build
+      # Same shape as ci.yml: build, boot the very same image, then push it.
+      # The runtime stage changes the most on this path (no cache), so the
+      # boot check matters here most.
+      - name: Build image without cache
         uses: docker/build-push-action@v6
         with:
           context: server
           no-cache: true
           pull: true
-          push: true
+          load: true
           tags: ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
-      - name: Write the image digest to the job summary
-        if: steps.build.outputs.digest != ''
+      - name: Boot the built image and check /healthz
         run: |
+          docker run -d --name smoke -p 8080:8080 ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+          ok=""
+          for i in $(seq 1 30); do
+            if curl -fs http://localhost:8080/healthz; then
+              ok=1
+              break
+            fi
+            sleep 1
+          done
+          docker logs smoke
+          docker rm -f smoke
+          [ -n "$ok" ]
+      - name: Push the verified image and write its digest to the job summary
+        run: |
+          docker push ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }})
           {
             echo "## Container image (weekly rebuild)"
             echo "- Tag: \`ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}\`"
-            echo "- Digest: \`ghcr.io/yaslab/ota-box-api@${{ steps.build.outputs.digest }}\`"
+            echo "- Digest: \`$digest\`"
             echo "Deploys specify the digest, not the tag (docs/spec.md §4)."
           } >> "$GITHUB_STEP_SUMMARY"
