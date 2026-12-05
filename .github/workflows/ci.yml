@@ -12,19 +12,17 @@ jobs:
   test:
     name: Build and test (Swift)
     runs-on: ubuntu-latest
-    # Pinned by digest, same as server/Dockerfile, so CI and the shipped
-    # image never drift apart.
-    container: swift:6.4-trixie@sha256:c19ad401b9d3c02fa92251dde56db48af06be2fcb91336eb3a5547f18d8130f1
     steps:
       # v7 is required: this repository uses the SHA-256 object format,
       # which actions/checkout only supports since v6.0.3.
       - uses: actions/checkout@v7
-      - name: Build
-        working-directory: server
-        run: swift build
+      # Tests run inside the Dockerfile build stage so the base image is
+      # specified in exactly one place (Dependabot does not update images
+      # referenced from workflow files).
+      - name: Build the Dockerfile build stage
+        run: docker build --target build -t ota-box-build -f server/Dockerfile server/
       - name: Test
-        working-directory: server
-        run: swift test
+        run: docker run --rm ota-box-build swift test
 
   image:
     name: Build container image
@@ -65,3 +63,30 @@ jobs:
             echo "- Digest: \`ghcr.io/yaslab/ota-box-api@${{ steps.build.outputs.digest }}\`"
             echo "Deploys specify the digest, not the tag (docs/spec.md §4)."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  smoke:
+    name: Boot the built image
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v7
+      # The runtime stage changes on every build (Debian packages are
+      # upgraded), so verify the shipped image actually starts and serves.
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          load: true
+          tags: ota-box:smoke
+      - name: Run the image and check /healthz
+        run: |
+          docker run -d --name smoke -p 8080:8080 -e DATA_DIR=/tmp/data ota-box:smoke
+          for i in $(seq 1 30); do
+            if curl -fs http://localhost:8080/healthz; then
+              docker rm -f smoke
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs smoke
+          exit 1
