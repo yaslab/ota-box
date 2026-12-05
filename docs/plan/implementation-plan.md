@@ -15,6 +15,7 @@
 
 ### ステップ0: リポジトリと CI の基盤
 
+- 実行環境と言語・ライブラリのバージョンは ADR-0008 に従う（x86_64、Debian 13、Swift 6.4、Hummingbird の最新のメジャーバージョン、sqlite-nio）
 - リポジトリのフォルダ構成は AGENTS.md の「リポジトリ構成」に従う
 - Swift パッケージの雛形（Hummingbird）と Dockerfile を `server/` に置く
 - GitHub Actions でビルドとテストが回り、イメージを GHCR に保存するところまでつなぐ（イメージの入れ替えはステップ1）
@@ -136,7 +137,7 @@ ADR-0007 に基づき、MVP の後に分けて行う。
 
 | 項目 | 確認するタイミング |
 |---|---|
-| `aapt2` が VPS の CPU アーキテクチャで動くか、コンテナへの同梱がライセンス上問題ないか | ステップ4 の前 |
+| `aapt2` が x86_64 のコンテナイメージ（Debian 13）の中で動くか、コンテナへの同梱がライセンス上問題ないか | ステップ4 の前 |
 | swift-asn1 / swift-certificates で `embedded.mobileprovision`（CMS）の解析ができるか | ステップ4 の前（小さな検証コードで先に確かめる） |
 | 独自ドメインと DNS の準備（TLS は Caddy が自動取得する前提） | ステップ1 の前 |
 | SMTP リレーの契約と SPF / DKIM / DMARC の設定 | ステップ3 の前 |
