@@ -8,7 +8,7 @@
 
 - Swift: `Package.swift` の `swift-tools-version` と、ビルドに使うコンテナイメージのタグ
 - Swift のパッケージ（Hummingbird、sqlite-nio など）: `Package.swift` でメジャーバージョンを指定し、`Package.resolved` をリポジトリに含めて正確なバージョンを固定する
-- コンテナのベースイメージ: Dockerfile でタグとダイジェストを指定する
+- コンテナのベースイメージ: Swift の公式イメージの Debian 13 版を使い、Dockerfile でタグとダイジェストを指定する
 - ホストの OS: Ansible の初期設定で Debian 13 であることを確かめ、違えば止める
 
 更新は Dependabot の PR で確認してから取り込む（仕様書 セクション10）。Swift のマイナーバージョンや Hummingbird のメジャーバージョンを上げる場合は、PR で動作を確認する。

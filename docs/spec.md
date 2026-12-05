@@ -61,7 +61,7 @@
 
 - VPS 1台にすべてを同居させる
   - OS: Debian（軽量で、セキュリティ更新まわりの運用実績が豊富なため。2026-12-06に決定）
-  - CPU アーキテクチャ: x86_64（2026-12-05に決定。Debian のリリース、言語とライブラリのバージョンとあわせて `docs/adr/0008-runtime-versions.md` を参照）
+  - CPU アーキテクチャ: x86_64（2026-12-06に決定。Debian のリリース、言語とライブラリのバージョンとあわせて `docs/adr/0008-runtime-versions.md` を参照）
   - リバースプロキシ / TLS: Caddy（Let's Encrypt の証明書を自動取得・更新）
     - Caddy は外部と直接通信する唯一の入口とし、クライアントから届いた `X-Forwarded-For` は信頼しない（`trusted_proxies` を設定しない）。Caddy は接続元のIPアドレスを `X-Forwarded-For` に入れて APIサーバーへ渡す
     - APIサーバーは、Caddy のコンテナからの接続に限って `X-Forwarded-For` を採用し、それ以外の接続では接続元アドレスを使う。レート制限、ログイン通知、監査ログ、インストール記録のIPアドレスはこの方法で求めた値を使う（ヘッダーの偽装でレート制限をすり抜けられないようにする）
@@ -434,7 +434,7 @@ MVP は「認証と配布の本体」を完成させることに絞り、運用�
 
 9. 監視・ログ基盤: **VPS 上の軽量構成（VictoriaMetrics、VictoriaLogs、Vector、node_exporter、Grafana）。ログ・メトリクスは VPS の外に出さない**（2026-12-06に決定。ADR-0001 の追記）
 10. MVP の範囲: **認証と配布の本体に絞り、監視・ログ基盤、承認付きの自動デプロイ、整合性チェックはフェーズ1.5 に分ける**（2026-12-06に決定。ADR: `docs/adr/0007-mvp-scope.md`）
-11. 実行環境とバージョン: **x86_64、Debian 13、Swift 6.4、Hummingbird の最新のメジャーバージョン、SQLite のライブラリは sqlite-nio**（2026-12-05に決定。ADR: `docs/adr/0008-runtime-versions.md`）
+11. 実行環境とバージョン: **x86_64、Debian 13、Swift 6.4、Hummingbird の最新のメジャーバージョン、SQLite のライブラリは sqlite-nio**（2026-12-06に決定。ADR: `docs/adr/0008-runtime-versions.md`）
 
 未決事項:
 
