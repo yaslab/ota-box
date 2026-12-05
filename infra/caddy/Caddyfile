@@ -1,0 +1,35 @@
+# OTA Box reverse proxy. See docs/design/infrastructure.md for the rationale
+# behind the per-route body size limits and timeouts.
+{$OTA_DOMAIN} {
+	encode zstd gzip
+
+	# Upload route: large bodies, long read timeout.
+	@upload {
+		method POST
+		path /api/apps/*/releases
+	}
+	handle @upload {
+		request_body {
+			max_size 4160MB
+		}
+		reverse_proxy api:8080 {
+			timeout 30m
+		}
+	}
+
+	# Everything else: small bodies only.
+	handle {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy api:8080
+	}
+
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 100mb
+			roll_keep 5
+		}
+		format json
+	}
+}

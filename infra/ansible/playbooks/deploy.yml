@@ -1,0 +1,39 @@
+---
+# Deploys (or rolls back) the API server image.
+# Usage:
+#   ansible-playbook playbooks/deploy.yml -e ota_image_digest=sha256:...
+# The digest is printed in the CI job summary (docs/spec.md §4).
+# Rollback is the same command with the previous digest (ADR-0004).
+- name: Deploy OTA Box
+  hosts: vps
+  become: true
+  tasks:
+    - name: Log in to GHCR
+      community.docker.docker_login:
+        registry_url: ghcr.io
+        username: "{{ ghcr_username }}"
+        password: "{{ ghcr_token }}"
+      no_log: true
+
+    - name: Pull the target image and restart the stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ ota_base_dir }}/compose"
+        pull: always
+        state: present
+      environment:
+        OTA_DOMAIN: "{{ ota_domain }}"
+        OTA_IMAGE_DIGEST: "{{ ota_image_digest }}"
+
+    - name: Show running containers
+      ansible.builtin.command: docker compose ps
+      args:
+        chdir: "{{ ota_base_dir }}/compose"
+      environment:
+        OTA_DOMAIN: "{{ ota_domain }}"
+        OTA_IMAGE_DIGEST: "{{ ota_image_digest }}"
+      register: compose_ps
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ compose_ps.stdout_lines }}"

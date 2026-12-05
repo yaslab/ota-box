@@ -1,0 +1,10 @@
+---
+# Initial VPS setup: base OS settings, Docker, application directories.
+# Run once per host (idempotent, safe to re-run).
+- name: Set up the OTA Box host
+  hosts: vps
+  become: true
+  roles:
+    - common
+    - docker
+    - app

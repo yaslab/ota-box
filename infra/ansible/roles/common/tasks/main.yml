@@ -1,0 +1,55 @@
+---
+# Base OS setup. The host must be Debian 13 (ADR-0008); stop otherwise.
+- name: Assert Debian 13
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.os_family == "Debian"
+      - ansible_facts.distribution == "Debian"
+      - ansible_facts.distribution_major_version == "13"
+    fail_msg: "OTA Box hosts must run Debian 13 (ADR-0008). Found {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}."
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name:
+      - unattended-upgrades
+      - ufw
+      - msmtp
+      - ca-certificates
+      - curl
+    state: present
+    update_cache: true
+
+- name: Enable automatic security updates only
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    mode: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+- name: Restrict unattended-upgrades to security updates, reboot at 04:00 if needed
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/52ota-box-unattended-upgrades
+    mode: "0644"
+    content: |
+      Unattended-Upgrade::Origins-Pattern {
+          "origin=Debian,codename=${distro_codename},label=Debian-Security";
+      };
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+
+- name: Firewall - allow SSH and HTTP(S) only
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+  loop:
+    - "22"
+    - "80"
+    - "443"
+
+- name: Firewall - enable with default deny
+  community.general.ufw:
+    state: enabled
+    default: deny
+    direction: incoming
