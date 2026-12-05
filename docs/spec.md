@@ -1,8 +1,8 @@
 # OTA Box — 自前OTA配布サーバー 仕様ドラフト
 
-プロジェクト名: **OTA Box**（2026-12-05に決定）
-作成: 2026-12-05
-目的: Firebase App Distribution / DeployGate 等の外部サービスを使わず、テストビルド（iOS / Android / デスクトップ）を自前で配布するためのサーバー仕様を定める。
+- プロジェクト名: **OTA Box**（2026-12-05に決定）
+- 作成: 2026-12-05
+- 目的: Firebase App Distribution / DeployGate 等の外部サービスを使わず、テストビルド（iOS / Android / デスクトップ）を自前で配布するためのサーバー仕様を定める
 
 ## 1. 前提とスコープ
 
