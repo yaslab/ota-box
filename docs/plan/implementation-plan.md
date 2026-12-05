@@ -15,7 +15,26 @@
 
 ### ステップ0: リポジトリと CI の基盤
 
-- Swift パッケージの雛形（Hummingbird）と Dockerfile を置く
+リポジトリのフォルダ構成は次のとおりとする。
+
+```
+ota-box/
+├── README.md / AGENTS.md / LICENSE
+├── Dockerfile              # APIサーバーのイメージ定義
+├── docker-compose.yml      # ローカル開発用
+├── .env.example            # .env の雛形（実物は置かない）
+├── .gitignore
+├── docs/                   # spec.md、adr/、design/、plan/
+├── server/                 # Swift パッケージ（Hummingbird）。Package.swift、Sources/、Tests/
+├── infra/
+│   ├── ansible/            # プレイブック、inventory、roles
+│   ├── compose/            # 本番用 docker-compose.yml
+│   └── caddy/              # Caddyfile
+├── scripts/                # 開発・確認用の補助スクリプト
+└── .github/workflows/
+```
+
+- Swift パッケージの雛形（Hummingbird）を `server/` に置き、Dockerfile はルートから `server/` をビルドする
 - GitHub Actions でビルドとテストが回り、イメージを GHCR に保存するところまでつなぐ（イメージの入れ替えはステップ1）
 - ベースイメージの週次再ビルド（GitHub Actions のスケジュール実行）と Dependabot の設定を入れる
 - ローカル開発用の Docker Compose（APIサーバー＋モック SMTP）を用意する
