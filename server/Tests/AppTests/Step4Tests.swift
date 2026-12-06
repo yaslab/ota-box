@@ -1541,7 +1541,7 @@ final class Step4MaintenanceTests: XCTestCase {
         _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
-        let buildsDir = (env.dataDir as NSString).appendingPathComponent("builds")
+        let buildsDir = env.config.buildsDir
         let old = "2026-01-01T00:00:00Z"
         let recent = Timestamp.format(Date())
 
@@ -1585,7 +1585,7 @@ final class Step4MaintenanceTests: XCTestCase {
         let env = try await makeStep4Env()
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
-        let buildsDir = (env.dataDir as NSString).appendingPathComponent("builds")
+        let buildsDir = env.config.buildsDir
         let old = "2026-01-01T00:00:00Z"
         let r1 = try await insertRelease(env: env, appID: app.id, version: "1.0", createdAt: old)
         _ = try await insertRelease(env: env, appID: app.id, version: "1.1", createdAt: Timestamp.format(Date()))
