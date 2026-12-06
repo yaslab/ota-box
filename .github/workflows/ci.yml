@@ -9,9 +9,18 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Build and test (Swift)
+  # Test and image build run in one job so the release build of the
+  # Dockerfile build stage is compiled once: the image build below reuses it
+  # from this runner's local Docker build cache. Split into two jobs, the
+  # image job compiled it again from scratch on another runner, and job time
+  # varies up to ~1.8x with the runner it lands on
+  # (docs/notes/github-actions-runner-performance.md).
+  build:
+    name: Build, test, verify and push container image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       # v7 is required: this repository uses the SHA-256 object format,
       # which actions/checkout only supports since v6.0.3.
@@ -23,16 +32,6 @@ jobs:
         run: docker build --target build -t ota-box-build -f server/Dockerfile server/
       - name: Test
         run: docker run --rm ota-box-build swift test
-
-  image:
-    name: Build, verify and push container image
-    runs-on: ubuntu-latest
-    needs: test
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v7
       - name: Compute image tag
         id: tag
         # Tag format is <commit-sha>-<build datetime UTC, YYYYMMDDHHMM> and a
@@ -53,6 +52,10 @@ jobs:
       # One job builds, boots and pushes the same image: the runtime stage
       # changes on every build (Debian packages are upgraded), so the image
       # that is verified must be the image that ships.
+      # No buildx builder is set up, so this uses the default Docker builder
+      # and takes the build stage from the cache of the step above. The
+      # runtime stage is not in that cache (`--target build` skips it), so
+      # its `apt-get upgrade` still runs on every build.
       - name: Build the image
         uses: docker/build-push-action@v7
         with:
