@@ -51,6 +51,11 @@
   - `ProvisionedDevices`: 含まれる端末の UDID 一覧（Ad Hoc の場合）
   - `ProvisionsAllDevices`: `true` なら In-House（端末を限定しない）
   - `DeveloperCertificates`: 署名証明書（DER）。最初の証明書の有効期限（notAfter）を署名証明書の有効期限として記録する。無い場合や読み取れない場合は記録しない（`null`）。CMS の証明書セットにあるのはプロファイルに署名した Apple 側の証明書で開発者の署名証明書ではないため、代わりに使わない
+  - プロファイルの種別は次の順で判定し、配布ページからインストールできる Ad Hoc / In-House だけを受け付ける
+    - `ProvisionsAllDevices` が `true`: In-House として受け付ける
+    - `ProvisionedDevices` が無い、または空: App Store プロファイルとして拒否する（`400`）
+    - `Entitlements` の `get-task-allow` が `true`: Development プロファイルとして拒否する（`400`）
+    - それ以外: Ad Hoc として受け付ける
   - CMS と X.509 の解析には、Apple が公開している Swift のライブラリ（swift-asn1、swift-certificates）を使う想定とする（実装時に確認する）
   - ステップ4での確認結果（2026-12-06）: swift-certificates（1.21.2）の CMS 型（`CMSContentInfo` 等）は内部型（`@usableFromInline`）で、公開 API の `CMS` は署名と検証だけで、カプセル化されたコンテンツ（plist）を取り出す手段がない。そのため CMS の構造自体は SwiftASN1 で直接たどり（DER のノードを歩いて EncapsulatedContentInfo の OCTET STRING を取り出す）、証明書の解析だけ X509 の `Certificate` を使う方式にした。openssl で生成した CMS 署名付き plist のフィクスチャで、ExpirationDate・ProvisionedDevices が読めることを確認済み。署名証明書の有効期限は plist 内の `DeveloperCertificates` だけを情報源とし、無い場合は `null` とする（CMS 側の証明書セットへはフォールバックしない）。DER として読めない場合は、平文で見えている `<plist>…</plist>` の範囲を切り出すフォールバックも用意した
 
