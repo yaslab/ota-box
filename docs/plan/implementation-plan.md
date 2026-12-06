@@ -123,6 +123,7 @@
 ADR-0007 に基づき、MVP の後に分けて行う。
 
 - 監視・ログ基盤: VictoriaMetrics、VictoriaLogs、Vector、node_exporter、Grafana。ダッシュボードとアラート（仕様書セクション10）
+- クライアント IP の信頼判定の見直し: 現在は「API と同じネットワークには Caddy だけがいる」前提で、プライベートアドレスからの接続では X-Forwarded-For を採用している（仕様書セクション4、ステップ3）。Vector などのコンテナを同じネットワークに置くと前提が崩れるため、ネットワークを分けるか、Caddy のアドレスを設定で渡す形に変える
 - 承認付きデプロイ: GitHub Actions の Environment 承認、artifact attestation の付与と検証、`concurrency` の設定（ADR-0004 の追記）
 - 週次の整合性チェック: DB と実ファイルの突き合わせ等
 
