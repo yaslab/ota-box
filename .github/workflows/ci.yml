@@ -11,7 +11,7 @@ permissions:
 jobs:
   # Test and image build run in one job so the release build of the
   # Dockerfile build stage is compiled once: the image build below reuses it
-  # from this runner's local Docker build cache. Split into two jobs, the
+  # from this runner's build cache. Split into two jobs, the
   # image job compiled it again from scratch on another runner, and job time
   # varies up to ~1.8x with the runner it lands on
   # (docs/notes/github-actions-runner-performance.md).
@@ -25,13 +25,37 @@ jobs:
       # v7 is required: this repository uses the SHA-256 object format,
       # which actions/checkout only supports since v6.0.3.
       - uses: actions/checkout@v7
-      # Tests run inside the Dockerfile build stage so the base image is
-      # specified in exactly one place (Dependabot does not update images
-      # referenced from workflow files).
+      # A buildx builder is needed to keep the build cache in the GitHub
+      # Actions cache: the default Docker builder cannot export it. The
+      # steps below all use this one builder, so later steps reuse what
+      # earlier steps built.
+      - uses: docker/setup-buildx-action@v4
+      # Builds the Dockerfile build stage. Its dependency layer (see
+      # server/Dockerfile) comes from the GitHub Actions cache unless
+      # Package.swift, Package.resolved or the vendored C targets changed.
+      # Pull requests can read the cache written by main and by earlier runs
+      # of the same pull request.
+      # Only the build stage goes into this cache, never the runtime stage,
+      # so the runtime stage's `apt-get upgrade` runs on every build.
       - name: Build the Dockerfile build stage
-        run: docker build --target build -t ota-box-build -f server/Dockerfile server/
+        uses: docker/build-push-action@v7
+        with:
+          context: server
+          target: build
+          cache-from: type=gha,scope=build-stage
+          cache-to: type=gha,scope=build-stage
+      # Tests run in the Dockerfile test stage (on top of the build stage) so
+      # the base image is specified in exactly one place (Dependabot does not
+      # update images referenced from workflow files). Running them in the
+      # build instead of `docker run` avoids loading the multi-gigabyte
+      # build-stage image into Docker. no-cache-filters makes the tests run
+      # every time instead of being taken from the cache.
       - name: Test
-        run: docker run --rm ota-box-build swift test
+        uses: docker/build-push-action@v7
+        with:
+          context: server
+          target: test
+          no-cache-filters: test
       - name: Compute image tag
         id: tag
         # Tag format is <commit-sha>-<build datetime UTC, YYYYMMDDHHMM> and a
@@ -52,10 +76,9 @@ jobs:
       # One job builds, boots and pushes the same image: the runtime stage
       # changes on every build (Debian packages are upgraded), so the image
       # that is verified must be the image that ships.
-      # No buildx builder is set up, so this uses the default Docker builder
-      # and takes the build stage from the cache of the step above. The
-      # runtime stage is not in that cache (`--target build` skips it), so
-      # its `apt-get upgrade` still runs on every build.
+      # The build stage comes from the builder's cache of the steps above.
+      # The runtime stage is in no cache, so its `apt-get upgrade` runs on
+      # every build.
       - name: Build the image
         uses: docker/build-push-action@v7
         with:

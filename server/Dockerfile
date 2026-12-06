@@ -3,6 +3,18 @@
 # Dependabot PRs that bump the digest.
 FROM swift:6.4-trixie@sha256:c19ad401b9d3c02fa92251dde56db48af06be2fcb91336eb3a5547f18d8130f1 AS build
 WORKDIR /build
+# Dependencies first, in a layer of their own: it depends only on the
+# manifest, the lock file and the vendored C targets, so a change to the App
+# sources reuses it from the build cache (CI keeps that cache between runs).
+# App and AppTests are stubs here; the real sources replace them below.
+# The flags must match the build below, or the dependencies are rebuilt.
+COPY Package.swift Package.resolved ./
+COPY Sources/CArgon2 Sources/CArgon2
+COPY Sources/CInflate Sources/CInflate
+RUN mkdir -p Sources/App Tests/AppTests \
+    && touch Sources/App/main.swift Tests/AppTests/Stub.swift \
+    && swift build -c release --static-swift-stdlib \
+    && rm -rf Sources/App Tests
 COPY . .
 # The standard library is linked statically so the runtime image needs no
 # Swift runtime. Linux Swift has no ABI stability guarantee, so a pinned
@@ -10,6 +22,12 @@ COPY . .
 # static stdlib that problem disappears.
 RUN swift build -c release --static-swift-stdlib \
     && cp "$(swift build -c release --show-bin-path)/ota-box" /build/ota-box
+
+# Test stage: CI runs the tests by building this target, inside the build
+# stage's image, so the compiler is specified in exactly one place. Building
+# the image (the last stage) does not build this stage.
+FROM build AS test
+RUN swift test
 
 # aapt2 stage: APK metadata extraction uses `aapt2 dump badging`
 # (docs/design/api/api.md). The binary comes from the aapt2 artifact

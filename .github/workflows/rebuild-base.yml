@@ -21,11 +21,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: main
-      # Same as ci.yml: tests run inside the Dockerfile build stage.
-      - name: Build the Dockerfile build stage
-        run: docker build --target build -t ota-box-build -f server/Dockerfile server/
-      - name: Test
-        run: docker run --rm ota-box-build swift test
+      # Same as ci.yml: tests run in the Dockerfile test stage. Unlike ci.yml,
+      # this does not read the GitHub Actions build cache.
+      - name: Build the Dockerfile build stage and test
+        run: docker build --target test -f server/Dockerfile server/
 
   rebuild:
     name: Rebuild and push image
