@@ -36,3 +36,4 @@
 - [argon2-reference-implementation.md](argon2-reference-implementation.md): 同梱している Argon2 のリファレンス実装の出典、公式からの変更点、脆弱性とライセンスの確認
 - [github-actions-runner-performance.md](github-actions-runner-performance.md): 標準ランナーの速さのばらつき（同じビルドで約1.8倍の差）と、CI のジョブを1つにまとめた理由
 - [swiftpm-build-cache.md](swiftpm-build-cache.md): 依存がビルド時間に占める割合と、ビルド結果を Docker の層としてランナーをまたいで使い回したら全部コンパイルし直しになったこと、その原因の推測
+- [redocly-cli-lint.md](redocly-cli-lint.md): Redocly CLI のプリセット（recommended / minimal / spec）ごとの違いと、このリポジトリの openapi.yaml に実行した結果

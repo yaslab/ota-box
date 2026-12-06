@@ -1,6 +1,6 @@
 # インフラ・運用設計
 
-仕様書（`docs/spec.md` セクション4、10）の要件を実現するための詳細を書く。現時点では、バージョンの固定と更新、ホストの構成とデプロイ、大きなファイルの受け取りと SQLite の設定、MVP の最小限の監視だけを書いている。
+仕様書（`docs/spec.md` セクション4、10）の要件を実現するための詳細を書く。現時点では、バージョンの固定と更新、ホストの構成とデプロイ、OpenAPI 定義の検査、大きなファイルの受け取りと SQLite の設定、MVP の最小限の監視だけを書いている。
 
 ## バージョンの固定と更新
 
@@ -87,6 +87,18 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
   - スキーマの互換性の確認（仕様書 セクション4の8）: 互換下限をマイグレーションの管理テーブル（`schema_migrations.min_compatible_version`）に記録するところまではステップ2で実装済み。イメージへのスキーマバージョンのラベル付けと、デプロイスクリプトがそのラベルと管理テーブルの互換下限を比べる確認はステップ7で足す。それまでは確認しない
   - デプロイの失敗の管理者への通知: メール送信を設定するステップ7で足す。それまでは Ansible の実行結果で気づく
   - artifact attestation の検証: フェーズ1.5
+
+## OpenAPI 定義の検査
+
+`docs/design/api/openapi.yaml` が読めることと、設計として抜けがないことを、CI で確かめる（ADR-0010）。
+
+- CI のビルドのジョブで、checkout の直後に `npx --yes @redocly/cli@<バージョン> lint docs/design/api/openapi.yaml` を実行する。設定ファイルは置かず、Redocly CLI の既定（recommended）のルールを使う
+- error があればジョブを失敗させる。warning は表示するだけで失敗させない
+- Redocly CLI のバージョンは `.github/workflows/ci.yml` で固定する。Dependabot は `npx` の引数のバージョンを更新しないため、更新は手動で行い、更新時に lint を手元で実行して error が増えないか確かめる
+- 認証不要のエンドポイント（`/auth/login` など）は、`security: []` を明示する（`security-defined` のルールが、認証の指定がない operation を error にするため）
+- 手元で確かめるには、同じコマンドをリポジトリのルートで実行する（Node.js が必要）
+- 現時点の warning は、`operationId` が無い operation、`info` の `license` が無いこと、4XX レスポンスが無い operation が1つあること、`oneOf` の候補が排他になっていない箇所が1つあることの4種類。直すかどうかは別に決める
+- 各プリセットの違いと確認した結果は `docs/notes/redocly-cli-lint.md` を参照
 
 ## GHCR の掃除
 
