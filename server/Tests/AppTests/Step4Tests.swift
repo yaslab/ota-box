@@ -762,6 +762,17 @@ final class Step4HTTPTests: XCTestCase {
         XCTAssertEqual(pendingAudits.first?.column("c")?.integer, 2)
     }
 
+    func testDeviceCSVQuotedFields() {
+        // A doubled quote inside a quoted field is a literal quote, and
+        // commas inside quotes do not split the field.
+        let csv = "00008101-0000000000000001,,\"iPhone \"\"Pro\"\", Max\",26.0"
+        let rows = DeviceCSV.parse(csv)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertNil(rows.first?.error)
+        XCTAssertEqual(rows.first?.product, "iPhone \"Pro\", Max")
+        XCTAssertEqual(rows.first?.osVersion, "26.0")
+    }
+
     func testDeviceConcurrentRegistration() async throws {
         let env = try await makeStep4Env()
         let userA = try await seedStep4User(env: env, email: "a@example.com")

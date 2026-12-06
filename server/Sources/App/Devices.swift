@@ -238,25 +238,30 @@ enum DeviceCSV {
     }
 
     /// Splits one CSV row, honouring double-quoted fields with commas.
+    /// A doubled quote (`""`) inside a quoted field is a literal quote.
     private static func splitRow(_ line: String) -> [String] {
         var fields: [String] = []
         var current = ""
         var inQuotes = false
-        var iterator = line.makeIterator()
-        while let ch = iterator.next() {
+        var index = line.startIndex
+        while index < line.endIndex {
+            let ch = line[index]
+            let next = line.index(after: index)
             if ch == "\"" {
-                if inQuotes {
-                    // A doubled quote inside a quoted field is a literal quote;
-                    // a single one ends the field. Peek by consuming state simply:
-                    inQuotes = false
+                if inQuotes, next < line.endIndex, line[next] == "\"" {
+                    current.append("\"")
+                    index = line.index(after: next)
                 } else {
-                    inQuotes = true
+                    inQuotes.toggle()
+                    index = next
                 }
             } else if ch == ",", !inQuotes {
                 fields.append(current)
                 current = ""
+                index = next
             } else {
                 current.append(ch)
+                index = next
             }
         }
         fields.append(current)
