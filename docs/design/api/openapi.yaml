@@ -351,6 +351,7 @@ paths:
   /auth/login:
     post:
       tags: [auth]
+      security: []
       summary: 一次認証（メールアドレス＋パスワード）
       description: |
         成功すると TOTP 入力待ちの中間 Cookie（__Host-ota_preauth、5分）を
@@ -450,6 +451,7 @@ paths:
   /auth/activate/{token}:
     post:
       tags: [auth]
+      security: []
       summary: アクティベーション開始（パスワード設定と TOTP 登録の開始）
       description: |
         招待メールのリンクのトークン（有効期限72時間）。パスワードが
@@ -492,6 +494,7 @@ paths:
   /auth/activate/{token}/confirm:
     post:
       tags: [auth]
+      security: []
       summary: アクティベーション確定（TOTP 確認コード）
       description: 確認が取れるとアカウントが有効になり、リカバリーコード10個を一度だけ返す
       parameters:
@@ -533,6 +536,7 @@ paths:
   /auth/password-reset:
     post:
       tags: [auth]
+      security: []
       summary: パスワード再設定の申請
       description: 登録の有無にかかわらず同じ応答を返す。有効なユーザーにだけ再設定リンク（有効期限1時間）をメールで送る
       requestBody:
@@ -558,6 +562,7 @@ paths:
   /auth/password-reset/{token}:
     post:
       tags: [auth]
+      security: []
       summary: パスワード再設定の確定
       description: |
         新しいパスワードと TOTP（またはリカバリーコード）が必須。
@@ -597,6 +602,7 @@ paths:
   /auth/totp-reset/{token}:
     post:
       tags: [auth]
+      security: []
       summary: TOTP 再登録の開始（現在のパスワードが必要）
       description: |
         TOTP リセット後の再登録リンク（有効期限24時間）。現在の
@@ -641,6 +647,7 @@ paths:
   /auth/totp-reset/{token}/confirm:
     post:
       tags: [auth]
+      security: []
       summary: TOTP 再登録の確定
       description: 確認が取れると新しいシークレットが有効になり、リカバリーコード10個を新たに発行して一度だけ返す
       parameters:
