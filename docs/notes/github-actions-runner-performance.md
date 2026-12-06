@@ -1,7 +1,7 @@
 # GitHub Actions の標準ランナーの速さのばらつき
 
 - 確認日: 2026-12-06
-- 関連: `.github/workflows/ci.yml`、`.github/workflows/rebuild-base.yml`
+- 関連: `.github/workflows/ci.yml`、`.github/workflows/rebuild-base.yml`、[swiftpm-build-cache.md](swiftpm-build-cache.md)
 
 ## 要点
 
@@ -39,6 +39,7 @@
 - 以前の `ci.yml` は、テストのジョブ（release ビルド＋debug ビルド）とイメージのジョブ（同じ release ビルドをもう一度）に分かれていた。両方が速い側なら約13.5分、両方が遅い側なら約21分になり、「13分くらいだったのが20分くらいかかる」ように見えていた
 - 対策として、テストとイメージのビルドを1つのジョブにまとめ、イメージのビルドがビルド段階を同じランナーの Docker のキャッシュから使うようにした。release ビルドが1回減り、遅いマシンに当たる機会もジョブ1つ分になる
 - `rebuild-base.yml`（週次）はイメージをキャッシュなしでビルドする方針のため、まとめても release ビルドの回数は減らない。週1回なので今の構成のままにしている
+- 依存のビルド結果をランナーをまたいで使い回す方法も試したが、効果がなかった（[swiftpm-build-cache.md](swiftpm-build-cache.md)）
 
 ## 出典
 
