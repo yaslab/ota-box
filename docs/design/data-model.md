@@ -48,7 +48,7 @@
 | uploaded_by_token_id | INTEGER REFERENCES api_tokens(id) | CI 経由の場合 |
 | status | TEXT NOT NULL | `active` / `disabled` / `deleted`（deleted は実ファイルを保持ポリシーで削除済み。deleted から他の状態には戻さない） |
 | is_protected | INTEGER NOT NULL DEFAULT 0 | 1 なら保持ポリシーの自動削除の対象外 |
-| icon_path | TEXT | そのリリースのビルドから抽出したアイコンの保存先（ビルド保存ディレクトリ内の相対パス）。抽出できなかった場合は NULL。既定アイコンは持たない |
+| icon_path | TEXT | そのリリースのビルドから抽出したアイコンの保存先（ビルド保存ディレクトリ内の相対パス）。抽出できなかった場合は NULL。リリースごとの既定アイコンは DB やビルド保存ディレクトリには持たず、表示・配信時はサーバーに同梱する代替画像を使う |
 | created_at | TEXT NOT NULL | |
 
 索引: `(app_id, created_at)`。
