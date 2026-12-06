@@ -61,6 +61,17 @@ jobs:
           now=$(date -u +%s)
           echo "tag=$(echo '${{ github.sha }}' | cut -c1-7)-$(date -u -d "@$now" +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
           echo "created=$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      - name: Compute schema version for the image label
+        id: schema
+        # The deploy script compares this label with the database
+        # compatibility floor and refuses incompatible switches
+        # (docs/spec.md §4, step 7). Derived from the migrations so it
+        # cannot drift from the code; a Swift test also checks
+        # currentSchemaVersion against allMigrations.
+        run: |
+          version=$(grep -Eo 'Migration\(version: [0-9]+' server/Sources/App/Migrations.swift | grep -Eo '[0-9]+' | sort -n | tail -n 1)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v4
@@ -84,6 +95,7 @@ jobs:
           labels: |
             org.opencontainers.image.created=${{ steps.tag.outputs.created }}
             org.opencontainers.image.revision=${{ github.sha }}
+            io.github.yaslab.ota-box.schema-version=${{ steps.schema.outputs.version }}
       - name: Boot the built image and check /healthz
         run: |
           docker run -d --name smoke -e MASTER_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= -p 8080:8080 ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}

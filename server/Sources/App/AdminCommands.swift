@@ -29,6 +29,7 @@ func runAdminCommand(arguments: [String], config: AppConfig) async -> Int32 {
     }
 
     do {
+        try config.prepareDatabasePath()
         let db = try await Database.open(path: config.databasePath, logger: logger)
         try await db.migrate(logger: logger)
         guard let masterKey = config.masterKeyBase64, !masterKey.isEmpty else {
