@@ -51,6 +51,12 @@ struct NewArtifact: Sendable {
     let provisionedDevices: [String]
 }
 
+enum ReleaseRepositoryError: Error, Equatable {
+    /// The app's platform changed after the upload started, so the
+    /// artifacts being registered no longer belong to that platform.
+    case platformChanged
+}
+
 struct ReleaseRepository: Sendable {
     let db: Database
 
@@ -64,6 +70,7 @@ struct ReleaseRepository: Sendable {
     /// an audit trail.
     func create(
         appID: Int,
+        expectedPlatform: String? = nil,
         version: String,
         buildNumber: String,
         releaseNotes: String?,
@@ -74,6 +81,21 @@ struct ReleaseRepository: Sendable {
         auditRecord: (actor: AuditActor, action: String, ipAddress: String?, detailsJSON: String?)? = nil
     ) async throws -> (release: ReleaseRecord, artifacts: [ArtifactRecord]) {
         try await db.transaction {
+            // The upload flow reads the app before receiving and
+            // extracting the files, which can take a while. If the
+            // platform changed in the meantime (possible only while the
+            // app still had no releases), registering these artifacts
+            // would leave them under the wrong platform, so refuse.
+            // Checked inside the transaction so a platform change cannot
+            // slip between the check and the INSERT.
+            if let expectedPlatform {
+                let appRows = try await db.query(
+                    "SELECT platform FROM apps WHERE id = ?", [.integer(appID)]
+                )
+                guard appRows.first?.column("platform")?.string == expectedPlatform else {
+                    throw ReleaseRepositoryError.platformChanged
+                }
+            }
             let now = Timestamp.now()
             try await db.execute(
                 """

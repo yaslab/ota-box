@@ -269,8 +269,12 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         ) {
             return jsonError(.badRequest, "bad_request", message)
         }
-        let app = try await apps.update(id: id, name: body.name, platform: body.platform, bundleID: body.bundle_id)
-        if let platform = body.platform, app?.platform != platform {
+        guard let app = try await apps.update(
+            id: id, name: body.name, platform: body.platform, bundleID: body.bundle_id
+        ) else {
+            return jsonError(.notFound, "not_found", "アプリが見つかりません")
+        }
+        if let platform = body.platform, app.platform != platform {
             return jsonError(.conflict, "conflict", platformChangeMessage)
         }
         var appChanges: [String: String] = [:]
@@ -284,7 +288,7 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
             targetType: "app", targetId: id, ipAddress: clientIP(request, context: ctx),
             detailsJSON: AuditDetails.json(appChanges)
         )
-        return jsonResponse(AppResponse(app!))
+        return jsonResponse(AppResponse(app))
     }
 
     router.get("api/apps/:id/releases") { request, ctx -> Response in

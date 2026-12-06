@@ -440,6 +440,7 @@ struct UploadService: Sendable {
 
             let (release, artifacts) = try await ReleaseRepository(db: context.db).create(
                 appID: app.id,
+                expectedPlatform: app.platform,
                 version: version,
                 buildNumber: buildNumber,
                 releaseNotes: fields["release_notes"],
@@ -461,6 +462,13 @@ struct UploadService: Sendable {
                 try? FileManager.default.removeItem(atPath: path)
             }
             try? FileManager.default.removeItem(atPath: absoluteReleaseDir)
+            if let repositoryError = error as? ReleaseRepositoryError,
+               repositoryError == .platformChanged {
+                throw HTTPError(
+                    .conflict,
+                    message: "アップロード中にアプリのプラットフォームが変更されたため、リリースを登録できませんでした"
+                )
+            }
             throw error
         }
     }

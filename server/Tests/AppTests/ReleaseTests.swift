@@ -238,6 +238,42 @@ final class ReleaseTests: XCTestCase {
     }
 
 
+    func testReleaseRegistrationRefusesPlatformChangedDuringUpload() async throws {
+        let env = try await makeAppTestEnv()
+        let apps = AppRepository(db: env.db)
+        let appRecord = try await apps.create(
+            name: "App", platform: "ios", bundleID: "com.example.testapp"
+        )
+        // The upload started while the app was iOS; before registration,
+        // the still release-less app was switched to Android.
+        _ = try await apps.update(
+            id: appRecord.id, name: nil, platform: "android",
+            bundleID: .some("com.example.androidapp")
+        )
+
+        do {
+            _ = try await ReleaseRepository(db: env.db).create(
+                appID: appRecord.id, expectedPlatform: "ios",
+                version: "1.0", buildNumber: "1", releaseNotes: nil,
+                uploadedByUserID: nil, uploadedByTokenID: nil, artifacts: []
+            )
+            XCTFail("expected platformChanged")
+        } catch let error as ReleaseRepositoryError {
+            XCTAssertEqual(error, .platformChanged)
+        }
+        let refusedReleases = try await ReleaseRepository(db: env.db).list(appID: appRecord.id)
+        XCTAssertEqual(refusedReleases.count, 0)
+
+        // Registering against the current platform still works.
+        _ = try await ReleaseRepository(db: env.db).create(
+            appID: appRecord.id, expectedPlatform: "android",
+            version: "1.0", buildNumber: "1", releaseNotes: nil,
+            uploadedByUserID: nil, uploadedByTokenID: nil, artifacts: []
+        )
+        let releases = try await ReleaseRepository(db: env.db).list(appID: appRecord.id)
+        XCTAssertEqual(releases.count, 1)
+    }
+
     func testDeletedReleaseStatusCannotChange() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
