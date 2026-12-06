@@ -35,4 +35,4 @@
 - [github-stacked-pr-merge.md](github-stacked-pr-merge.md): スタックした PR のマージ方法（非同期マージの API）と、マージ後の自動リベース
 - [argon2-reference-implementation.md](argon2-reference-implementation.md): 同梱している Argon2 のリファレンス実装の出典、公式からの変更点、脆弱性とライセンスの確認
 - [github-actions-runner-performance.md](github-actions-runner-performance.md): 標準ランナーの速さのばらつき（同じビルドで約1.8倍の差）と、CI のジョブを1つにまとめた理由
-- [swiftpm-build-cache.md](swiftpm-build-cache.md): 依存がビルド時間に占める割合と、ビルド結果をランナーをまたいで使い回すと更新時刻の秒未満が失われて全部コンパイルし直しになること
+- [swiftpm-build-cache.md](swiftpm-build-cache.md): 依存がビルド時間に占める割合と、ビルド結果を Docker の層としてランナーをまたいで使い回したら全部コンパイルし直しになったこと、その原因の推測
