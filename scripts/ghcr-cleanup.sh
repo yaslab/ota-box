@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Deletes old OTA Box API image versions from GHCR (docs/spec.md §10; details
 # in docs/design/infrastructure.md "GHCR の掃除"). Run on the admin's machine
-# with a personal access token (classic) that has delete:packages; GitHub
+# with a personal access token (classic) that has read:packages (to list
+# versions) and delete:packages (to delete them); GitHub
 # Packages does not accept fine-grained tokens. It never goes on the VPS.
 #
 # Never deleted:

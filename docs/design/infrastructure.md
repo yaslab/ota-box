@@ -89,7 +89,7 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 
 ## GHCR の掃除
 
-`scripts/ghcr-cleanup.sh` を管理者が手元で実行する。`delete:packages` のスコープのある classic の個人用アクセストークンが要るため、VPS には置かない（VPS のトークンは読み取り専用）。GitHub Packages は fine-grained の個人用アクセストークンに対応していないため、classic を使う（GitHub Docs「About permissions for GitHub Packages」）。
+`scripts/ghcr-cleanup.sh` を管理者が手元で実行する。`read:packages` と `delete:packages` のスコープのある classic の個人用アクセストークンが要るため（版の一覧を読むのに `read:packages`、消すのに `delete:packages`）、VPS には置かない（VPS のトークンは読み取り専用）。GitHub Packages は fine-grained の個人用アクセストークンに対応していないため、classic を使う（GitHub Docs「About permissions for GitHub Packages」）。
 
 - 消さないもの（仕様書 セクション10）: VPS のデプロイ履歴で結果が `success` の直近5件のダイジェストと、そのうち最新のもの（いま動いているもの）より後に作られた版
 - デプロイ履歴は VPS から取ってきて、ファイルで渡す。履歴に成功したデプロイが1件もない場合や、いま動いているダイジェストが GHCR に見つからない場合は、何も消さずに止まる
