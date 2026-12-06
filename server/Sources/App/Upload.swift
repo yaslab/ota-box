@@ -207,7 +207,7 @@ struct UploadService: Sendable {
         (context.config.dataDir as NSString).appendingPathComponent("builds")
     }
 
-    func handleUpload(request: Request, app: AppRecord, token: APITokenRecord) async throws -> (ReleaseRecord, [ArtifactRecord]) {
+    func handleUpload(request: Request, app: AppRecord, token: APITokenRecord, clientIP: String) async throws -> (ReleaseRecord, [ArtifactRecord]) {
         guard let contentType = request.headers[.contentType],
               let boundary = Self.boundary(fromContentType: contentType)
         else {
@@ -238,7 +238,10 @@ struct UploadService: Sendable {
             throw HTTPError(.badRequest, message: "マルチパートの形式が正しくありません")
         }
 
-        return try await register(app: app, token: token, files: sink.files, fields: sink.fields, tempDir: tempDir)
+        return try await register(
+            app: app, token: token, clientIP: clientIP,
+            files: sink.files, fields: sink.fields, tempDir: tempDir
+        )
     }
 
     // MARK: Validation, extraction, registration
@@ -246,6 +249,7 @@ struct UploadService: Sendable {
     private func register(
         app: AppRecord,
         token: APITokenRecord,
+        clientIP: String,
         files: [ReceivedUploadFile],
         fields: [String: String],
         tempDir: String
@@ -431,6 +435,7 @@ struct UploadService: Sendable {
                 auditRecord: (
                     actor: .apiToken(token.id),
                     action: "release.uploaded",
+                    ipAddress: clientIP,
                     detailsJSON: AuditDetails.json(["version": version, "build_number": buildNumber])
                 )
             )

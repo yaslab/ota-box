@@ -545,9 +545,12 @@ final class Step4HTTPTests: XCTestCase {
         XCTAssertEqual(deviceRows.count, 2)
         // Audit trail.
         let auditRows = try await env.db.query(
-            "SELECT COUNT(*) AS c FROM audit_logs WHERE action = 'release.uploaded'"
+            "SELECT ip_address FROM audit_logs WHERE action = 'release.uploaded'"
         )
-        XCTAssertEqual(auditRows.first?.column("c")?.integer, 1)
+        XCTAssertEqual(auditRows.count, 1)
+        // In-process test requests have no peer address, so the client IP
+        // resolution records "unknown" rather than leaving the column null.
+        XCTAssertEqual(auditRows.first?.column("ip_address")?.string, "unknown")
     }
 
     func testUploadRejectsOversizeAndOutOfScope() async throws {

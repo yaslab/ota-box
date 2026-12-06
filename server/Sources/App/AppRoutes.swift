@@ -392,7 +392,9 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
             return jsonError(.forbidden, "forbidden", "このトークンではこのアプリにアップロードできません")
         }
         let service = UploadService(context: context, logger: logger)
-        let (release, artifacts) = try await service.handleUpload(request: request, app: app, token: token)
+        let (release, artifacts) = try await service.handleUpload(
+            request: request, app: app, token: token, clientIP: clientIP(request, context: ctx)
+        )
         return jsonResponse(ReleaseResponse(release, artifacts: artifacts), status: .created)
     }
 
