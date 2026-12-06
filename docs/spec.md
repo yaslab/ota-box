@@ -239,7 +239,7 @@ CSRF対策:
 
 - `GET /i/{download_token}/manifest.plist` : manifestを生成して返す。中のIPA・アイコンのURLにも同じ `download_token` を使う。`display-image` と `full-size-image` には、対象リリースにアイコンが無い場合も省略せず、代替画像を返す `icon.png` のURLを入れる
 - `GET /i/{download_token}/app.ipa` : IPA本体
-- `GET /i/{download_token}/icon.png` : 対象リリースのアイコン（manifestの画像アセット用）。対象リリースからアイコンを抽出できなかった場合は、404にせず代替画像を返す。デスクトップなど、そもそもアイコンを抽出できないリリースでも同じ扱いとする。ただしこの経路は iOS の itms-services 用であり、デスクトップのリリースが対象になることは今の仕様ではない。iOS で実際に代替画像になるのは、アイコンがアセットカタログの中にしか無く抽出できなかった IPA の場合である
+- `GET /i/{download_token}/icon.png` : 対象リリースのアイコン（manifestの画像アセット用）。対象リリースからアイコンを抽出できなかった場合は、404にせず代替画像を返す。デスクトップなど、そもそもアイコンを抽出できないリリースでも同じ扱いとする。ただしこの経路は iOS の itms-services 用であり、デスクトップのリリースが対象になることは今の仕様ではない。iOS で代替画像になるのは、アイコンを抽出できなかった IPA の場合である（たとえばアイコンがアセットカタログの中にしか無い場合）
 
 ダウンロードトークン（`download_token`）:
 
