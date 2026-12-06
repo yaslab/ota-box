@@ -5,7 +5,7 @@
 ## 共通の約束
 
 - 主キーは `id INTEGER PRIMARY KEY AUTOINCREMENT` とする
-- 日時は UTC の ISO 8601 文字列（`TEXT`）で保存する。作成・更新を表す列は `created_at`、必要に応じて `updated_at`
+- 日時は UTC の ISO 8601 文字列（`TEXT`）で保存する。形式は `YYYY-MM-DDTHH:MM:SSZ`（小数秒なし、`Z` 表記）に固定し、整形と解析は `Timestamp` に集約する。文字列比較で前後を判定するため、形式の揺れを持ち込まない。作成・更新を表す列は `created_at`、必要に応じて `updated_at`
 - 真偽値は `INTEGER`（0 / 1）で保存する
 - 列挙値（ステータス等）は `TEXT` で保存し、取りうる値を各テーブルの備考に書く。DB 側にも `CHECK` 制約を付ける
 - 外部キーには `REFERENCES` を付け、`PRAGMA foreign_keys=ON` で有効にする。削除の伝播は原則として付けず、削除はステータス変更で表す

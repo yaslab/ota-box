@@ -14,6 +14,7 @@ enum Timestamp {
         ISO8601DateFormatter().date(from: string)
     }
 
+    /// The current time as a formatted timestamp string (not a `Date`).
     static func now() -> String {
         format(Date())
     }
