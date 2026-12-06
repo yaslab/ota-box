@@ -35,6 +35,13 @@ struct AppRepository: Sendable {
         return rows.map(Self.record(from:))
     }
 
+    func hasReleases(appID: Int) async throws -> Bool {
+        let rows = try await db.query(
+            "SELECT COUNT(*) AS c FROM releases WHERE app_id = ?", [.integer(appID)]
+        )
+        return Int(rows.first?.column("c")?.integer ?? 0) > 0
+    }
+
     func update(id: Int, name: String?, platform: String?, bundleID: String??) async throws -> AppRecord? {
         var sets: [String] = []
         var binds: [SQLiteData] = []
@@ -53,7 +60,19 @@ struct AppRepository: Sendable {
         sets.append("updated_at = ?")
         binds.append(.text(Timestamp.now()))
         binds.append(.integer(id))
-        try await db.execute("UPDATE apps SET \(sets.joined(separator: ", ")) WHERE id = ?", binds)
+        // An app with releases cannot change platform (docs/spec.md
+        // §6.1). Checked in the statement itself, so a release uploaded
+        // between the route's check and this UPDATE is not left under a
+        // different platform either; the caller sees the unchanged
+        // platform in the returned record.
+        var guardPlatformChange = ""
+        if let platform {
+            guardPlatformChange = " AND (platform = ? OR NOT EXISTS (SELECT 1 FROM releases WHERE app_id = apps.id))"
+            binds.append(.text(platform))
+        }
+        try await db.execute(
+            "UPDATE apps SET \(sets.joined(separator: ", ")) WHERE id = ?\(guardPlatformChange)", binds
+        )
         return try await findByID(id)
     }
 

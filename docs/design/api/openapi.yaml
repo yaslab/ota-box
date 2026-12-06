@@ -159,6 +159,7 @@ components:
         platform:
           type: string
           enum: [ios, android, desktop]
+          description: リリースが1件でもあるアプリでは、現在の値と異なるプラットフォームへの変更を 409 で拒否する
         bundle_id:
           type: [string, "null"]
           description: |
@@ -1208,6 +1209,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/apps/{id}/releases:
     get:
       tags: [admin]
