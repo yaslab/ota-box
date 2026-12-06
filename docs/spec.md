@@ -27,7 +27,7 @@
 - 両URLとも **ログイン・Cookie・同意画面リダイレクトなしで直接ファイルが返る** こと。iOSはブラウザセッションではないため、認証付きURLではインストールできない（＝配布ファイルは実質「URLを知る者は取得可能」になる。対策はセクション8）
 - MIMEタイプ: `.plist` → `text/xml`（または `application/xml`）、`.ipa` → `application/octet-stream`
 - manifest.plist の構造（サーバーがリリースごとに動的生成する）
-  - `items[0].assets`: `software-package`（IPAのURL、必須）、`display-image`（57×57、任意）、`full-size-image`（512×512、任意）
+  - `items[0].assets`: `software-package`（IPAのURL、必須）、`display-image`（57×57）、`full-size-image`（512×512）。画像アセットはどちらにも同じ `icon.png` のURLを入れ、57×57 は目安とする（iOS が縮小して表示する）。対象リリースからアイコンを抽出できなかった場合も画像アセットは省略せず、代替画像のURLを入れる
   - `items[0].metadata`: `bundle-identifier`、`bundle-version`、`kind = software`、`title`
 - itms-services リンクの形式: `itms-services://?action=download-manifest&url=<manifestのURLを全体URLエンコード>`
   - manifest URL自体にクエリ文字列（署名付きURL等）が含まれる場合は、全体をパーセントエンコードしないと途中で切れる
@@ -123,7 +123,7 @@
 ## 5. データモデル
 
 - `apps`: id、名前、プラットフォーム（ios/android/desktop）、bundle_id / package名
-- `releases`: id、app_id、バージョン、ビルド番号、リリースノート、アップロード者、日時、ステータス（有効 / 無効 / 削除済み。削除済みはファイル本体を保持ポリシーで削除したもの）、保護フラグ（保持ポリシーによる自動削除の対象外。セクション10）、そのリリースのビルドから抽出したアイコン（抽出できなかった場合は無し。既定アイコンは持たず、別のリリースのアイコンで代用しない）
+- `releases`: id、app_id、バージョン、ビルド番号、リリースノート、アップロード者、日時、ステータス（有効 / 無効 / 削除済み。削除済みはファイル本体を保持ポリシーで削除したもの）、保護フラグ（保持ポリシーによる自動削除の対象外。セクション10）、そのリリースのビルドから抽出したアイコン（抽出できなかった場合は無し。リリースごとの既定アイコンは DB やビルド保存ディレクトリには持たず、表示・配信時はサーバーに同梱する代替画像を使う。別のリリースのアイコンで代用しない）
 - `release_artifacts`: id、release_id、種別（ios-ipa / android-apk / macos / windows / linux）、対象ABI（Androidのsplit APK用。universalなら空）、ファイル名、ファイルの保存先、サイズ、SHA-256、Content-Type。1リリースに複数のファイルを持てるようにする（デスクトップは mac / win / linux の3つ、Android は ABI 別の split APK を持ち得るため）。iOS / universal APK では1リリース1ファイルになる
   - iOS の場合は、IPA に含まれるプロビジョニングプロファイル（`embedded.mobileprovision`）から取り出した情報も持つ: プロファイルの種類（Ad Hoc / In-House）、プロファイルの有効期限、署名証明書の有効期限
 - `release_provisioned_devices`: release_artifact_id、UDID。iOS の Ad Hoc ビルドに含まれる端末（プロファイルの `ProvisionedDevices`）の一覧。In-House ビルドは端末を限定しないため持たない
@@ -237,9 +237,9 @@ CSRF対策:
 
 セッション不要（iOSの itms-services 用。署名付きダウンロードトークンで認可）:
 
-- `GET /i/{download_token}/manifest.plist` : manifestを生成して返す。中のIPA・アイコンのURLにも同じ `download_token` を使う
+- `GET /i/{download_token}/manifest.plist` : manifestを生成して返す。中のIPA・アイコンのURLにも同じ `download_token` を使う。`display-image` と `full-size-image` には、対象リリースにアイコンが無い場合も省略せず、代替画像を返す `icon.png` のURLを入れる
 - `GET /i/{download_token}/app.ipa` : IPA本体
-- `GET /i/{download_token}/icon.png` : 対象リリースのアイコン（manifestの画像アセット用）
+- `GET /i/{download_token}/icon.png` : 対象リリースのアイコン（manifestの画像アセット用）。対象リリースからアイコンを抽出できなかった場合は、404にせず代替画像を返す。デスクトップなど、そもそもアイコンを抽出できないリリースでも同じ扱いとする。ただしこの経路は iOS の itms-services 用であり、デスクトップのリリースが対象になることは今の仕様ではない。iOS で代替画像になるのは、アイコンを抽出できなかった IPA の場合である（たとえばアイコンがアセットカタログの中にしか無い場合）
 
 ダウンロードトークン（`download_token`）:
 
