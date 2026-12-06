@@ -26,19 +26,27 @@ struct LogMailTransport: MailTransport {
 /// Why a stored mail body could not be decrypted. The distinction decides
 /// what the sender does with the mail (see `MailSender.drainOnce`).
 enum MailDecryptionFailure: Sendable {
-    /// The master key for the ciphertext's generation is not configured,
-    /// e.g. MASTER_KEY_PREVIOUS was forgotten while a rotation was in
-    /// flight. This is a configuration mistake, not bad data: once the
-    /// configuration is fixed the mail can be delivered, so the mail is
-    /// retried like a delivery failure instead of being failed at once.
-    case missingKeyGeneration(String)
-    /// The stored body is malformed or fails authentication (corrupt data,
-    /// wrong key). Retrying can never fix this.
+    /// The configured keys do not open the ciphertext, while the stored
+    /// value itself is well-formed. This covers the key for the
+    /// ciphertext's generation not being configured (e.g.
+    /// MASTER_KEY_PREVIOUS was forgotten while a rotation was in flight)
+    /// and AES-GCM authentication failing, which a wrong key — a mistyped
+    /// previous key, or the generation numbers of the old and new keys
+    /// swapped — causes just as well as corrupt data; the two cannot be
+    /// told apart. These are configuration mistakes, not proven bad data:
+    /// once the configuration is fixed the mail can be delivered, so the
+    /// mail is retried like a delivery failure instead of being failed at
+    /// once. The usual 24-hour retry limit still applies, so the body is
+    /// guaranteed to be erased eventually.
+    case keyMismatch(String)
+    /// The stored body is malformed: its header is unreadable, or it is
+    /// too short to hold a sealed box. No configuration change can fix
+    /// this, so the mail is failed at once.
     case corrupt(String)
 
     var message: String {
         switch self {
-        case .missingKeyGeneration(let message), .corrupt(let message):
+        case .keyMismatch(let message), .corrupt(let message):
             return message
         }
     }
@@ -108,9 +116,10 @@ struct EmailOutboxRepository: Sendable {
                 decryptionFailure = nil
             } catch let error as KeyError {
                 mail = nil
-                if case .unknownGeneration = error {
-                    decryptionFailure = .missingKeyGeneration(String(describing: error))
-                } else {
+                switch error {
+                case .unknownGeneration, .authenticationFailed:
+                    decryptionFailure = .keyMismatch(String(describing: error))
+                default:
                     decryptionFailure = .corrupt(String(describing: error))
                 }
             } catch {
@@ -155,7 +164,7 @@ struct EmailOutboxRepository: Sendable {
     }
 
     /// Permanently fails a mail and erases its encrypted body. Used when
-    /// delivery can never succeed, e.g. the body cannot be decrypted.
+    /// delivery can never succeed, e.g. the stored body is malformed.
     func markFailed(id: Int, attempts: Int, error: String) async throws {
         try await db.execute(
             "UPDATE email_outbox SET status = 'failed', attempts = ?, last_error = ?, body_encrypted = NULL WHERE id = ?",
@@ -187,16 +196,17 @@ struct MailSender: Sendable {
         for mail in due {
             guard let outgoing = mail.mail else {
                 let message = mail.decryptionFailure?.message ?? "unknown error"
-                if case .missingKeyGeneration = mail.decryptionFailure {
-                    // The key for this mail's generation is not configured
-                    // (a rotation mistake, e.g. MASTER_KEY_PREVIOUS left
-                    // unset). Retry like a delivery failure, keeping the
-                    // body: once the configuration is fixed the mail goes
-                    // out, and only the usual 24-hour limit fails it.
+                if case .keyMismatch = mail.decryptionFailure {
+                    // The configured keys do not open this mail (a rotation
+                    // mistake: the previous key left unset, a wrong value,
+                    // or swapped generation numbers). Retry like a delivery
+                    // failure, keeping the body: once the configuration is
+                    // fixed the mail goes out, and only the usual 24-hour
+                    // limit fails it.
                     logger.warning("Mail body cannot be decrypted yet (id=\(mail.id)): \(message)")
                     try? await outbox.markAttemptFailed(mail, error: "body decryption failed: \(message)")
                 } else {
-                    // Corrupt body: retrying can never fix this. Fail the
+                    // Malformed body: retrying can never fix this. Fail the
                     // mail (erasing the body) and keep draining the rest.
                     logger.error("Mail body cannot be decrypted (id=\(mail.id)): \(message)")
                     try? await outbox.markFailed(

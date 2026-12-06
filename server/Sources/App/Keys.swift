@@ -8,6 +8,11 @@ enum KeyError: Error {
     case invalidMasterKey
     case unknownGeneration(Int)
     case malformedCiphertext
+    /// The ciphertext is well-formed but AES-GCM authentication failed.
+    /// A wrong key (a mistyped previous master key, generation numbers
+    /// swapped between the old and new keys) causes this just as well as
+    /// corrupt data does; the two cannot be told apart.
+    case authenticationFailed
 }
 
 /// Derives per-purpose keys from master keys with HKDF (docs/spec.md §6.2).
@@ -125,12 +130,26 @@ struct KeyStore: Sendable {
     }
 
     /// Decrypts a value produced by `encrypt`, using the generation recorded
-    /// in its header.
+    /// in its header. The failure cases stay distinguishable for callers:
+    /// `malformedCiphertext` when the stored value cannot even be read as
+    /// a ciphertext (bad header, or too short to hold a sealed box),
+    /// `unknownGeneration` when no key for its generation is configured,
+    /// and `authenticationFailed` when the key does not open it.
     func decrypt(_ stored: Data, for purpose: Purpose) throws -> Data {
         let generation = try Self.generation(of: stored)
         let combined = stored.dropFirst(Self.headerByteCount)
-        let box = try AES.GCM.SealedBox(combined: Data(combined))
-        return try AES.GCM.open(box, using: deriveKey(for: purpose, generation: generation))
+        let box: AES.GCM.SealedBox
+        do {
+            box = try AES.GCM.SealedBox(combined: Data(combined))
+        } catch {
+            throw KeyError.malformedCiphertext
+        }
+        let key = try deriveKey(for: purpose, generation: generation)
+        do {
+            return try AES.GCM.open(box, using: key)
+        } catch {
+            throw KeyError.authenticationFailed
+        }
     }
 
     /// The master key generation a stored ciphertext was created with.

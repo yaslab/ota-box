@@ -276,15 +276,16 @@ final class FoundationTests: XCTestCase {
         let outbox = EmailOutboxRepository(db: db, keys: keys)
         try await outbox.enqueue(recipient: "a@example.com", kind: "other", subject: "Hi", body: "body")
 
-        // Flip a byte at the end of the stored ciphertext: the format header
-        // stays valid, but the AES-GCM tag no longer matches. Retrying can
-        // never fix this, so the mail is failed at once and its body erased.
+        // Truncate the stored ciphertext: the format header stays valid,
+        // but what follows is too short to hold a sealed box. The stored
+        // value is malformed — no configuration change can fix it — so the
+        // mail is failed at once and its body erased.
         let rows = try await db.query("SELECT body_encrypted FROM email_outbox")
-        var stored = try XCTUnwrap(rows.first?.column("body_encrypted")?.blob.map { Data($0.readableBytesView) })
-        stored[stored.count - 1] ^= 0xFF
+        let stored = try XCTUnwrap(rows.first?.column("body_encrypted")?.blob.map { Data($0.readableBytesView) })
+        let truncated = [UInt8](stored.prefix(KeyStore.headerByteCount + 4))
         try await db.execute(
             "UPDATE email_outbox SET body_encrypted = ?",
-            [.blob(ByteBuffer(bytes: [UInt8](stored)))]
+            [.blob(ByteBuffer(bytes: truncated))]
         )
 
         let collector = CollectingTransport()
@@ -297,6 +298,55 @@ final class FoundationTests: XCTestCase {
         XCTAssertEqual(pendingCount, 0)
         let failedRows = try await db.query("SELECT body_encrypted FROM email_outbox WHERE status = 'failed'")
         XCTAssertTrue(failedRows.first?.column("body_encrypted")?.isNull ?? false)
+
+        try await db.close()
+    }
+
+    func testOutboxRetriesMailWhenAuthenticationFails() async throws {
+        let logger = Logger(label: "test")
+        let db = try await Database.openInMemory(logger: logger)
+        try await db.migrate(logger: logger)
+        let keys = try makeKeyStore()
+        let outbox = EmailOutboxRepository(db: db, keys: keys)
+        try await outbox.enqueue(recipient: "a@example.com", kind: "other", subject: "Hi", body: "body")
+
+        // Flip a byte at the end of the stored ciphertext: the format
+        // header stays valid, but the AES-GCM tag no longer matches. A
+        // wrong key (a mistyped previous key, swapped generation numbers)
+        // produces exactly this failure, and it cannot be told apart from
+        // corrupt data, so the mail is retried — not failed — and its
+        // body kept.
+        let rows = try await db.query("SELECT body_encrypted FROM email_outbox")
+        let original = try XCTUnwrap(rows.first?.column("body_encrypted")?.blob.map { Data($0.readableBytesView) })
+        var tampered = original
+        tampered[tampered.count - 1] ^= 0xFF
+        try await db.execute(
+            "UPDATE email_outbox SET body_encrypted = ?",
+            [.blob(ByteBuffer(bytes: [UInt8](tampered)))]
+        )
+
+        let collector = CollectingTransport()
+        let sender = MailSender(outbox: outbox, transport: collector, logger: logger)
+        await sender.drainOnce()
+
+        let afterRetry = try await db.query("SELECT status, attempts, body_encrypted FROM email_outbox")
+        XCTAssertEqual(afterRetry.first?.column("status")?.string, "pending")
+        XCTAssertEqual(afterRetry.first?.column("attempts")?.integer, 1)
+        XCTAssertFalse(afterRetry.first?.column("body_encrypted")?.isNull ?? true)
+        let sentWhileBroken = await collector.sent
+        XCTAssertTrue(sentWhileBroken.isEmpty)
+
+        // With intact data restored (the configuration fixed) and the
+        // retry due, the same mail is delivered.
+        try await db.execute(
+            "UPDATE email_outbox SET body_encrypted = ?, next_attempt_at = '2000-01-01T00:00:00Z'",
+            [.blob(ByteBuffer(bytes: [UInt8](original)))]
+        )
+        await sender.drainOnce()
+        let sentMails = await collector.sent
+        XCTAssertEqual(sentMails.map(\.recipient), ["a@example.com"])
+        let sentCount = try await outbox.count(status: "sent")
+        XCTAssertEqual(sentCount, 1)
 
         try await db.close()
     }
