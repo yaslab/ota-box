@@ -45,8 +45,8 @@ struct OneTimeTokenRepository: Sendable {
                     .integer(userID),
                     .text(kind),
                     .text(CryptoHelpers.sha256Hex(raw)),
-                    .text(SessionRepository.format(now.addingTimeInterval(Self.lifetime(kind: kind)))),
-                    .text(SessionRepository.format(now)),
+                    .text(Timestamp.format(now.addingTimeInterval(Self.lifetime(kind: kind)))),
+                    .text(Timestamp.format(now)),
                 ]
             )
         }
@@ -61,7 +61,7 @@ struct OneTimeTokenRepository: Sendable {
         )
         guard let row = rows.first,
               row.column("used_at")?.isNull ?? false,
-              let expires = SessionRepository.parse(row.column("expires_at")?.string ?? ""),
+              let expires = Timestamp.parse(row.column("expires_at")?.string ?? ""),
               expires > now
         else { return nil }
         return OneTimeTokenRecord(
@@ -76,7 +76,7 @@ struct OneTimeTokenRepository: Sendable {
     func markUsed(id: Int) async throws {
         try await db.execute(
             "UPDATE one_time_tokens SET used_at = ? WHERE id = ?",
-            [.text(nowISO8601()), .integer(id)]
+            [.text(Timestamp.now()), .integer(id)]
         )
     }
 

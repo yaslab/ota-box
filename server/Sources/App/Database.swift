@@ -153,7 +153,3 @@ actor Database {
     }
 }
 
-/// Current time as an ISO 8601 UTC string, the storage format for all timestamps.
-func nowISO8601() -> String {
-    ISO8601DateFormatter().string(from: Date())
-}

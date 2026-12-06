@@ -302,8 +302,8 @@ struct UploadService: Sendable {
                 kind: "ios-ipa", abi: nil, fileName: file.filename, storagePath: "",
                 size: file.size, sha256: file.sha256, contentType: "application/octet-stream",
                 profileType: metadata.profile.type,
-                profileExpiresAt: SessionRepository.format(metadata.profile.expiresAt),
-                signingCertExpiresAt: metadata.profile.signingCertExpiresAt.map(SessionRepository.format),
+                profileExpiresAt: Timestamp.format(metadata.profile.expiresAt),
+                signingCertExpiresAt: metadata.profile.signingCertExpiresAt.map(Timestamp.format),
                 provisionedDevices: metadata.profile.provisionedDevices
             ))
         case "android":

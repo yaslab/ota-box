@@ -45,7 +45,7 @@ struct SessionRepository: Sendable {
             ? min(Self.idleLifetime(role: role), Self.absoluteLifetime(role: role))
             : Self.preAuthLifetime
         let expires = now.addingTimeInterval(lifetime)
-        let nowString = Self.format(now)
+        let nowString = Timestamp.format(now)
         try await db.execute(
             """
             INSERT INTO sessions (user_id, session_id_hash, csrf_token, created_at, last_accessed_at, expires_at, ip_address, user_agent, totp_verified)
@@ -57,7 +57,7 @@ struct SessionRepository: Sendable {
                 .text(csrf),
                 .text(nowString),
                 .text(nowString),
-                .text(Self.format(expires)),
+                .text(Timestamp.format(expires)),
                 ipAddress.map(SQLiteData.text) ?? .null,
                 userAgent.map(SQLiteData.text) ?? .null,
                 .integer(totpVerified ? 1 : 0),
@@ -97,7 +97,7 @@ struct SessionRepository: Sendable {
             }
             try await db.execute(
                 "UPDATE sessions SET last_accessed_at = ?, expires_at = ? WHERE id = ?",
-                [.text(Self.format(now)), .text(Self.format(newExpiry)), .integer(record.id)]
+                [.text(Timestamp.format(now)), .text(Timestamp.format(newExpiry)), .integer(record.id)]
             )
             record = SessionRecord(
                 id: record.id, userID: record.userID, createdAt: record.createdAt,
@@ -140,18 +140,10 @@ struct SessionRepository: Sendable {
         try await db.execute("DELETE FROM sessions WHERE user_id = ? AND id != ?", [.integer(userID), .integer(keepID)])
     }
 
-    static func format(_ date: Date) -> String {
-        ISO8601DateFormatter().string(from: date)
-    }
-
-    static func parse(_ string: String) -> Date? {
-        ISO8601DateFormatter().date(from: string)
-    }
-
     static func record(from row: SQLiteRow) -> SessionRecord? {
-        guard let created = parse(row.column("created_at")?.string ?? ""),
-              let last = parse(row.column("last_accessed_at")?.string ?? ""),
-              let expires = parse(row.column("expires_at")?.string ?? "")
+        guard let created = Timestamp.parse(row.column("created_at")?.string ?? ""),
+              let last = Timestamp.parse(row.column("last_accessed_at")?.string ?? ""),
+              let expires = Timestamp.parse(row.column("expires_at")?.string ?? "")
         else { return nil }
         return SessionRecord(
             id: Int(row.column("id")?.integer ?? 0),

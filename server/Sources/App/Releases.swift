@@ -69,7 +69,7 @@ struct ReleaseRepository: Sendable {
         auditRecord: (actor: AuditActor, action: String, ipAddress: String?, detailsJSON: String?)? = nil
     ) async throws -> (release: ReleaseRecord, artifacts: [ArtifactRecord]) {
         try await db.transaction {
-            let now = nowISO8601()
+            let now = Timestamp.now()
             try await db.execute(
                 """
                 INSERT INTO releases (app_id, version, build_number, release_notes, uploaded_by_user_id, uploaded_by_token_id, status, is_protected, created_at)

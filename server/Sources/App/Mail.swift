@@ -83,8 +83,8 @@ struct EmailOutboxRepository: Sendable {
                 .text(kind),
                 .text(subject),
                 .blob(ByteBuffer(bytes: encrypted)),
-                .text(nowISO8601()),
-                .text(nowISO8601()),
+                .text(Timestamp.now()),
+                .text(Timestamp.now()),
             ]
         )
     }
@@ -100,7 +100,7 @@ struct EmailOutboxRepository: Sendable {
             WHERE status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
             ORDER BY id LIMIT ?
             """,
-            [.text(nowISO8601()), .integer(Int(limit))]
+            [.text(Timestamp.now()), .integer(Int(limit))]
         )
         return rows.map { row in
             let encrypted = row.column("body_encrypted")?.blob.map { Data($0.readableBytesView) } ?? Data()
@@ -139,7 +139,7 @@ struct EmailOutboxRepository: Sendable {
     func markSent(id: Int) async throws {
         try await db.execute(
             "UPDATE email_outbox SET status = 'sent', sent_at = ?, body_encrypted = NULL WHERE id = ?",
-            [.text(nowISO8601()), .integer(id)]
+            [.text(Timestamp.now()), .integer(id)]
         )
     }
 
@@ -148,14 +148,14 @@ struct EmailOutboxRepository: Sendable {
     /// its body erased.
     func markAttemptFailed(_ mail: DueMail, error: String, now: Date = Date()) async throws {
         let attempts = mail.attempts + 1
-        let created = ISO8601DateFormatter().date(from: mail.createdAt) ?? now
+        let created = Timestamp.parse(mail.createdAt) ?? now
         let isFinal = now.timeIntervalSince(created) > 24 * 3600
         if isFinal {
             try await markFailed(id: mail.id, attempts: attempts, error: error)
         } else {
             // Exponential backoff: 1, 2, 4, ... minutes, capped at 60.
             let delayMinutes = min(60.0, pow(2.0, Double(attempts - 1)))
-            let next = ISO8601DateFormatter().string(from: now.addingTimeInterval(delayMinutes * 60))
+            let next = Timestamp.format(now.addingTimeInterval(delayMinutes * 60))
             try await db.execute(
                 "UPDATE email_outbox SET attempts = ?, last_error = ?, next_attempt_at = ? WHERE id = ?",
                 [.integer(Int(attempts)), .text(error), .text(next), .integer(mail.id)]

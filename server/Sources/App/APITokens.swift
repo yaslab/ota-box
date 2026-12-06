@@ -46,8 +46,8 @@ struct APITokenRepository: Sendable {
             if expiresAt > now.addingTimeInterval(366 * 24 * 3600) { throw CreateError.expiryTooFar }
         }
         let value = Self.prefix(kind: kind) + CryptoHelpers.randomToken()
-        let nowString = SessionRepository.format(now)
-        let expiresString = expiresAt.map(SessionRepository.format)
+        let nowString = Timestamp.format(now)
+        let expiresString = expiresAt.map(Timestamp.format)
         try await db.execute(
             """
             INSERT INTO api_tokens (name, token_hash, kind, app_id, created_by_user_id, created_at, expires_at)
@@ -83,14 +83,14 @@ struct APITokenRepository: Sendable {
               row.column("revoked_at")?.isNull ?? false
         else { return nil }
         if let expiresString = row.column("expires_at")?.string,
-           let expires = SessionRepository.parse(expiresString),
+           let expires = Timestamp.parse(expiresString),
            expires <= now {
             return nil
         }
         let record = Self.record(from: row)
         try await db.execute(
             "UPDATE api_tokens SET last_used_at = ? WHERE id = ?",
-            [.text(SessionRepository.format(now)), .integer(record.id)]
+            [.text(Timestamp.format(now)), .integer(record.id)]
         )
         return record
     }
@@ -108,7 +108,7 @@ struct APITokenRepository: Sendable {
     func revoke(id: Int) async throws {
         try await db.execute(
             "UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
-            [.text(nowISO8601()), .integer(id)]
+            [.text(Timestamp.now()), .integer(id)]
         )
     }
 

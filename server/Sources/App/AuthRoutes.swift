@@ -422,9 +422,9 @@ func registerAuthRoutes(router: Router<AppRequestContext>, context: AppContext) 
         let response = sessions.filter(\.totpVerified).map { session in
             SessionResponse(
                 id: session.id,
-                created_at: SessionRepository.format(session.createdAt),
-                last_accessed_at: SessionRepository.format(session.lastAccessedAt),
-                expires_at: SessionRepository.format(session.expiresAt),
+                created_at: Timestamp.format(session.createdAt),
+                last_accessed_at: Timestamp.format(session.lastAccessedAt),
+                expires_at: Timestamp.format(session.expiresAt),
                 ip_address: session.ipAddress,
                 user_agent: session.userAgent,
                 current: session.id == authed.session.id
@@ -556,7 +556,7 @@ func registerAuthRoutes(router: Router<AppRequestContext>, context: AppContext) 
         guard !appRows.isEmpty else {
             return jsonError(.badRequest, "bad_request", "アプリが存在しません")
         }
-        let expiresAt = body.expires_at.flatMap(SessionRepository.parse)
+        let expiresAt = body.expires_at.flatMap(Timestamp.parse)
         if body.expires_at != nil, expiresAt == nil {
             return jsonError(.badRequest, "bad_request", "有効期限の形式が正しくありません")
         }

@@ -67,7 +67,7 @@ struct AuditLogRepository: Sendable {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
-                .text(nowISO8601()),
+                .text(Timestamp.now()),
                 .text(actor.type),
                 actor.id.map(SQLiteData.integer) ?? .null,
                 .text(action),
@@ -87,7 +87,7 @@ struct AuditLogRepository: Sendable {
     /// Retention: audit logs are kept for one year (docs/spec.md §10).
     /// This is the only place audit log rows are deleted.
     func deleteOlderThanOneYear(now: Date = Date()) async throws {
-        let cutoff = ISO8601DateFormatter().string(from: now.addingTimeInterval(-365 * 24 * 3600))
+        let cutoff = Timestamp.format(now.addingTimeInterval(-365 * 24 * 3600))
         try await db.execute("DELETE FROM audit_logs WHERE created_at < ?", [.text(cutoff)])
     }
 }

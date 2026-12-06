@@ -354,7 +354,7 @@ final class FoundationTests: XCTestCase {
     func testDailyJobRunsAt0300InConfiguredTimeZone() throws {
         // 2026-12-06 00:00 UTC is 09:00 in Asia/Tokyo; the next 03:00 there
         // is 18 hours later (2026-12-07 03:00 JST = 2026-12-06 18:00 UTC).
-        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-06T00:00:00Z"))
+        let now = try XCTUnwrap(Timestamp.parse("2026-12-06T00:00:00Z"))
         let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
         let seconds = DailyJobService.secondsUntilNextRun(now: now, timeZone: tokyo)
         XCTAssertEqual(seconds, 18 * 3600, accuracy: 1)

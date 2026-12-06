@@ -512,7 +512,7 @@ final class AuthFlowTests: XCTestCase {
         let env = try await makeEnv()
         let admin = try await seedUser(env: env, email: "admin@example.com", role: "admin")
         _ = admin
-        let now = nowISO8601()
+        let now = Timestamp.now()
         try await env.db.execute(
             "INSERT INTO apps (name, platform, bundle_id, created_at, updated_at) VALUES ('App', 'ios', 'com.example.app', ?, ?)",
             [.text(now), .text(now)]
@@ -527,7 +527,7 @@ final class AuthFlowTests: XCTestCase {
                 cookie: adminCookie, csrf: adminCSRF
             )
             XCTAssertEqual(noExpiry.status, .badRequest)
-            let expiry = SessionRepository.format(Date().addingTimeInterval(180 * 24 * 3600))
+            let expiry = Timestamp.format(Date().addingTimeInterval(180 * 24 * 3600))
             let created = try await call(
                 client, .post, "/api/tokens",
                 json: ["name": "CI", "kind": "upload", "app_id": 1, "expires_at": expiry],
@@ -564,7 +564,7 @@ final class AuthFlowTests: XCTestCase {
         )
         try await env.db.execute(
             "UPDATE api_tokens SET expires_at = ? WHERE id = ?",
-            [.text(SessionRepository.format(Date().addingTimeInterval(-3600))), .integer(expired.record.id)]
+            [.text(Timestamp.format(Date().addingTimeInterval(-3600))), .integer(expired.record.id)]
         )
         let expiredAuth = try await env.auth.apiTokens.authenticate(value: expired.value)
         XCTAssertNil(expiredAuth)
@@ -1066,7 +1066,7 @@ final class ReviewFixTests: XCTestCase {
     func testAPITokenPastExpiryRejected() async throws {
         let env = try await makeEnv()
         _ = try await seedUser(env: env, email: "admin@example.com", role: "admin")
-        let now = nowISO8601()
+        let now = Timestamp.now()
         try await env.db.execute(
             "INSERT INTO apps (name, platform, bundle_id, created_at, updated_at) VALUES ('App', 'ios', 'com.example.app', ?, ?)",
             [.text(now), .text(now)]
