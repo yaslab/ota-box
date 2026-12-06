@@ -339,9 +339,16 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
             return jsonError(.badRequest, "bad_request", "名前が空です")
         }
         let app = try await apps.update(id: id, name: body.name, platform: body.platform, bundleID: body.bundle_id)
+        var appChanges: [String: String] = [:]
+        if let name = body.name { appChanges["name"] = name }
+        if let platform = body.platform { appChanges["platform"] = platform }
+        if let bundleID = body.bundle_id {
+            appChanges["bundle_id"] = bundleID ?? "(cleared)"
+        }
         try await context.audit.record(
             actor: .user(admin.user.id), action: "app.updated",
-            targetType: "app", targetId: id, ipAddress: clientIP(request, context: ctx)
+            targetType: "app", targetId: id, ipAddress: clientIP(request, context: ctx),
+            detailsJSON: AuditDetails.json(appChanges)
         )
         return jsonResponse(AppResponse(app!))
     }
