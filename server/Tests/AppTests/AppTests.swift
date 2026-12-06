@@ -23,7 +23,9 @@ final class AppTests: XCTestCase {
             smtpUsername: nil,
             smtpPassword: nil,
             smtpFrom: "ota-box@localhost",
-            smtpSecurity: "none"
+            smtpSecurity: "none",
+            uploadMaxFileBytes: 2_000_000_000, uploadMaxTotalBytes: 4_000_000_000,
+            aapt2Path: nil
         )
         let app = try await buildApplication(config: config)
         try await app.test(.router) { client in

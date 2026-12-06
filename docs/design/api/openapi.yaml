@@ -3,8 +3,9 @@ info:
   title: OTA Box API
   version: 0.1.0
   description: |
-    OTA Box の API 定義。ここでは認証まわり（ステップ3）のエンドポイントを
-    定義する。アプリ・リリース・配布まわりはステップ4以降で追加する。
+    OTA Box の API 定義。認証まわり（ステップ3）と、アプリ・リリース・
+    端末まわり（ステップ4）のエンドポイントを定義する。配布まわりは
+    ステップ5以降で追加する。
     要件は docs/spec.md、認証の方式は docs/design/security.md を参照。
 servers:
   - url: /
@@ -120,6 +121,182 @@ components:
           type: [string, "null"]
         revoked_at:
           type: [string, "null"]
+    App:
+      type: object
+      required: [id, name, platform, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        platform:
+          type: string
+          enum: [ios, android, desktop]
+        bundle_id:
+          type: [string, "null"]
+          description: iOS の Bundle ID、Android のパッケージ名。desktop では null 可
+        icon_path:
+          type: [string, "null"]
+          description: アイコンの保存先（ビルド保存ディレクトリ内の相対パス）
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    AppCreate:
+      type: object
+      required: [name, platform]
+      properties:
+        name:
+          type: string
+        platform:
+          type: string
+          enum: [ios, android, desktop]
+        bundle_id:
+          type: [string, "null"]
+    AppUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+        platform:
+          type: string
+          enum: [ios, android, desktop]
+        bundle_id:
+          type: [string, "null"]
+          description: null を渡すと登録値を消す。省略すると変更しない
+    ReleaseArtifact:
+      type: object
+      required: [id, kind, file_name, size, sha256, content_type]
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+          enum: [ios-ipa, android-apk, macos, windows, linux]
+        abi:
+          type: [string, "null"]
+          description: Android の split APK の ABI。universal なら null
+        file_name:
+          type: string
+        size:
+          type: integer
+          description: バイト数
+        sha256:
+          type: string
+        content_type:
+          type: string
+        profile_type:
+          type: [string, "null"]
+          enum: [adhoc, inhouse, null]
+        profile_expires_at:
+          type: [string, "null"]
+        signing_cert_expires_at:
+          type: [string, "null"]
+    Release:
+      type: object
+      required: [id, app_id, version, build_number, status, is_protected, created_at, artifacts]
+      properties:
+        id:
+          type: integer
+        app_id:
+          type: integer
+        version:
+          type: string
+        build_number:
+          type: string
+        release_notes:
+          type: [string, "null"]
+        status:
+          type: string
+          enum: [active, disabled, deleted]
+        is_protected:
+          type: boolean
+          description: 保持ポリシーの自動削除から除外するかどうか
+        created_at:
+          type: string
+        artifacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseArtifact"
+    ReleaseUpdate:
+      type: object
+      properties:
+        release_notes:
+          type: [string, "null"]
+          description: null を渡すと消す。省略すると変更しない
+        status:
+          type: string
+          enum: [active, disabled]
+          description: deleted は保持ポリシーのジョブだけが付ける
+        is_protected:
+          type: boolean
+    Device:
+      type: object
+      required: [id, udid, apple_registration_status, status, created_at]
+      properties:
+        id:
+          type: integer
+        user_id:
+          type: [integer, "null"]
+        udid:
+          type: string
+        product:
+          type: [string, "null"]
+        os_version:
+          type: [string, "null"]
+        apple_registration_status:
+          type: string
+          enum: [unregistered, registered]
+        status:
+          type: string
+          enum: [active, pending]
+          description: pending は UDID 重複で保留中
+        created_at:
+          type: string
+    DeviceCreate:
+      type: object
+      required: [udid]
+      properties:
+        user_id:
+          type: [integer, "null"]
+        udid:
+          type: string
+        product:
+          type: [string, "null"]
+        os_version:
+          type: [string, "null"]
+    DeviceUpdate:
+      type: object
+      properties:
+        action:
+          type: string
+          enum: [approve, reject]
+          description: 保留中（pending）の登録に対する承認・却下
+        apple_registration_status:
+          type: string
+          enum: [unregistered, registered]
+        user_id:
+          type: integer
+          description: 所有者の付け替え
+    DeviceCSVImportResult:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [line, udid, outcome]
+            properties:
+              line:
+                type: integer
+              udid:
+                type: string
+              outcome:
+                type: string
+                enum: [registered, pending, error]
+              message:
+                type: [string, "null"]
   responses:
     BadRequest:
       description: 入力エラー
@@ -916,6 +1093,338 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/apps:
+    get:
+      tags: [admin]
+      summary: アプリ一覧（管理者）
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: アプリの一覧
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/App"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [admin]
+      summary: アプリ登録（管理者）
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppCreate"
+      responses:
+        "201":
+          description: 登録したアプリ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/App"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/apps/{id}:
+    get:
+      tags: [admin]
+      summary: アプリ取得（管理者）
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: アプリ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/App"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [admin]
+      summary: アプリ変更（管理者）
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppUpdate"
+      responses:
+        "200":
+          description: 変更後のアプリ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/App"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/apps/{id}/releases:
+    get:
+      tags: [admin]
+      summary: リリース一覧（管理者）
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: リリースの一覧（新しい順）
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Release"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [admin]
+      summary: ビルドのアップロード（APIトークン）
+      description: |
+        マルチパートでビルドをアップロードし、1つのリリースにまとめる。
+        認証はアップロード用 API トークン（対象アプリに限定）で、セッション
+        Cookie と CSRF トークンは使わない。
+        フォーム構成: iOS はファイルパート `file` が1つ。Android は `file`
+        （universal）または `file_<abi>`（split APK）。デスクトップは
+        `file_macos` / `file_windows` / `file_linux` で、`version` と
+        `build_number` のフィールドが必須。`release_notes` は全プラット
+        フォーム共通で任意。
+        iOS / Android はメタデータを自動抽出し、抽出した bundle_id /
+        パッケージ名がアプリの登録値と一致しない場合は拒否する。iOS は
+        プロファイルが無い、または期限切れの IPA も拒否する。
+        サイズ上限は1ファイル 2GB、合計 4GB（設定で変更可）。超過は 413。
+      security:
+        - bearerToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: iOS の IPA、Android の universal APK
+                release_notes:
+                  type: string
+                version:
+                  type: string
+                  description: デスクトップのみ必須
+                build_number:
+                  type: string
+                  description: デスクトップのみ必須
+      responses:
+        "201":
+          description: 登録したリリース
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Release"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          description: サイズ上限超過
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/releases/{id}:
+    patch:
+      tags: [admin]
+      summary: リリース変更（管理者）
+      description: リリースノートの編集、有効/無効の切り替え、保護フラグの切り替え。
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReleaseUpdate"
+      responses:
+        "200":
+          description: 変更後のリリース
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Release"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/devices:
+    get:
+      tags: [admin]
+      summary: 端末一覧（管理者）
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [active, pending]
+      responses:
+        "200":
+          description: 端末の一覧
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Device"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [admin]
+      summary: 端末登録（管理者。単件は JSON、一括は CSV）
+      description: |
+        JSON で1件登録するほか、`Content-Type: text/csv` で CSV の一括
+        取り込みも受け付ける。CSV の列は `udid[, user_id[, product[,
+        os_version]]]` で、先頭が `udid` のヘッダー行は読み飛ばす。
+        登録済みの UDID を別のユーザーが登録しようとした場合は上書き
+        せず、保留（pending）として登録する。
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceCreate"
+          text/csv:
+            schema:
+              type: string
+      responses:
+        "201":
+          description: 登録した端末（重複の場合は status が pending）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Device"
+        "200":
+          description: CSV 取り込みの行ごとの結果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceCSVImportResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/devices/{id}:
+    patch:
+      tags: [admin]
+      summary: 端末変更（管理者。保留の承認・却下、Apple登録状態の更新）
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceUpdate"
+      responses:
+        "200":
+          description: 変更後の端末（却下の場合は Status）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Device"
+                  - $ref: "#/components/schemas/Status"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":

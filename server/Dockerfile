@@ -11,6 +11,25 @@ COPY . .
 RUN swift build -c release --static-swift-stdlib \
     && cp "$(swift build -c release --show-bin-path)/ota-box" /build/ota-box
 
+# aapt2 stage: APK metadata extraction uses `aapt2 dump badging`
+# (docs/design/api/api.md). The binary comes from the aapt2 artifact
+# published on Google's Maven repository — that artifact is distributed
+# under the Apache License 2.0 (it bundles its NOTICE file, copied into
+# the runtime image below), unlike the Android SDK zip, whose license
+# agreement does not allow redistribution. The jar is pinned by version
+# and SHA-256.
+FROM debian:trixie-slim AS aapt2
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl unzip ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+ARG AAPT2_VERSION=8.7.3-12006047
+ARG AAPT2_JAR_SHA256=028916a040b58f34c9c89984e1bc48f8da6581662014f2b66391860def8b9c36
+RUN curl -fsSL -o /tmp/aapt2.jar \
+      "https://maven.google.com/com/android/tools/build/aapt2/${AAPT2_VERSION}/aapt2-${AAPT2_VERSION}-linux.jar" \
+    && echo "${AAPT2_JAR_SHA256}  /tmp/aapt2.jar" | sha256sum -c - \
+    && unzip -o /tmp/aapt2.jar aapt2 NOTICE -d /tmp/aapt2 \
+    && chmod +x /tmp/aapt2/aapt2
+
 # Runtime stage: deliberately not pinned. Every build upgrades the Debian
 # packages, so security patches land quickly (the weekly rebuild runs with
 # no cache, keeping the delay at one week at most). What runs in production
@@ -28,6 +47,8 @@ RUN apt-get update \
     && useradd --uid 10001 --gid app --no-create-home app
 WORKDIR /app
 COPY --from=build /build/ota-box /app/ota-box
+COPY --from=aapt2 /tmp/aapt2/aapt2 /usr/local/bin/aapt2
+COPY --from=aapt2 /tmp/aapt2/NOTICE /usr/local/share/aapt2/NOTICE
 # Default data directory (DATA_DIR=./data, relative to WORKDIR). Production
 # compose overrides DATA_DIR=/data and mounts the host volume there.
 RUN mkdir -p /app/data && chown 10001:10001 /app/data

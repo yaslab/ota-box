@@ -1,6 +1,6 @@
 # API設計 補足
 
-`openapi.yaml` だけでは表しにくい、APIサーバー内部の処理方式を書く。要件は仕様書（`docs/spec.md`）を参照。エンドポイントの定義は `openapi.yaml` にあり、認証まわりはステップ3で追加した（アプリ・リリース・配布まわりはステップ4以降で追加する）。
+`openapi.yaml` だけでは表しにくい、APIサーバー内部の処理方式を書く。要件は仕様書（`docs/spec.md`）を参照。エンドポイントの定義は `openapi.yaml` にあり、認証まわりはステップ3で、アプリ・リリース・端末まわりはステップ4で追加した（配布まわりはステップ5以降で追加する）。
 
 ## 認証まわりの約束
 
@@ -24,6 +24,14 @@
 - 成功したら、一時ファイルを `fsync` してから最終的な保存先（例: `builds/<app_id>/<release_id>/<artifact_id>`）へ `rename` で移し、移し先のディレクトリも `fsync` する（しないと、電源断で移動そのものが失われることがある）。そのうえで DB への登録を1つのトランザクションで行う。`rename` は同じファイルシステム内なので原子的で、途中の状態のファイルが配信されることはない
 - 接続が途中で切れた場合や、処理中にプロセスが落ちた場合に備え、一時ディレクトリに残ったファイルは、起動時と日次のジョブで削除する（作成から一定時間を過ぎたもの）
 
+### アップロードのフォーム構成（ステップ4で具体化）
+
+- iOS: ファイルパート `file` が1つ
+- Android: ファイルパート `file`（universal）または `file_<abi>`（split APK）。ABI はパート名の接尾辞を優先し、`file` の場合は aapt2 の `native-code` から取る（`native-code` が複数ある場合は universal APK として扱い、ABI は記録しない）
+- デスクトップ: ファイルパート `file_macos` / `file_windows` / `file_linux`。テキストフィールド `version` と `build_number` が必須、`release_notes` は任意（全プラットフォーム共通で受け付ける）
+- 抽出したアイコンは `builds/<app_id>/icon.png` に保存し、`apps.icon_path` を指すようにする（新しいリリースのアイコンで上書きする）。`apps.icon_path` の既定アイコンは、抽出できなかった場合のフォールバックとして残る
+- ZIP の読み取りは、ファイル全体をメモリに載せず、セントラルディレクトリと必要なエントリだけをランダムアクセスで読む（数GB の IPA でもメタデータ抽出のメモリ使用量はエントリの上限サイズ程度に収まる）
+
 ## メタデータの抽出
 
 アップロードされたファイルは、認証済みの CI・管理者から届くものだが、壊れたファイルや意図しない内容にも耐えるよう、次を守る。
@@ -44,12 +52,14 @@
   - `ProvisionsAllDevices`: `true` なら In-House（端末を限定しない）
   - `DeveloperCertificates`: 署名証明書（DER）。最初の証明書の有効期限（notAfter）を署名証明書の有効期限として記録する
   - CMS と X.509 の解析には、Apple が公開している Swift のライブラリ（swift-asn1、swift-certificates）を使う想定とする（実装時に確認する）
+  - ステップ4での確認結果（2026-12-06）: swift-certificates（1.21.2）の CMS 型（`CMSContentInfo` 等）は内部型（`@usableFromInline`）で、公開 API の `CMS` は署名と検証だけで、カプセル化されたコンテンツ（plist）を取り出す手段がない。そのため CMS の構造自体は SwiftASN1 で直接たどり（DER のノードを歩いて EncapsulatedContentInfo の OCTET STRING を取り出す）、証明書の解析だけ X509 の `Certificate` を使う方式にした。openssl で生成した CMS 署名付き plist のフィクスチャで、ExpirationDate・ProvisionedDevices・最初の証明書の notAfter が読めることを確認済み。plist 内の `DeveloperCertificates` が第一の情報源で、無い場合に CMS 側の証明書セットへフォールバックする。DER として読めない場合は、平文で見えている `<plist>…</plist>` の範囲を切り出すフォールバックも用意した
 
 ### APK
 
 - `AndroidManifest.xml` と `resources.arsc` はバイナリ形式で、アプリ名やアイコンを得るにはリソースの解決が必要になる。自前で実装すると重いため、Android SDK の `aapt2`（`aapt2 dump badging`）をコンテナイメージに含めて使う
   - 実装時に次の2点を確認する。(1) 動作環境: `aapt2` の Linux 版は主に x86_64 向けに配布されている。VPS とコンテナイメージは x86_64 に決めた（ADR-0008）ため、確認するのは APIサーバーのコンテナイメージ（Debian ベース）の中で動くかだけになる。(2) ライセンス: 入手元によって Android SDK の利用規約がかかるため、コンテナイメージに含めて配布してよいか
+  - ステップ4での確認結果（2026-12-06）: (1) Google の Maven リポジトリで配布されている aapt2 バイナリ（8.7.3-12006047、x86_64 ELF）は、この開発環境（x86_64 Linux、glibc 系）で `aapt2 version` と `dump badging` が動作することを確認した。リンクするライブラリは libc・libstdc++ 等の標準的なものだけで、Debian 13（glibc 2.41）はそれより新しいため、コンテナ内でも動く見込み（コンテナ内での実走は Docker が無いこの環境では未確認）。(2) Maven 配布のアーティファクトには Apache License 2.0 の NOTICE が同梱されており、aapt2 本体は Apache 2.0 で再配布できる。一方、Android SDK の zip は SDK ライセンス契約の対象で再配布に制限があるため、入手元は Maven のアーティファクトにし、Dockerfile で版と SHA-256 を固定して取得し、NOTICE もイメージに含める。実行時に aapt2 が見つからない・失敗した場合は、下記の自前解析にフォールバックする
   - どちらかで使えない場合は、`AndroidManifest.xml`（バイナリ XML）と `resources.arsc` の解析を自前で実装する。その場合でも最低限 `package`、`versionCode`、`versionName` は取れるようにし、アプリ名とアイコンが取れなければアプリに登録した値を使う
   - 取り出すもの: `package` の `name`、`versionCode`、`versionName`、`application-label`、アイコンのパス（最も高い密度のもの）
   - アイコンが XML（アダプティブアイコンやベクター）の場合は描画できないため、同じ名前の PNG（`mipmap-*` 等）があればそれを使い、無ければアイコンを抽出しない
-- split APK の場合は、ABI（`native-code`）も記録する
+- split APK の場合は、ABI（`native-code`）も記録する。universal APK（`native-code` が複数）は ABI を記録しない

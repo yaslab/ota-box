@@ -16,6 +16,12 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),
         .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.0.0"),
         .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", from: "2.0.0"),
+        // Already in the dependency graph (through swift-nio-ssl); declared
+        // directly because step 4 walks the CMS structure of
+        // embedded.mobileprovision with SwiftASN1 and reads the embedded
+        // certificates with X509 (see docs/design/api/api.md).
+        .package(url: "https://github.com/apple/swift-asn1.git", from: "1.0.0"),
+        .package(url: "https://github.com/apple/swift-certificates.git", from: "1.0.0"),
     ],
     targets: [
         // Argon2id for password hashing: the PHC reference implementation,
@@ -31,10 +37,19 @@ let package = Package(
                 .unsafeFlags(["-O2"])
             ]
         ),
+        // Raw DEFLATE decompression for ZIP entries and CgBI PNG data.
+        // puff is zlib's reference inflate (contrib/puff, zlib license,
+        // see LICENSE.txt in the target directory). It is small and easy
+        // to audit, which matters more here than speed: the inputs are
+        // small metadata files (plists, profiles, icons), never builds.
+        .target(name: "CInflate"),
         .executableTarget(
             name: "App",
             dependencies: [
                 "CArgon2",
+                "CInflate",
+                .product(name: "SwiftASN1", package: "swift-asn1"),
+                .product(name: "X509", package: "swift-certificates"),
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "SQLiteNIO", package: "sqlite-nio"),
                 .product(name: "Crypto", package: "swift-crypto"),

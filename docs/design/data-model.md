@@ -217,12 +217,14 @@ iOS の Ad Hoc ビルドに含まれる端末。In-House では作らない。
 |---|---|---|
 | id | INTEGER PK | |
 | user_id | INTEGER REFERENCES users(id) | 保留中の登録では確定前のユーザー |
-| udid | TEXT NOT NULL UNIQUE | |
+| udid | TEXT NOT NULL | 一意性は下記の注記を参照 |
 | product | TEXT | 製品名（PRODUCT） |
 | os_version | TEXT | |
 | apple_registration_status | TEXT NOT NULL | `unregistered` / `registered` |
 | status | TEXT NOT NULL | `active` / `pending`（重複により保留中） |
 | created_at | TEXT NOT NULL | |
+
+注記（ステップ4で具体化）: UDID の一意性は `active` な行に対してのみ部分ユニーク索引（`WHERE status = 'active'`）で担保する。同じ UDID の登録が別のユーザーから来た場合、その登録を `pending` の行として並べて保持し、管理者の承認（所有者の移転）・却下を待つ必要があるため、列そのものへの単純な UNIQUE 制約では両立しない。
 
 ## install_events
 
@@ -238,3 +240,17 @@ iOS の Ad Hoc ビルドに含まれる端末。In-House では作らない。
 | created_at | TEXT NOT NULL | |
 
 保持は1年。日次のジョブで古いものを削除する。
+
+## expiry_notifications
+
+プロファイルと署名証明書の期限通知の送信記録（マイグレーション v4 で追加）。同じ期限について毎日送り続けないよう、日次ジョブが通知済みをここに記録する。
+
+| 列 | 型 | 備考 |
+|---|---|---|
+| id | INTEGER PK | |
+| artifact_id | INTEGER NOT NULL REFERENCES release_artifacts(id) | |
+| kind | TEXT NOT NULL | `profile` / `signing_cert` |
+| expires_at | TEXT NOT NULL | 通知した期限 |
+| notified_at | TEXT NOT NULL | 通知日時 |
+
+索引: `(artifact_id, kind, expires_at)` にユニーク索引（UNIQUE 制約）。期限が変われば別の行になり、再通知される。
