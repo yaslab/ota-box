@@ -19,6 +19,7 @@ A self-hosted server for distributing test builds (iOS / Android / Desktop) with
   - [ADR-0007](docs/adr/0007-mvp-scope.md) — Separating the operations platform from the MVP
   - [ADR-0008](docs/adr/0008-runtime-versions.md) — Runtime environment and language/library versions
   - [ADR-0009](docs/adr/0009-docker-engine-auto-update.md) — Automatic updates for Docker Engine as well
+  - [ADR-0010](docs/adr/0010-openapi-lint-in-ci.md) — Checking the OpenAPI definition in CI with Redocly CLI's default rules
 - [Design documents](docs/design/) (Japanese)
 - [Notes](docs/notes/) (Japanese) — findings about external services and tools (e.g. SHA-256 repositories and actions/checkout, GHCR package visibility, Swift ABI on Linux)
 
