@@ -11,16 +11,16 @@ import XCTest
 
 final class DeviceTests: XCTestCase {
     func testDeviceDuplicateHoldApproveReject() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
-        let userA = try await seedStep4User(env: env, email: "a@example.com")
-        let userB = try await seedStep4User(env: env, email: "b@example.com")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+        let userA = try await seedTestUser(env: env, email: "a@example.com")
+        let userB = try await seedTestUser(env: env, email: "b@example.com")
         let udid = "00008101-001234567890001E"
         try await app.test(.router) { client in
-            let admin = try await step4Login(client, email: "admin@example.com")
+            let admin = try await testLogin(client, email: "admin@example.com")
 
-            let first = try await step4Call(
+            let first = try await testCall(
                 client, .post, "/api/devices",
                 json: ["udid": udid, "user_id": userA.id, "product": "iPhone16,1"],
                 cookie: admin.cookie, csrf: admin.csrf
@@ -30,7 +30,7 @@ final class DeviceTests: XCTestCase {
 
             // Registering the same device for the same user again returns
             // the existing row with 200, not a new registration.
-            let repeated = try await step4Call(
+            let repeated = try await testCall(
                 client, .post, "/api/devices",
                 json: ["udid": udid, "user_id": userA.id],
                 cookie: admin.cookie, csrf: admin.csrf
@@ -39,7 +39,7 @@ final class DeviceTests: XCTestCase {
             XCTAssertEqual(repeated.json["id"] as? Int, first.json["id"] as? Int)
 
             // Same UDID for another user goes to pending, not overwritten.
-            let second = try await step4Call(
+            let second = try await testCall(
                 client, .post, "/api/devices",
                 json: ["udid": udid.lowercased(), "user_id": userB.id],
                 cookie: admin.cookie, csrf: admin.csrf
@@ -51,7 +51,7 @@ final class DeviceTests: XCTestCase {
 
             // Repeating the same pending registration also returns the
             // existing row with 200.
-            let repeatedPending = try await step4Call(
+            let repeatedPending = try await testCall(
                 client, .post, "/api/devices",
                 json: ["udid": udid, "user_id": userB.id],
                 cookie: admin.cookie, csrf: admin.csrf
@@ -59,32 +59,32 @@ final class DeviceTests: XCTestCase {
             XCTAssertEqual(repeatedPending.status, .ok)
             XCTAssertEqual(repeatedPending.json["id"] as? Int, pendingID)
 
-            let pendingList = try await step4Call(
+            let pendingList = try await testCall(
                 client, .get, "/api/devices?status=pending", cookie: admin.cookie
             )
             XCTAssertEqual(pendingList.jsonArray.count, 1)
 
             // Reject path: a second pending registration is rejected.
-            let third = try await step4Call(
+            let third = try await testCall(
                 client, .post, "/api/devices",
                 json: ["udid": "00008101-00ABCDEF12345678", "user_id": userA.id],
                 cookie: admin.cookie, csrf: admin.csrf
             )
             XCTAssertEqual(third.json["status"] as? String, "active")
-            let fourth = try await step4Call(
+            let fourth = try await testCall(
                 client, .post, "/api/devices",
                 json: ["udid": "00008101-00ABCDEF12345678", "user_id": userB.id],
                 cookie: admin.cookie, csrf: admin.csrf
             )
             let rejectID = fourth.json["id"] as? Int
-            let rejected = try await step4Call(
+            let rejected = try await testCall(
                 client, .patch, "/api/devices/\(rejectID!)",
                 json: ["action": "reject"], cookie: admin.cookie, csrf: admin.csrf
             )
             XCTAssertEqual(rejected.json["status"] as? String, "rejected")
 
             // Approve path: ownership moves to user B.
-            let approved = try await step4Call(
+            let approved = try await testCall(
                 client, .patch, "/api/devices/\(pendingID!)",
                 json: ["action": "approve"], cookie: admin.cookie, csrf: admin.csrf
             )
@@ -119,9 +119,9 @@ final class DeviceTests: XCTestCase {
     }
 
     func testDeviceConcurrentRegistration() async throws {
-        let env = try await makeStep4Env()
-        let userA = try await seedStep4User(env: env, email: "a@example.com")
-        let userB = try await seedStep4User(env: env, email: "b@example.com")
+        let env = try await makeAppAppTestEnv()
+        let userA = try await seedTestUser(env: env, email: "a@example.com")
+        let userB = try await seedTestUser(env: env, email: "b@example.com")
         let devices = DeviceRepository(db: env.db)
         let udid = "00008101-001234567890001E"
         async let first = devices.register(userID: userA.id, udid: udid, product: nil, osVersion: nil)
@@ -143,18 +143,18 @@ final class DeviceTests: XCTestCase {
     }
 
     func testDeviceCSVImport() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
-        let user = try await seedStep4User(env: env, email: "a@example.com")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+        let user = try await seedTestUser(env: env, email: "a@example.com")
         try await app.test(.router) { client in
-            let admin = try await step4Login(client, email: "admin@example.com")
+            let admin = try await testLogin(client, email: "admin@example.com")
             let csv = """
             udid,user_id,product,os_version
             00008101-0000000000000001,\(user.id),"iPhone16,1",18.0
             00008101-0000000000000002,,,
             """
-            let result = try await step4Call(
+            let result = try await testCall(
                 client, .post, "/api/devices",
                 rawBody: Data(csv.utf8), contentType: "text/csv",
                 cookie: admin.cookie, csrf: admin.csrf
@@ -166,7 +166,7 @@ final class DeviceTests: XCTestCase {
 
             // Importing the same rows again creates nothing: both rows are
             // reported as existing, not as new registrations.
-            let repeated = try await step4Call(
+            let repeated = try await testCall(
                 client, .post, "/api/devices",
                 rawBody: Data(csv.utf8), contentType: "text/csv",
                 cookie: admin.cookie, csrf: admin.csrf
@@ -194,17 +194,17 @@ final class DeviceTests: XCTestCase {
     // MARK: - PR #17 review fixes
 
     func testCSVImportRowErrorsAndCRLFLineNumbers() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
-        let user = try await seedStep4User(env: env, email: "a@example.com")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+        let user = try await seedTestUser(env: env, email: "a@example.com")
         try await app.test(.router) { client in
-            let admin = try await step4Login(client, email: "admin@example.com")
+            let admin = try await testLogin(client, email: "admin@example.com")
             let csv = "udid,user_id,product,os_version\r\n"
                 + "00008101-0000000000000001,abc,,\r\n"
                 + "NOT-A-UDID,,,\r\n"
                 + "00008101-0000000000000002,\(user.id),,\r\n"
-            let result = try await step4Call(
+            let result = try await testCall(
                 client, .post, "/api/devices",
                 rawBody: Data(csv.utf8), contentType: "text/csv",
                 cookie: admin.cookie, csrf: admin.csrf

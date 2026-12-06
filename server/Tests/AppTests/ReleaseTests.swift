@@ -11,7 +11,7 @@ import XCTest
 
 final class ReleaseTests: XCTestCase {
     private func insertRelease(
-        env: Step4Env, appID: Int, version: String, createdAt: String,
+        env: AppTestEnv, appID: Int, version: String, createdAt: String,
         isProtected: Bool = false, status: String = "active",
         profileExpiresAt: String? = nil
     ) async throws -> (release: ReleaseRecord, artifact: ArtifactRecord) {
@@ -42,26 +42,26 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testAppManagementRequiresAdmin() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
-        _ = try await seedStep4User(env: env, email: "tester@example.com", role: "tester")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+        _ = try await seedTestUser(env: env, email: "tester@example.com", role: "tester")
         try await app.test(.router) { client in
             // Unauthenticated.
-            let anon = try await step4Call(client, .get, "/api/apps")
+            let anon = try await testCall(client, .get, "/api/apps")
             XCTAssertEqual(anon.status, .unauthorized)
 
             // A tester session is not enough.
-            let tester = try await step4Login(client, email: "tester@example.com")
-            let forbidden = try await step4Call(
+            let tester = try await testLogin(client, email: "tester@example.com")
+            let forbidden = try await testCall(
                 client, .post, "/api/apps",
                 json: ["name": "App", "platform": "ios"], cookie: tester.cookie, csrf: tester.csrf
             )
             XCTAssertEqual(forbidden.status, .forbidden)
 
             // Admin can create, list and update.
-            let admin = try await step4Login(client, email: "admin@example.com")
-            let created = try await step4Call(
+            let admin = try await testLogin(client, email: "admin@example.com")
+            let created = try await testCall(
                 client, .post, "/api/apps",
                 json: ["name": "My App", "platform": "ios", "bundle_id": "com.example.testapp"],
                 cookie: admin.cookie, csrf: admin.csrf
@@ -71,10 +71,10 @@ final class ReleaseTests: XCTestCase {
             let appID = created.json["id"] as? Int
             XCTAssertNotNil(appID)
 
-            let list = try await step4Call(client, .get, "/api/apps", cookie: admin.cookie)
+            let list = try await testCall(client, .get, "/api/apps", cookie: admin.cookie)
             XCTAssertEqual(list.jsonArray.count, 1)
 
-            let updated = try await step4Call(
+            let updated = try await testCall(
                 client, .patch, "/api/apps/\(appID!)",
                 json: ["name": "Renamed"], cookie: admin.cookie, csrf: admin.csrf
             )
@@ -83,9 +83,9 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testPatchNullVersusOmitted() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         // A desktop app: its bundle_id may be cleared (iOS/Android apps
         // require one; see testIOSAndAndroidAppsRequireBundleID).
         let appRecord = try await AppRepository(db: env.db)
@@ -95,27 +95,27 @@ final class ReleaseTests: XCTestCase {
             uploadedByUserID: nil, uploadedByTokenID: nil, artifacts: []
         )
         try await app.test(.router) { client in
-            let admin = try await step4Login(client, email: "admin@example.com")
+            let admin = try await testLogin(client, email: "admin@example.com")
             // Omitted keys keep their values.
-            let keptApp = try await step4Call(
+            let keptApp = try await testCall(
                 client, .patch, "/api/apps/\(appRecord.id)",
                 json: ["name": "App"], cookie: admin.cookie, csrf: admin.csrf
             )
             XCTAssertEqual(keptApp.json["bundle_id"] as? String, "com.example.testapp")
             // Explicit null clears.
-            let clearedApp = try await step4Call(
+            let clearedApp = try await testCall(
                 client, .patch, "/api/apps/\(appRecord.id)",
                 json: ["bundle_id": NSNull()], cookie: admin.cookie, csrf: admin.csrf
             )
             XCTAssertEqual(clearedApp.status, .ok, "patch failed: \(clearedApp.json)")
             XCTAssertNil(clearedApp.json["bundle_id"] as? String)
 
-            let keptRelease = try await step4Call(
+            let keptRelease = try await testCall(
                 client, .patch, "/api/releases/\(release.id)",
                 json: ["status": "active"], cookie: admin.cookie, csrf: admin.csrf
             )
             XCTAssertEqual(keptRelease.json["release_notes"] as? String, "initial")
-            let clearedRelease = try await step4Call(
+            let clearedRelease = try await testCall(
                 client, .patch, "/api/releases/\(release.id)",
                 json: ["release_notes": NSNull()], cookie: admin.cookie, csrf: admin.csrf
             )
@@ -125,14 +125,14 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testIOSAndAndroidAppsRequireBundleID() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let apps = AppRepository(db: env.db)
         let desktopApp = try await apps.create(name: "Desktop", platform: "desktop", bundleID: nil)
         let iosApp = try await apps.create(name: "iOS", platform: "ios", bundleID: "com.example.testapp")
         try await app.test(.router) { client in
-            let session = try await step4Login(client, email: "admin@example.com")
+            let session = try await testLogin(client, email: "admin@example.com")
             // Creating an iOS / Android app without a bundle ID (absent,
             // null or blank) is rejected; a desktop app needs none.
             for platform in ["ios", "android"] {
@@ -141,32 +141,32 @@ final class ReleaseTests: XCTestCase {
                     ["name": "X", "platform": platform, "bundle_id": NSNull()],
                     ["name": "X", "platform": platform, "bundle_id": "  "],
                 ] {
-                    let result = try await step4Call(
+                    let result = try await testCall(
                         client, .post, "/api/apps", json: json, cookie: session.cookie, csrf: session.csrf
                     )
                     XCTAssertEqual(result.status, .badRequest, "\(json): \(result.json)")
                 }
             }
-            let desktop = try await step4Call(
+            let desktop = try await testCall(
                 client, .post, "/api/apps",
                 json: ["name": "D", "platform": "desktop"], cookie: session.cookie, csrf: session.csrf
             )
             XCTAssertEqual(desktop.status, .created, "desktop create failed: \(desktop.json)")
 
             // Clearing the bundle ID of an iOS app is rejected.
-            let cleared = try await step4Call(
+            let cleared = try await testCall(
                 client, .patch, "/api/apps/\(iosApp.id)",
                 json: ["bundle_id": NSNull()], cookie: session.cookie, csrf: session.csrf
             )
             XCTAssertEqual(cleared.status, .badRequest)
             // So is switching a desktop app without one to Android...
-            let switched = try await step4Call(
+            let switched = try await testCall(
                 client, .patch, "/api/apps/\(desktopApp.id)",
                 json: ["platform": "android"], cookie: session.cookie, csrf: session.csrf
             )
             XCTAssertEqual(switched.status, .badRequest)
             // ...unless the bundle ID comes with the change.
-            let switchedWithID = try await step4Call(
+            let switchedWithID = try await testCall(
                 client, .patch, "/api/apps/\(desktopApp.id)",
                 json: ["platform": "android", "bundle_id": "com.example.androidapp"],
                 cookie: session.cookie, csrf: session.csrf
@@ -187,7 +187,7 @@ final class ReleaseTests: XCTestCase {
             let (body, contentType) = multipartBody(parts: [
                 (name: "file", filename: "app.ipa", contentType: "application/octet-stream", data: try Fixtures.ipa()),
             ])
-            let result = try await step4Call(
+            let result = try await testCall(
                 client, .post, "/api/apps/\(iosApp.id)/releases",
                 rawBody: body, contentType: contentType, authorization: "Bearer \(token.value)"
             )
@@ -199,9 +199,9 @@ final class ReleaseTests: XCTestCase {
 
 
     func testDeletedReleaseStatusCannotChange() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let appRecord = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
         let (release, _) = try await ReleaseRepository(db: env.db).create(
@@ -210,16 +210,16 @@ final class ReleaseTests: XCTestCase {
         )
         try await env.db.execute("UPDATE releases SET status = 'deleted' WHERE id = ?", [.integer(release.id)])
         try await app.test(.router) { client in
-            let admin = try await step4Login(client, email: "admin@example.com")
+            let admin = try await testLogin(client, email: "admin@example.com")
             for status in ["active", "disabled"] {
-                let result = try await step4Call(
+                let result = try await testCall(
                     client, .patch, "/api/releases/\(release.id)",
                     json: ["status": status], cookie: admin.cookie, csrf: admin.csrf
                 )
                 XCTAssertEqual(result.status, .conflict, "\(status): \(result.json)")
             }
             // Editing the notes of a deleted release is still allowed.
-            let notes = try await step4Call(
+            let notes = try await testCall(
                 client, .patch, "/api/releases/\(release.id)",
                 json: ["release_notes": "kept for the record"], cookie: admin.cookie, csrf: admin.csrf
             )
@@ -235,14 +235,14 @@ final class ReleaseTests: XCTestCase {
 
 
     func testAppUpdatedAuditLogRecordsChanges() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let appRecord = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.old")
         try await app.test(.router) { client in
-            let admin = try await step4Login(client, email: "admin@example.com")
-            let updated = try await step4Call(
+            let admin = try await testLogin(client, email: "admin@example.com")
+            let updated = try await testCall(
                 client, .patch, "/api/apps/\(appRecord.id)",
                 json: [
                     "name": "Renamed",
@@ -253,7 +253,7 @@ final class ReleaseTests: XCTestCase {
             )
             XCTAssertEqual(updated.status, .ok, "patch failed: \(updated.json)")
 
-            let cleared = try await step4Call(
+            let cleared = try await testCall(
                 client, .patch, "/api/apps/\(appRecord.id)",
                 // iOS / Android apps need a bundle ID, so it is cleared
                 // together with a switch to desktop.
@@ -284,8 +284,8 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testRetentionPolicy() async throws {
-        let env = try await makeStep4Env()
-        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
         let buildsDir = env.config.buildsDir
@@ -329,7 +329,7 @@ final class ReleaseTests: XCTestCase {
     func testRetentionExtraExclusionHook() async throws {
         // Step 5 will pass pinned distribution-page releases through
         // extraExcludedReleaseIDs; the hook must already work.
-        let env = try await makeStep4Env()
+        let env = try await makeAppAppTestEnv()
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
         let buildsDir = env.config.buildsDir
@@ -345,8 +345,8 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testProfileExpiryNotification() async throws {
-        let env = try await makeStep4Env()
-        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
         let soon = Timestamp.format(Date().addingTimeInterval(10 * 24 * 3600))
@@ -362,8 +362,8 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testProfileExpiryNotificationNotRepeated() async throws {
-        let env = try await makeStep4Env()
-        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
         let soon = Timestamp.format(Date().addingTimeInterval(10 * 24 * 3600))
@@ -382,8 +382,8 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testProfileExpiryNotificationRollsBackMailWhenRecordingFails() async throws {
-        let env = try await makeStep4Env()
-        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
         let soon = Timestamp.format(Date().addingTimeInterval(10 * 24 * 3600))

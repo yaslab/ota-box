@@ -1,3 +1,5 @@
+// Shared test fixtures and helpers for the AppTests module.
+
 import Foundation
 import HTTPTypes
 import Hummingbird
@@ -161,7 +163,7 @@ func withTemporaryFile<T>(_ data: Data, _ body: (URL) async throws -> T) async t
 
 // MARK: - Test environment
 
-struct Step4Env {
+struct AppTestEnv {
     let config: AppConfig
     let db: Database
     let keys: KeyStore
@@ -173,29 +175,29 @@ struct Step4Env {
     let dataDir: String
 }
 
-final class Step4EnvStore: @unchecked Sendable {
-    private var envs: [Step4Env] = []
+final class AppAppTestEnvStore: @unchecked Sendable {
+    private var envs: [AppTestEnv] = []
     private let lock = NSLock()
-    func retain(_ env: Step4Env) {
+    func retain(_ env: AppTestEnv) {
         lock.lock()
         envs.append(env)
         lock.unlock()
     }
 }
 
-let step4EnvStore = Step4EnvStore()
+let appTestEnvStore = AppAppTestEnvStore()
 
-func makeStep4Env(
+func makeAppAppTestEnv(
     uploadMaxFileBytes: Int = 2_000_000_000,
     uploadMaxTotalBytes: Int = 4_000_000_000,
     aapt2Path: String? = nil
-) async throws -> Step4Env {
-    let logger = Logger(label: "test-step4")
+) async throws -> AppTestEnv {
+    let logger = Logger(label: "test")
     let db = try await Database.openInMemory(logger: logger)
     try await db.migrate(logger: logger)
     let keys = try KeyStore(masterKeyBase64: Data(repeating: 9, count: 32).base64EncodedString(), generation: 1)
     let dataDir = (NSTemporaryDirectory() as NSString)
-        .appendingPathComponent("ota-box-step4-tests-\(UUID().uuidString)")
+        .appendingPathComponent("ota-box-tests-\(UUID().uuidString)")
     let config = AppConfig(
         host: "127.0.0.1", port: 0, dataDir: dataDir,
         masterKeyBase64: nil, masterKeyGeneration: 1,
@@ -214,31 +216,31 @@ func makeStep4Env(
         config: config, db: db, audit: audit, jobs: JobRegistry(logger: logger),
         outbox: outbox, keys: keys, auth: auth
     )
-    let env = Step4Env(
+    let env = AppTestEnv(
         config: config, db: db, keys: keys, audit: audit, outbox: outbox,
         auth: auth, context: context, logger: logger, dataDir: dataDir
     )
-    step4EnvStore.retain(env)
+    appTestEnvStore.retain(env)
     return env
 }
 
-func makeStep4App(_ env: Step4Env) -> some ApplicationProtocol {
+func makeTestApp(_ env: AppTestEnv) -> some ApplicationProtocol {
     buildApplication(config: env.config, context: env.context, services: [], logger: env.logger)
 }
 
-let step4TOTPSecret = Data("12345678901234567890".utf8)
-let step4Password = "correct-horse-battery"
+let testTOTPSecret = Data("12345678901234567890".utf8)
+let appTestPassword = "correct-horse-battery"
 
 @discardableResult
-func seedStep4User(
-    env: Step4Env, email: String, role: String = "tester"
+func seedTestUser(
+    env: AppTestEnv, email: String, role: String = "tester"
 ) async throws -> UserRecord {
     let users = UserRepository(db: env.db)
     let created = try await users.create(name: "Test User", email: email, role: role)
-    try await users.setPasswordHash(userID: created.id, hash: try Passwords.hash(step4Password))
+    try await users.setPasswordHash(userID: created.id, hash: try Passwords.hash(appTestPassword))
     try await users.setTOTPSecret(
         userID: created.id,
-        encrypted: try env.keys.encrypt(step4TOTPSecret, for: .totpEncryption),
+        encrypted: try env.keys.encrypt(testTOTPSecret, for: .totpEncryption),
         lastUsedStep: nil
     )
     try await users.updateProfile(userID: created.id, name: nil, email: nil, role: nil, status: "active")
@@ -247,7 +249,7 @@ func seedStep4User(
 
 // MARK: - HTTP helpers
 
-struct Step4HTTPResult {
+struct TestHTTPResult {
     let status: HTTPResponse.Status
     let data: Data
     let cookies: [String: String]
@@ -261,7 +263,7 @@ struct Step4HTTPResult {
     var csrfToken: String? { json["csrf_token"] as? String }
 }
 
-func step4Call<C: TestClientProtocol>(
+func testCall<C: TestClientProtocol>(
     _ client: C,
     _ method: HTTPRequest.Method,
     _ uri: String,
@@ -271,7 +273,7 @@ func step4Call<C: TestClientProtocol>(
     cookie: String? = nil,
     csrf: String? = nil,
     authorization: String? = nil
-) async throws -> Step4HTTPResult {
+) async throws -> TestHTTPResult {
     var headers: HTTPFields = [:]
     if json != nil {
         headers[.contentType] = "application/json"
@@ -300,24 +302,24 @@ func step4Call<C: TestClientProtocol>(
                 cookies[String(pair[0])] = String(pair[1])
             }
         }
-        return Step4HTTPResult(status: response.status, data: data, cookies: cookies)
+        return TestHTTPResult(status: response.status, data: data, cookies: cookies)
     }
 }
 
-func step4CookieHeader(_ cookies: [String: String], names: [String]) -> String {
+func testCookieHeader(_ cookies: [String: String], names: [String]) -> String {
     names.compactMap { name in cookies[name].map { "\(name)=\($0)" } }.joined(separator: "; ")
 }
 
-func step4Login<C: TestClientProtocol>(
+func testLogin<C: TestClientProtocol>(
     _ client: C, email: String
 ) async throws -> (cookie: String, csrf: String) {
-    let first = try await step4Call(client, .post, "/auth/login", json: ["email": email, "password": step4Password])
+    let first = try await testCall(client, .post, "/auth/login", json: ["email": email, "password": appTestPassword])
     XCTAssertEqual(first.status, .ok, "login first factor failed: \(first.json)")
-    let preAuth = step4CookieHeader(first.cookies, names: [SessionRepository.preAuthCookieName])
-    let code = TOTP.code(secret: step4TOTPSecret, step: TOTP.step(for: Date()) + 1)
-    let second = try await step4Call(client, .post, "/auth/totp", json: ["code": code], cookie: preAuth)
+    let preAuth = testCookieHeader(first.cookies, names: [SessionRepository.preAuthCookieName])
+    let code = TOTP.code(secret: testTOTPSecret, step: TOTP.step(for: Date()) + 1)
+    let second = try await testCall(client, .post, "/auth/totp", json: ["code": code], cookie: preAuth)
     XCTAssertEqual(second.status, .ok, "login second factor failed: \(second.json)")
-    let session = step4CookieHeader(second.cookies, names: [SessionRepository.sessionCookieName])
+    let session = testCookieHeader(second.cookies, names: [SessionRepository.sessionCookieName])
     XCTAssertFalse(session.isEmpty)
     return (session, second.csrfToken ?? "")
 }

@@ -11,9 +11,9 @@ import XCTest
 
 final class UploadTests: XCTestCase {
     func testUploadIPAHappyPath() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let appRecord = try await AppRepository(db: env.db)
             .create(name: "Test App", platform: "ios", bundleID: "com.example.testapp")
         let token = try await APITokenRepository(db: env.db).create(
@@ -26,7 +26,7 @@ final class UploadTests: XCTestCase {
                 (name: "file", filename: "app.ipa", contentType: "application/octet-stream", data: ipa),
                 (name: "release_notes", filename: nil, contentType: nil, data: Data("first build".utf8)),
             ])
-            let result = try await step4Call(
+            let result = try await testCall(
                 client, .post, "/api/apps/\(appRecord.id)/releases",
                 rawBody: body, contentType: contentType, authorization: "Bearer \(token.value)"
             )
@@ -68,9 +68,9 @@ final class UploadTests: XCTestCase {
     }
 
     func testUploadRejectsOversizeAndOutOfScope() async throws {
-        let env = try await makeStep4Env(uploadMaxFileBytes: 1024, uploadMaxTotalBytes: 2048)
-        let app = makeStep4App(env)
-        let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv(uploadMaxFileBytes: 1024, uploadMaxTotalBytes: 2048)
+        let app = makeTestApp(env)
+        let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let apps = AppRepository(db: env.db)
         let appA = try await apps.create(name: "A", platform: "ios", bundleID: "com.example.testapp")
         let appB = try await apps.create(name: "B", platform: "ios", bundleID: "com.example.other")
@@ -89,25 +89,25 @@ final class UploadTests: XCTestCase {
                 (name: "file", filename: "app.ipa", contentType: "application/octet-stream", data: ipa),
             ])
             // No token at all.
-            let noToken = try await step4Call(
+            let noToken = try await testCall(
                 client, .post, "/api/apps/\(appA.id)/releases",
                 rawBody: body, contentType: contentType
             )
             XCTAssertEqual(noToken.status, .unauthorized)
             // Token scoped to app A used against app B.
-            let wrongApp = try await step4Call(
+            let wrongApp = try await testCall(
                 client, .post, "/api/apps/\(appB.id)/releases",
                 rawBody: body, contentType: contentType, authorization: "Bearer \(tokenA.value)"
             )
             XCTAssertEqual(wrongApp.status, .forbidden)
             // A version-check token cannot upload.
-            let wrongKind = try await step4Call(
+            let wrongKind = try await testCall(
                 client, .post, "/api/apps/\(appA.id)/releases",
                 rawBody: body, contentType: contentType, authorization: "Bearer \(versionToken.value)"
             )
             XCTAssertEqual(wrongKind.status, .forbidden)
             // Correct scope but the file exceeds the per-file limit.
-            let oversize = try await step4Call(
+            let oversize = try await testCall(
                 client, .post, "/api/apps/\(appA.id)/releases",
                 rawBody: body, contentType: contentType, authorization: "Bearer \(tokenA.value)"
             )
@@ -118,9 +118,9 @@ final class UploadTests: XCTestCase {
     }
 
     func testUploadBundleIDMismatch() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let appRecord = try await AppRepository(db: env.db)
             .create(name: "Test App", platform: "ios", bundleID: "com.example.different")
         let token = try await APITokenRepository(db: env.db).create(
@@ -131,7 +131,7 @@ final class UploadTests: XCTestCase {
             let (body, contentType) = multipartBody(parts: [
                 (name: "file", filename: "app.ipa", contentType: "application/octet-stream", data: try Fixtures.ipa()),
             ])
-            let result = try await step4Call(
+            let result = try await testCall(
                 client, .post, "/api/apps/\(appRecord.id)/releases",
                 rawBody: body, contentType: contentType, authorization: "Bearer \(token.value)"
             )
@@ -140,9 +140,9 @@ final class UploadTests: XCTestCase {
     }
 
     func testAndroidAndDesktopUploadFlows() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let apps = AppRepository(db: env.db)
         let androidApp = try await apps.create(name: "Android", platform: "android", bundleID: "com.example.androidapp")
         let desktopApp = try await apps.create(name: "Desktop", platform: "desktop", bundleID: nil)
@@ -159,7 +159,7 @@ final class UploadTests: XCTestCase {
             let (apkBody, apkCT) = multipartBody(parts: [
                 (name: "file", filename: "app.apk", contentType: "application/vnd.android.package-archive", data: Fixtures.apk),
             ])
-            let apkResult = try await step4Call(
+            let apkResult = try await testCall(
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: apkBody, contentType: apkCT, authorization: "Bearer \(androidToken.value)"
             )
@@ -175,7 +175,7 @@ final class UploadTests: XCTestCase {
                 (name: "build_number", filename: nil, contentType: nil, data: Data("9".utf8)),
                 (name: "file_macos", filename: "app.zip", contentType: "application/zip", data: Data("payload".utf8)),
             ])
-            let deskResult = try await step4Call(
+            let deskResult = try await testCall(
                 client, .post, "/api/apps/\(desktopApp.id)/releases",
                 rawBody: deskBody, contentType: deskCT, authorization: "Bearer \(desktopToken.value)"
             )
@@ -186,9 +186,9 @@ final class UploadTests: XCTestCase {
     }
 
     func testSplitAPKAndPartValidation() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let androidApp = try await AppRepository(db: env.db).create(name: "Android", platform: "android", bundleID: "com.example.androidapp")
         let token = try await APITokenRepository(db: env.db).create(
             name: "CI", kind: "upload", appID: androidApp.id, createdByUserID: admin.id,
@@ -201,7 +201,7 @@ final class UploadTests: XCTestCase {
                 (name: "file_arm64-v8a", filename: "app.apk", contentType: "application/vnd.android.package-archive", data: Fixtures.apk),
                 (name: "file_armeabi-v7a", filename: "app.apk", contentType: "application/vnd.android.package-archive", data: Fixtures.apk),
             ])
-            let split = try await step4Call(
+            let split = try await testCall(
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: splitBody, contentType: splitCT, authorization: "Bearer \(token.value)"
             )
@@ -222,7 +222,7 @@ final class UploadTests: XCTestCase {
                 (name: "file", filename: "app.apk", contentType: nil, data: Fixtures.apk),
                 (name: "file_arm64-v8a", filename: "app.apk", contentType: nil, data: Fixtures.apk),
             ])
-            let mixed = try await step4Call(
+            let mixed = try await testCall(
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: mixBody, contentType: mixCT, authorization: "Bearer \(token.value)"
             )
@@ -233,7 +233,7 @@ final class UploadTests: XCTestCase {
                 (name: "file", filename: "a.apk", contentType: nil, data: Fixtures.apk),
                 (name: "file", filename: "b.apk", contentType: nil, data: Fixtures.apk),
             ])
-            let duplicate = try await step4Call(
+            let duplicate = try await testCall(
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: dupBody, contentType: dupCT, authorization: "Bearer \(token.value)"
             )
@@ -244,7 +244,7 @@ final class UploadTests: XCTestCase {
                 let (invalidBody, invalidCT) = multipartBody(parts: [
                     (name: partName, filename: "app.apk", contentType: nil, data: Fixtures.apk),
                 ])
-                let invalid = try await step4Call(
+                let invalid = try await testCall(
                     client, .post, "/api/apps/\(androidApp.id)/releases",
                     rawBody: invalidBody, contentType: invalidCT, authorization: "Bearer \(token.value)"
                 )
@@ -253,7 +253,7 @@ final class UploadTests: XCTestCase {
 
             // No token against a nonexistent app: authentication comes
             // first, so this is 401, not 404.
-            let probe = try await step4Call(
+            let probe = try await testCall(
                 client, .post, "/api/apps/999999/releases",
                 rawBody: splitBody, contentType: splitCT
             )
@@ -281,9 +281,9 @@ final class UploadTests: XCTestCase {
             [.posixPermissions: 0o755], ofItemAtPath: script.path
         )
 
-        let env = try await makeStep4Env(aapt2Path: script.path)
-        let app = makeStep4App(env)
-        let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv(aapt2Path: script.path)
+        let app = makeTestApp(env)
+        let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let androidApp = try await AppRepository(db: env.db).create(name: "Android", platform: "android", bundleID: "com.example.androidapp")
         let token = try await APITokenRepository(db: env.db).create(
             name: "CI", kind: "upload", appID: androidApp.id, createdByUserID: admin.id,
@@ -293,7 +293,7 @@ final class UploadTests: XCTestCase {
             let (mismatchBody, mismatchCT) = multipartBody(parts: [
                 (name: "file_armeabi-v7a", filename: "app.apk", contentType: nil, data: Fixtures.apk),
             ])
-            let mismatch = try await step4Call(
+            let mismatch = try await testCall(
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: mismatchBody, contentType: mismatchCT, authorization: "Bearer \(token.value)"
             )
@@ -302,7 +302,7 @@ final class UploadTests: XCTestCase {
             let (matchBody, matchCT) = multipartBody(parts: [
                 (name: "file_arm64-v8a", filename: "app.apk", contentType: nil, data: Fixtures.apk),
             ])
-            let match = try await step4Call(
+            let match = try await testCall(
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: matchBody, contentType: matchCT, authorization: "Bearer \(token.value)"
             )
@@ -313,9 +313,9 @@ final class UploadTests: XCTestCase {
     }
 
     func testBrokenUploadsReturn400() async throws {
-        let env = try await makeStep4Env()
-        let app = makeStep4App(env)
-        let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let env = try await makeAppAppTestEnv()
+        let app = makeTestApp(env)
+        let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let apps = AppRepository(db: env.db)
         let iosApp = try await apps.create(name: "iOS", platform: "ios", bundleID: "com.example.testapp")
         let androidApp = try await apps.create(name: "Android", platform: "android", bundleID: "com.example.androidapp")
@@ -352,7 +352,7 @@ final class UploadTests: XCTestCase {
             let (garbageIPA, garbageIPACT) = multipartBody(parts: [
                 (name: "file", filename: "app.ipa", contentType: nil, data: Data("this is not a zip".utf8)),
             ])
-            let badIPA = try await step4Call(
+            let badIPA = try await testCall(
                 client, .post, "/api/apps/\(iosApp.id)/releases",
                 rawBody: garbageIPA, contentType: garbageIPACT, authorization: "Bearer \(iosToken.value)"
             )
@@ -361,7 +361,7 @@ final class UploadTests: XCTestCase {
             let (expiredBody, expiredCT) = multipartBody(parts: [
                 (name: "file", filename: "app.ipa", contentType: nil, data: expiredIPA),
             ])
-            let expired = try await step4Call(
+            let expired = try await testCall(
                 client, .post, "/api/apps/\(iosApp.id)/releases",
                 rawBody: expiredBody, contentType: expiredCT, authorization: "Bearer \(iosToken.value)"
             )
@@ -370,7 +370,7 @@ final class UploadTests: XCTestCase {
             let (garbageAPK, garbageAPKCT) = multipartBody(parts: [
                 (name: "file", filename: "app.apk", contentType: nil, data: Data("this is not a zip".utf8)),
             ])
-            let badAPK = try await step4Call(
+            let badAPK = try await testCall(
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: garbageAPK, contentType: garbageAPKCT, authorization: "Bearer \(androidToken.value)"
             )
@@ -383,7 +383,7 @@ final class UploadTests: XCTestCase {
     }
 
     func testUploadTempCleanup() async throws {
-        let env = try await makeStep4Env()
+        let env = try await makeAppAppTestEnv()
         let tempDir = (env.config.uploadTempDir as NSString).appendingPathComponent("stale")
         try FileManager.default.createDirectory(atPath: tempDir, withIntermediateDirectories: true)
         let file = (tempDir as NSString).appendingPathComponent("leftover.bin")
