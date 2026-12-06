@@ -17,6 +17,10 @@ import XCTest
 //   DeveloperCertificates; the CMS signer certificate (self-signed,
 //   generated for the fixture) expires 2028-01-10 and must not be used
 //   as the developer signing-certificate expiry.
+// - developerCertificate: a self-signed EC certificate expiring
+//   2031-01-14T06:57:33Z, deliberately different from the CMS signer
+//   certificate above. It is inserted as a DeveloperCertificates entry
+//   to verify that the expiry is read from the plist.
 // - apk: a minimal APK assembled by a script — a hand-built binary
 //   AndroidManifest.xml (package com.example.androidapp, versionCode 42,
 //   versionName 1.2.3, label/icon as resource references) and a
@@ -27,6 +31,7 @@ import XCTest
 
 private enum Fixtures {
     static let mobileprovision = Data(base64Encoded: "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")!
+    static let developerCertificate = Data(base64Encoded: "MIIBnjCCAUWgAwIBAgIUXu4wtPbqYpD1F0TQ3OOgxMFOQ08wCgYIKoZIzj0EAwIwJTEjMCEGA1UEAwwaVGVzdCBEZXZlbG9wZXIgQ2VydGlmaWNhdGUwHhcNMjYxMjA2MDY1NzMzWhcNMzEwMTE0MDY1NzMzWjAlMSMwIQYDVQQDDBpUZXN0IERldmVsb3BlciBDZXJ0aWZpY2F0ZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABI78NoqpHNQd5qArtOXGJa2pTPupORWzRfz5Zr4nli0Ffl7M9RuYw2g6Iz5IMzhB6bZDZywRHCVn/1Cv4fxG/gmjUzBRMB0GA1UdDgQWBBQITCuGh4yb3Mu1VIFRJ/gDfHysNDAfBgNVHSMEGDAWgBQITCuGh4yb3Mu1VIFRJ/gDfHysNDAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIHL6ZHPxzQ/bbftDiIMYruX2h720cyiC0xQlCYdfYMo1AiBXsg96GRvyMZ7SE2JuDRgJ/xE9AZey+cddoHzsS7DdTQ==")!
     static let apk = Data(base64Encoded: "UEsDBBQAAAAIAJkLhl1yPz8IIwEAAEgCAAATAAAAQW5kcm9pZE1hbmlmZXN0LnhtbHWQPU/DMBCGz/kgqbJ0QFUk+gsikYiPATGWpQNCTIwIk7jUqpNYiUFIDOVHMPJf6Rvq0rQqZz3R3evLne9cCmnqEDEadx+KyBr8KW3tFFyBCbgHj0ABAz7AF/gGSTI3Rl9nWZvPRcnblFdFU8sizesy43qRNaLNrEZhWPJKzkRrKAg0zxf8RVAUvYmmlXV1Uxe96I6XXcS1VjLnBgr5vuLPQpHnyRzhaIQeqXjnpVZi0xf5yDtLz9MLimOtuJnVTTl5lap46LWhTxbSJe3aicPYGKzXwZhDa//P2JBi6/7ANrID/WlP7348xnF7OtaO7f/ihlZ37R3iYWI1Dwxs3sDWv92r79v6Tu95R9taaM+WnRbsaM7SPTBDV+uQ3s3A/pl5BVBLAwQUAAAACACZC4Zd/sRMsMwAAADoAgAADgAAAHJlc291cmNlcy5hcnNjY2LgYXjBxMDAyADCMgwxQBrIhQCgoAoDAggDsYCAY15KUX5mikJIanGJgmNBAYOSUlFqsX5uZkFuYoFuRUVFRkpBpn5mcnxOYmleckZqkV5BXjrQUAXGBqDB9UAzEhkKgHDkAgVGSBhHMCLCGhT2Fgy4w54TiNnYikuKMoGBycGRUpRYnpiUkwrW54BHHzcQc3AkFhTE5yXmpjJwcyNFDEieiUmAQYQBFv9QI5h8GBKQxAKA2IIC/3IgaGZkO5mw2AkTo4adjFA7QTQAUEsDBBQAAAAIAJkLhl1bxBc9YAAAAGcAAAAiAAAAcmVzL21pcG1hcC14eHhoZHBpL2ljX2xhdW5jaGVyLnBuZ+sM8HPn5ZLiYmBgYHFOd/IE0gyzg34GAyleTw+XIJA4EDNxsAHJ+hW1yUBKztPFMSQ5IeHH//kLGxcebGxk7Gh4cGTLlP8KDCn/zK+H2zMysDwyfgwyytPVz2WdU0ITAFBLAQIUAxQAAAAIAJkLhl1yPz8IIwEAAEgCAAATAAAAAAAAAAAAAACAAQAAAABBbmRyb2lkTWFuaWZlc3QueG1sUEsBAhQDFAAAAAgAmQuGXf7ETLDMAAAA6AIAAA4AAAAAAAAAAAAAAIABVAEAAHJlc291cmNlcy5hcnNjUEsBAhQDFAAAAAgAmQuGXVvEFz1gAAAAZwAAACIAAAAAAAAAAAAAAIABTAIAAHJlcy9taXBtYXAteHh4aGRwaS9pY19sYXVuY2hlci5wbmdQSwUGAAAAAAMAAwDNAAAA7AIAAAAA")!
     static let cgbiPNG = Data(base64Encoded: "iVBORw0KGgoAAAAEQ2dCSQAAAACbUvlTAAAADUlIRFIAAAAEAAAAAggGAAAAf6h9YwAAAB5JREFUY2Bg+P+foYGhwYGBAYiA4MS0lP8gAGT+N9dXPwEABOIz4wAAAABJRU5ErkJggg==")!
 
@@ -884,7 +889,11 @@ final class Step4HTTPTests: XCTestCase {
     }
 
     func testProfileTypesAndPlainPlistFallback() throws {
-        func profilePlist(devices: [String]?, getTaskAllow: Bool?) -> Data {
+        func profilePlist(
+            devices: [String]?,
+            getTaskAllow: Bool?,
+            developerCertificates: [Data]? = nil
+        ) -> Data {
             var dict: [String: Any] = [
                 "Name": "Test",
                 "ExpirationDate": Date(timeIntervalSince1970: 1_893_456_000), // 2030-01-01
@@ -892,12 +901,27 @@ final class Step4HTTPTests: XCTestCase {
             ]
             if let devices { dict["ProvisionedDevices"] = devices }
             if let getTaskAllow { dict["Entitlements"] = ["get-task-allow": getTaskAllow] }
+            if let developerCertificates { dict["DeveloperCertificates"] = developerCertificates }
             return try! PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
         }
         let udid = "00008110-000A1B2C3D4E501E"
         // A plain plist (no CMS wrapper) parses via the fallback path.
         let adhoc = try MobileProvisionParser.parse(profilePlist(devices: [udid], getTaskAllow: nil))
         XCTAssertEqual(adhoc.type, "adhoc")
+        // The signing-certificate expiry comes from the first
+        // DeveloperCertificates entry in the plist. This certificate's
+        // expiry differs from the CMS signer certificate in the fixture
+        // above, so the expected date also shows that the CMS certificate
+        // set is not being used as a fallback.
+        let withDeveloperCertificate = try MobileProvisionParser.parse(profilePlist(
+            devices: [udid],
+            getTaskAllow: nil,
+            developerCertificates: [Fixtures.developerCertificate]
+        ))
+        XCTAssertEqual(
+            SessionRepository.format(try XCTUnwrap(withDeveloperCertificate.signingCertExpiresAt)),
+            "2031-01-14T06:57:33Z"
+        )
         // BER-style bytes around the plist defeat DER parsing; the
         // plaintext span extraction must still find the plist.
         var berish = Data([0x30, 0x82, 0xFF, 0xFF, 0x30, 0x0A, 0x06, 0x08])

@@ -67,7 +67,7 @@
 | content_type | TEXT NOT NULL | |
 | profile_type | TEXT | iOS のみ: `adhoc` / `inhouse` |
 | profile_expires_at | TEXT | iOS のみ |
-| signing_cert_expires_at | TEXT | iOS のみ |
+| signing_cert_expires_at | TEXT | iOS のみ。`DeveloperCertificates` が無い場合は NULL |
 | created_at | TEXT NOT NULL | |
 
 ## release_provisioned_devices
