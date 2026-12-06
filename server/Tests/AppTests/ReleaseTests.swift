@@ -198,6 +198,82 @@ final class ReleaseTests: XCTestCase {
     }
 
 
+    func testPlatformCannotChangeAfterReleaseExists() async throws {
+        let env = try await makeAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+        let apps = AppRepository(db: env.db)
+        let appRecord = try await apps.create(name: "App", platform: "ios", bundleID: "com.example.testapp")
+        _ = try await ReleaseRepository(db: env.db).create(
+            appID: appRecord.id, version: "1.0", buildNumber: "1", releaseNotes: nil,
+            uploadedByUserID: nil, uploadedByTokenID: nil, artifacts: []
+        )
+        try await app.test(.router) { client in
+            let admin = try await testLogin(client, email: "admin@example.com")
+            // Changing the platform is a conflict once a release exists,
+            // even when the rest of the request is valid.
+            let changed = try await testCall(
+                client, .patch, "/api/apps/\(appRecord.id)",
+                json: ["name": "Renamed", "platform": "android", "bundle_id": "com.example.androidapp"],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(changed.status, .conflict, "patch failed: \(changed.json)")
+            // Naming the current platform and editing other fields is fine.
+            let samePlatform = try await testCall(
+                client, .patch, "/api/apps/\(appRecord.id)",
+                json: ["name": "Renamed", "platform": "ios"],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(samePlatform.status, .ok, "patch failed: \(samePlatform.json)")
+            XCTAssertEqual(samePlatform.json["name"] as? String, "Renamed")
+            XCTAssertEqual(samePlatform.json["platform"] as? String, "ios")
+        }
+        // The repository refuses too, so a release registered between the
+        // route's check and the UPDATE is not left under another platform.
+        let refused = try await apps.update(
+            id: appRecord.id, name: nil, platform: "desktop", bundleID: .some(nil)
+        )
+        XCTAssertEqual(refused?.platform, "ios")
+        XCTAssertEqual(refused?.bundleID, "com.example.testapp")
+    }
+
+
+    func testReleaseRegistrationRefusesPlatformChangedDuringUpload() async throws {
+        let env = try await makeAppTestEnv()
+        let apps = AppRepository(db: env.db)
+        let appRecord = try await apps.create(
+            name: "App", platform: "ios", bundleID: "com.example.testapp"
+        )
+        // The upload started while the app was iOS; before registration,
+        // the still release-less app was switched to Android.
+        _ = try await apps.update(
+            id: appRecord.id, name: nil, platform: "android",
+            bundleID: .some("com.example.androidapp")
+        )
+
+        do {
+            _ = try await ReleaseRepository(db: env.db).create(
+                appID: appRecord.id, expectedPlatform: "ios",
+                version: "1.0", buildNumber: "1", releaseNotes: nil,
+                uploadedByUserID: nil, uploadedByTokenID: nil, artifacts: []
+            )
+            XCTFail("expected platformChanged")
+        } catch let error as ReleaseRepositoryError {
+            XCTAssertEqual(error, .platformChanged)
+        }
+        let refusedReleases = try await ReleaseRepository(db: env.db).list(appID: appRecord.id)
+        XCTAssertEqual(refusedReleases.count, 0)
+
+        // Registering against the current platform still works.
+        _ = try await ReleaseRepository(db: env.db).create(
+            appID: appRecord.id, expectedPlatform: "android",
+            version: "1.0", buildNumber: "1", releaseNotes: nil,
+            uploadedByUserID: nil, uploadedByTokenID: nil, artifacts: []
+        )
+        let releases = try await ReleaseRepository(db: env.db).list(appID: appRecord.id)
+        XCTAssertEqual(releases.count, 1)
+    }
+
     func testDeletedReleaseStatusCannotChange() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)

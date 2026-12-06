@@ -253,6 +253,14 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         if let name = body.name, name.isEmpty {
             return jsonError(.badRequest, "bad_request", "名前が空です")
         }
+        // Once an app has a release, its platform is fixed: the existing
+        // releases' kinds would no longer match the app (docs/spec.md
+        // §6.1). The repository re-checks this in the UPDATE itself.
+        let platformChangeMessage = "リリースがあるアプリのプラットフォームは変更できません"
+        if let platform = body.platform, platform != current.platform,
+           try await apps.hasReleases(appID: id) {
+            return jsonError(.conflict, "conflict", platformChangeMessage)
+        }
         // Validate the app as it will be after the change: switching an
         // app to iOS/Android needs a bundle ID too, not only clearing one.
         if let message = bundleIDProblem(
@@ -261,7 +269,14 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         ) {
             return jsonError(.badRequest, "bad_request", message)
         }
-        let app = try await apps.update(id: id, name: body.name, platform: body.platform, bundleID: body.bundle_id)
+        guard let app = try await apps.update(
+            id: id, name: body.name, platform: body.platform, bundleID: body.bundle_id
+        ) else {
+            return jsonError(.notFound, "not_found", "アプリが見つかりません")
+        }
+        if let platform = body.platform, app.platform != platform {
+            return jsonError(.conflict, "conflict", platformChangeMessage)
+        }
         var appChanges: [String: String] = [:]
         if let name = body.name { appChanges["name"] = name }
         if let platform = body.platform { appChanges["platform"] = platform }
@@ -273,7 +288,7 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
             targetType: "app", targetId: id, ipAddress: clientIP(request, context: ctx),
             detailsJSON: AuditDetails.json(appChanges)
         )
-        return jsonResponse(AppResponse(app!))
+        return jsonResponse(AppResponse(app))
     }
 
     router.get("api/apps/:id/releases") { request, ctx -> Response in
