@@ -107,13 +107,35 @@ final class DeviceTests: XCTestCase {
         XCTAssertEqual(pendingAudits.first?.column("c")?.integer, 2)
     }
 
+    func testDeviceRegistrationRequiresUserID() async throws {
+        let env = try await makeAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+        try await app.test(.router) { client in
+            let admin = try await testLogin(client, email: "admin@example.com")
+            for json: [String: Any] in [
+                ["udid": "00008101-0000000000000001"],
+                ["udid": "00008101-0000000000000001", "user_id": NSNull()],
+            ] {
+                let result = try await testCall(
+                    client, .post, "/api/devices",
+                    json: json, cookie: admin.cookie, csrf: admin.csrf
+                )
+                XCTAssertEqual(result.status, .badRequest, "\(json): \(result.json)")
+            }
+        }
+        let devices = try await DeviceRepository(db: env.db).list(status: nil)
+        XCTAssertEqual(devices.count, 0)
+    }
+
     func testDeviceCSVQuotedFields() {
         // A doubled quote inside a quoted field is a literal quote, and
         // commas inside quotes do not split the field.
-        let csv = "00008101-0000000000000001,,\"iPhone \"\"Pro\"\", Max\",26.0"
+        let csv = "00008101-0000000000000001,1,\"iPhone \"\"Pro\"\", Max\",26.0"
         let rows = DeviceCSV.parse(csv)
         XCTAssertEqual(rows.count, 1)
         XCTAssertNil(rows.first?.error)
+        XCTAssertEqual(rows.first?.userID, 1)
         XCTAssertEqual(rows.first?.product, "iPhone \"Pro\", Max")
         XCTAssertEqual(rows.first?.osVersion, "26.0")
     }
@@ -163,9 +185,12 @@ final class DeviceTests: XCTestCase {
             let lines = result.json["results"] as? [[String: Any]]
             XCTAssertEqual(lines?.count, 2)
             XCTAssertEqual(lines?.first?["outcome"] as? String, "registered")
+            // The owner is required: the row without user_id is an error.
+            XCTAssertEqual(lines?.last?["outcome"] as? String, "error")
 
-            // Importing the same rows again creates nothing: both rows are
-            // reported as existing, not as new registrations.
+            // Importing the same rows again creates nothing new: the
+            // registered row is reported as existing, and the ownerless
+            // row is an error again.
             let repeated = try await testCall(
                 client, .post, "/api/devices",
                 rawBody: Data(csv.utf8), contentType: "text/csv",
@@ -174,10 +199,10 @@ final class DeviceTests: XCTestCase {
             XCTAssertEqual(repeated.status, .ok, "csv re-import failed: \(repeated.json)")
             let repeatedLines = repeated.json["results"] as? [[String: Any]]
             XCTAssertEqual(repeatedLines?.count, 2)
-            XCTAssertEqual(repeatedLines?.map { $0["outcome"] as? String }, ["existing", "existing"])
+            XCTAssertEqual(repeatedLines?.map { $0["outcome"] as? String }, ["existing", "error"])
         }
         let devices = try await DeviceRepository(db: env.db).list(status: nil)
-        XCTAssertEqual(devices.count, 2)
+        XCTAssertEqual(devices.count, 1)
         let importAudits = try await env.db.query(
             "SELECT details FROM audit_logs WHERE action = 'device.csv_imported' ORDER BY id"
         )
@@ -188,7 +213,7 @@ final class DeviceTests: XCTestCase {
         )
         XCTAssertEqual(details["registered"] as? Int, 0)
         XCTAssertEqual(details["pending"] as? Int, 0)
-        XCTAssertEqual(details["existing"] as? Int, 2)
+        XCTAssertEqual(details["existing"] as? Int, 1)
     }
 
     // MARK: - PR #17 review fixes

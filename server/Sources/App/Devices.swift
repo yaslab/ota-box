@@ -50,7 +50,7 @@ struct DeviceRepository: Sendable {
         return parts.allSatisfy { part in part.allSatisfy(isHex) }
     }
 
-    func register(userID: Int?, udid rawUDID: String, product: String?, osVersion: String?) async throws -> RegisterOutcome {
+    func register(userID: Int, udid rawUDID: String, product: String?, osVersion: String?) async throws -> RegisterOutcome {
         let udid = Self.normalizeUDID(rawUDID)
         // The check and the insert must be atomic: without the transaction,
         // two concurrent registrations of the same UDID can both see no
@@ -81,22 +81,22 @@ struct DeviceRepository: Sendable {
         return rows.first.map(Self.record(from:))
     }
 
-    func pendingDevice(udid: String, userID: Int?) async throws -> DeviceRecord? {
+    func pendingDevice(udid: String, userID: Int) async throws -> DeviceRecord? {
         let rows = try await db.query(
-            "SELECT * FROM devices WHERE udid = ? AND status = 'pending' AND user_id IS ?",
-            [.text(udid), userID.map(SQLiteData.integer) ?? .null]
+            "SELECT * FROM devices WHERE udid = ? AND status = 'pending' AND user_id = ?",
+            [.text(udid), .integer(userID)]
         )
         return rows.first.map(Self.record(from:))
     }
 
-    private func insert(userID: Int?, udid: String, product: String?, osVersion: String?, status: String) async throws -> DeviceRecord {
+    private func insert(userID: Int, udid: String, product: String?, osVersion: String?, status: String) async throws -> DeviceRecord {
         try await db.execute(
             """
             INSERT INTO devices (user_id, udid, product, os_version, apple_registration_status, status, created_at)
             VALUES (?, ?, ?, ?, 'unregistered', ?, ?)
             """,
             [
-                userID.map(SQLiteData.integer) ?? .null,
+                .integer(userID),
                 .text(udid),
                 product.map(SQLiteData.text) ?? .null,
                 osVersion.map(SQLiteData.text) ?? .null,
@@ -186,7 +186,8 @@ struct DeviceRepository: Sendable {
 }
 
 /// CSV import for devices (docs/spec.md §6.1). Format: one device per
-/// line, columns `udid[, user_id[, product[, os_version]]]`. A header row
+/// line, columns `udid,user_id[,product[,os_version]]`. The owner
+/// (`user_id`) is required on every row. A header row
 /// whose first column is `udid` (any case) is skipped. Blank lines and
 /// lines starting with `#` are ignored.
 enum DeviceCSV {
@@ -201,8 +202,8 @@ enum DeviceCSV {
 
     /// Parses the CSV text into rows. Rows that cannot be used carry an
     /// `error` message instead of being silently reinterpreted: a
-    /// non-numeric `user_id` is a row error (it used to be treated as
-    /// "no user"), and so is a malformed UDID.
+    /// missing or non-numeric `user_id` is a row error (the owner is
+    /// required, docs/spec.md §6.1), and so is a malformed UDID.
     static func parse(_ text: String) -> [LineResult] {
         var results: [LineResult] = []
         // Split into physical lines. `components(separatedBy: .newlines)`
@@ -226,6 +227,8 @@ enum DeviceCSV {
                 } else {
                     error = "user_id が数値ではありません"
                 }
+            } else {
+                error = "user_id が必要です"
             }
             if error == nil, !DeviceRepository.isValidUDID(first) {
                 error = "UDID の形式が正しくありません"

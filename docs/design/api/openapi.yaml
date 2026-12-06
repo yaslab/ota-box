@@ -262,10 +262,11 @@ components:
           type: string
     DeviceCreate:
       type: object
-      required: [udid]
+      required: [udid, user_id]
       properties:
         user_id:
-          type: [integer, "null"]
+          type: integer
+          description: 所有者であるユーザーの ID（必須）
         udid:
           type: string
         product:
@@ -1396,8 +1397,10 @@ paths:
       summary: 端末登録（管理者。単件は JSON、一括は CSV）
       description: |
         JSON で1件登録するほか、`Content-Type: text/csv` で CSV の一括
-        取り込みも受け付ける。CSV の列は `udid[, user_id[, product[,
-        os_version]]]` で、先頭が `udid` のヘッダー行は読み飛ばす。
+        取り込みも受け付ける。所有者である `user_id` はどちらでも必須。
+        CSV の列は `udid,user_id[,product[,os_version]]` で、`user_id` が
+        無い・空の行は行エラーになる。先頭が `udid` のヘッダー行は
+        読み飛ばす。
         フィールドは `"` で囲める。囲んだ中の `""` は `"` 1文字として
         読む。
         登録済みの UDID を別のユーザーが登録しようとした場合は上書き
