@@ -71,6 +71,7 @@
 - 実行形態: Caddy、APIサーバー、監視・ログ基盤（VictoriaMetrics、VictoriaLogs、Vector、node_exporter、Grafana）は Docker コンテナとして動かし、Docker Compose で管理する。SQLite ファイルとビルド保存ディレクトリはホスト側のボリュームに永続化する（ADR-0001）
 - 構築・デプロイ: VPS の初期設定と構成の反映は Ansible プレイブックで行い、手順をコードとしてリポジトリに残す（ADR-0001）。プレイブックは「初期設定」と「構成の反映」の2本に絞り、過度に作り込まない（このほかに、デプロイスクリプトを呼び出すだけの薄いプレイブックを置く）。APIサーバーのイメージの入れ替えは、Ansible が VPS に配置したデプロイスクリプトを GitHub Actions から承認付きで呼び出して行う（ADR-0004。フェーズ1.5で導入し、MVP の間は手元の Ansible から呼び出す。ADR-0007。詳細は以下）
 - CI/CD: APIサーバーのコンテナイメージは GitHub Actions でビルドし、GHCR（GitHub Container Registry）に保存する。デプロイは管理者が GitHub 上で承認すると、GitHub Actions が VPS 上のデプロイスクリプトを呼び出し、新しいイメージを取得して Docker Compose で入れ替える（ADR-0004。承認付きのデプロイはフェーズ1.5で導入する。デプロイフローの詳細は以下）
+- API定義の検査: CI で設計書の OpenAPI 定義（`docs/design/api/openapi.yaml`）を Redocly CLI の既定ルールで検査し、error があれば CI を失敗させる（lint は独立したジョブで、イメージのビルド・公開は止めない）（ADR-0010。詳細は `docs/design/infrastructure.md`）
 - メール送信: 招待メールとログイン通知メールを送るため、メール送信手段が別途必要になる。VPS からの直接送信は迷惑メール判定などで到達率が低いため、外部のメール送信サービス（SMTPリレー）経由とする
 - VPSのサイズ: メモリ **2GB程度**を前提とする。VPS上で動かすのは Caddy、APIサーバー、監視・ログ基盤（VictoriaMetrics、VictoriaLogs、Vector、node_exporter、Grafana）。監視・ログ基盤は Prometheus / Loki より省メモリな VictoriaMetrics / VictoriaLogs を使い、合計で 500MB 程度に収める（セクション10「監視・メトリクス」）。各コンテナには Compose でメモリ上限（`mem_limit`）を設定し、監視・ログ基盤の暴走でAPIサーバーが OOM で落ちないようにする
 - 月額目安: 数百〜1,500円（メモリ2GBクラスのVPS。転送量枠込み）
@@ -408,7 +409,7 @@ App Store Connect API（JWT認証、APIキー .p8）で以下を自動化でき�
   - ビルド段階のイメージは Dockerfile でタグとダイジェストを指定して固定し、更新は Dependabot のダイジェスト差し替えPRで取り込む（コンパイラの再現のため。出荷されるイメージではない）
   - 実行段階のイメージは固定せず、ビルドのたびに Debian のセキュリティ更新を取り込む（`apt-get upgrade`）。標準ライブラリを静的に組み込むため、実行段階に Swift のランタイムは要らない。「何が動いているか」は、できあがったイメージのダイジェストで追跡する
   - 週次で GitHub Actions をスケジュール実行し、main のビルドとテストを確認したうえで、キャッシュを使わずにイメージを再ビルド → GHCR へ push する。これで実行環境のパッチは最長1週間の遅れで反映される。新しいタグ（ビルド日時入り）とダイジェストになるため、上書きは起きない（セクション4「デプロイフロー」）。続けてデプロイのジョブが承認待ちになるので、管理者が承認すると反映される（承認しなければ反映されない。MVP の間は、管理者が手元の Ansible で新しいダイジェストをデプロイする）
-  - Dependabot で依存関係（Swift パッケージ、GitHub Actions、compose ファイルのイメージ）の更新PRも自動作成し、変更内容を確認できる形にする
+  - Dependabot で依存関係（Swift パッケージ、GitHub Actions、compose ファイルのイメージ、CI で使う npm パッケージ）の更新PRも自動作成し、変更内容を確認できる形にする
   - Watchtower のような常駐型の自動更新は使わない。イメージをダイジェストで固定し、承認を経て入れ替える方針（セクション4「デプロイフロー」）と競合し、「何が動いているか」がデプロイ記録から追えなくなるため
 
 ## 11. フェーズ分け

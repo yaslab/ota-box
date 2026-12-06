@@ -2,6 +2,9 @@
 .build/
 .swiftpm/
 
+# Node (tools/openapi-lint)
+node_modules/
+
 # Environment / secrets
 .env
 

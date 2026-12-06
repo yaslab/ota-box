@@ -8,6 +8,7 @@
 - セッション Cookie は `__Host-ota_session`、一次認証後の中間 Cookie は `__Host-ota_preauth`。どちらも `Secure; HttpOnly; SameSite=Lax; Path=/`
 - セッションで認可する状態変更リクエストは CSRF トークンを `X-CSRF-Token` ヘッダーで要求する。トークンはログイン完了時のレスポンスと `GET /account` で払い出す
 - アクティベーションと TOTP 再登録は2段階に分ける。パスワード（再登録では現在のパスワード）の入力を受けて otpauth URL を返し、確認コードの入力で確定する。確定するまでのシークレットの扱いは `docs/design/security.md` を参照
+- 認証不要のエンドポイント（ログイン、アクティベーション、パスワード再設定、TOTP 再登録）は、`openapi.yaml` で `security: []` を明示する。CI の lint（既定ルールの `security-defined`）が、認証の指定がない operation を error にするため（ADR-0010）
 - エラーはすべて `{ "error": { "code", "message" } }` の形で返す。一次認証の失敗は理由を区別せず `401` で同じ文言を返す
 
 ## アプリ変更

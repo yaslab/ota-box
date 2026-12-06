@@ -8,6 +8,11 @@ updates:
     directory: /server
     schedule:
       interval: weekly
+  # Redocly CLI for the OpenAPI lint in CI (docs/design/infrastructure.md).
+  - package-ecosystem: npm
+    directory: /tools/openapi-lint
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:

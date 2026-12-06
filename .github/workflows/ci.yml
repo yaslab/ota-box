@@ -9,6 +9,25 @@ permissions:
   contents: read
 
 jobs:
+  # Catches a broken openapi.yaml (e.g. an unquoted `Content-Type: text/csv`
+  # in a description). Default (recommended) ruleset: errors fail the job,
+  # warnings do not. A job of its own so it runs alongside the long build and
+  # a lint failure does not hide the Swift test results (ADR-0010).
+  # Redocly CLI and its dependencies are pinned by package-lock.json in
+  # tools/openapi-lint and updated through Dependabot.
+  openapi-lint:
+    name: Lint OpenAPI definition
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/openapi-lint
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Redocly CLI from the lockfile
+        run: npm ci
+      - name: Lint docs/design/api/openapi.yaml
+        run: npm run lint
+
   # Test and image build run in one job so the release build of the
   # Dockerfile build stage is compiled once: the image build below reuses it
   # from this runner's local Docker build cache. Split into two jobs, the
