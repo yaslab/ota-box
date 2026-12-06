@@ -13,9 +13,10 @@ import XCTest
 // The binary fixtures below were generated once and embedded as base64:
 // - mobileprovision: a CMS/PKCS#7 signed plist produced with
 //   `openssl cms -sign -nodetach` over a plist whose ExpirationDate is
-//   2027-05-01, ProvisionedDevices holds two UDIDs, and whose signing
-//   certificate (self-signed, generated for the fixture) expires
-//   2028-01-10.
+//   2027-05-01 and ProvisionedDevices holds two UDIDs. The plist has no
+//   DeveloperCertificates; the CMS signer certificate (self-signed,
+//   generated for the fixture) expires 2028-01-10 and must not be used
+//   as the developer signing-certificate expiry.
 // - apk: a minimal APK assembled by a script — a hand-built binary
 //   AndroidManifest.xml (package com.example.androidapp, versionCode 42,
 //   versionName 1.2.3, label/icon as resource references) and a
@@ -339,7 +340,10 @@ final class Step4MetadataTests: XCTestCase {
         XCTAssertEqual(SessionRepository.format(profile.expiresAt), "2027-05-01T12:00:00Z")
         XCTAssertEqual(profile.provisionedDevices.count, 2)
         XCTAssertTrue(profile.provisionedDevices.contains("00008110-000A1B2C3D4E501E"))
-        XCTAssertEqual(profile.signingCertExpiresAt.map(SessionRepository.format), "2028-01-10T00:48:18Z")
+        // The fixture plist has no DeveloperCertificates. The CMS signer
+        // certificate must not be substituted for the developer's, so the
+        // signing-certificate expiry stays nil.
+        XCTAssertNil(profile.signingCertExpiresAt)
     }
 
     func testCgBIPNGConversion() throws {
@@ -524,7 +528,7 @@ final class Step4HTTPTests: XCTestCase {
             XCTAssertEqual(artifacts?.first?["kind"] as? String, "ios-ipa")
             XCTAssertEqual(artifacts?.first?["profile_type"] as? String, "adhoc")
             XCTAssertEqual(artifacts?.first?["profile_expires_at"] as? String, "2027-05-01T12:00:00Z")
-            XCTAssertEqual(artifacts?.first?["signing_cert_expires_at"] as? String, "2028-01-10T00:48:18Z")
+            XCTAssertNil(artifacts?.first?["signing_cert_expires_at"] as? String)
         }
         // The file landed under the data dir and the app icon was set.
         let releases = try await ReleaseRepository(db: env.db).list(appID: appRecord.id)

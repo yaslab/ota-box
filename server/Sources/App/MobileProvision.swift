@@ -22,8 +22,10 @@ struct ProvisioningProfile: Sendable {
 /// was evaluated first (step 4 spike): its CMS types are internal
 /// (`@usableFromInline`) and the public `CMS` API only signs and verifies —
 /// it does not expose the encapsulated content — so the profile's plist
-/// cannot be reached through it. The certificates embedded in the plist
-/// (and, as a fallback, in the CMS) are parsed with X509.
+/// cannot be reached through it. The developer certificates embedded in
+/// the plist are parsed with X509. The CMS certificate set is not used
+/// for the signing-certificate expiry: it holds Apple's signing
+/// certificate, not the developer's.
 enum MobileProvisionParser {
     enum ParseError: Error {
         case notAProfile
@@ -60,12 +62,11 @@ enum MobileProvisionParser {
             }
             type = "adhoc"
         }
-        var certExpiry: Date?
+        let certExpiry: Date?
         if let certificates = plist["DeveloperCertificates"] as? [Data], let first = certificates.first {
             certExpiry = (try? Certificate(derEncoded: [UInt8](first)))?.notValidAfter
-        }
-        if certExpiry == nil {
-            certExpiry = firstCMSCertificateExpiry(in: data)
+        } else {
+            certExpiry = nil
         }
         return ProvisioningProfile(
             type: type,
@@ -114,28 +115,6 @@ enum MobileProvisionParser {
             throw ParseError.notAProfile
         }
         return Data(bytes)
-    }
-
-    /// notAfter of the first certificate in the CMS certificate set, if any.
-    private static func firstCMSCertificateExpiry(in data: Data) -> Date? {
-        guard let root = try? DER.parse([UInt8](data)),
-              let contentInfo = try? children(of: root), contentInfo.count == 2,
-              let explicit = try? children(of: contentInfo[1]), explicit.count == 1,
-              let signedData = try? children(of: explicit[0])
-        else { return nil }
-        for child in signedData.dropFirst(3) {
-            guard child.identifier.tagClass == ASN1Identifier.TagClass.contextSpecific,
-                  child.identifier.tagNumber == 0,
-                  let certNodes = try? children(of: child),
-                  let first = certNodes.first
-            else { continue }
-            var serializer = DER.Serializer()
-            guard (try? serializer.serialize(first)) != nil,
-                  let certificate = try? Certificate(derEncoded: serializer.serializedBytes)
-            else { continue }
-            return certificate.notValidAfter
-        }
-        return nil
     }
 
     private static func children(of node: ASN1Node) throws -> [ASN1Node] {
