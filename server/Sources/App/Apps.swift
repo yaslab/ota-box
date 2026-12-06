@@ -8,7 +8,6 @@ struct AppRecord: Sendable {
     let name: String
     let platform: String
     let bundleID: String?
-    let iconPath: String?
     let createdAt: String
     let updatedAt: String
 }
@@ -58,20 +57,12 @@ struct AppRepository: Sendable {
         return try await findByID(id)
     }
 
-    func setIconPath(id: Int, iconPath: String) async throws {
-        try await db.execute(
-            "UPDATE apps SET icon_path = ?, updated_at = ? WHERE id = ?",
-            [.text(iconPath), .text(Timestamp.now()), .integer(id)]
-        )
-    }
-
     static func record(from row: SQLiteRow) -> AppRecord {
         AppRecord(
             id: Int(row.column("id")?.integer ?? 0),
             name: row.column("name")?.string ?? "",
             platform: row.column("platform")?.string ?? "",
             bundleID: row.column("bundle_id")?.string,
-            iconPath: row.column("icon_path")?.string,
             createdAt: row.column("created_at")?.string ?? "",
             updatedAt: row.column("updated_at")?.string ?? ""
         )

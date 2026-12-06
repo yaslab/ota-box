@@ -40,7 +40,7 @@ final class UploadTests: XCTestCase {
             XCTAssertEqual(artifacts?.first?["profile_expires_at"] as? String, "2027-05-01T12:00:00Z")
             XCTAssertNil(artifacts?.first?["signing_cert_expires_at"] as? String)
         }
-        // The file landed under the data dir and the app icon was set.
+        // The file landed under the data dir and the release icon was set.
         let releases = try await ReleaseRepository(db: env.db).list(appID: appRecord.id)
         XCTAssertEqual(releases.count, 1)
         let artifacts = try await ReleaseRepository(db: env.db).artifacts(releaseID: releases[0].id)
@@ -49,8 +49,12 @@ final class UploadTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: storedPath))
         let stored = try Data(contentsOf: URL(fileURLWithPath: storedPath))
         XCTAssertEqual(stored, ipa)
-        let updatedApp = try await AppRepository(db: env.db).findByID(appRecord.id)
-        XCTAssertEqual(updatedApp?.iconPath, "\(appRecord.id)/icon.png")
+        let iconPath = try XCTUnwrap(releases[0].iconPath)
+        XCTAssertTrue(iconPath.hasPrefix("\(appRecord.id)/"), iconPath)
+        XCTAssertTrue(iconPath.hasSuffix("/icon.png"), iconPath)
+        XCTAssertNotEqual(iconPath, "\(appRecord.id)/icon.png")
+        let storedIconPath = (env.config.buildsDir as NSString).appendingPathComponent(iconPath)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: storedIconPath))
         // Provisioned devices were registered with the release.
         let deviceRows = try await env.db.query(
             "SELECT udid FROM release_provisioned_devices WHERE release_artifact_id = ? ORDER BY udid",

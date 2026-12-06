@@ -213,6 +213,31 @@ let allMigrations: [Migration] = [
         )
         """,
     ]),
+    // Issue #27: icons belong to a release, not to the app, so a page
+    // pinned to a release can show that release's icon. The old
+    // apps.icon_path column is left in place for now (forward-compatible
+    // migration, docs/spec.md §4): the previous application version can
+    // still run and keep using it after a rollback, and the column is
+    // dropped in a later migration. The current app-level icon is
+    // carried over to each app's newest non-deleted release only; older
+    // releases get no icon rather than sharing another release's file.
+    Migration(version: 5, compatibleDownTo: 1, statements: [
+        "ALTER TABLE releases ADD COLUMN icon_path TEXT",
+        """
+        UPDATE releases
+        SET icon_path = (SELECT apps.icon_path FROM apps WHERE apps.id = releases.app_id)
+        WHERE releases.id = (
+            SELECT newest.id FROM releases AS newest
+            WHERE newest.app_id = releases.app_id AND newest.status <> 'deleted'
+            ORDER BY newest.created_at DESC, newest.id DESC
+            LIMIT 1
+        )
+        AND EXISTS (
+            SELECT 1 FROM apps
+            WHERE apps.id = releases.app_id AND apps.icon_path IS NOT NULL
+        )
+        """,
+    ]),
 ]
 
 extension Database {

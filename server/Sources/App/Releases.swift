@@ -13,6 +13,7 @@ struct ReleaseRecord: Sendable {
     let uploadedByTokenID: Int?
     let status: String
     let isProtected: Bool
+    let iconPath: String?
     let createdAt: String
 }
 
@@ -68,6 +69,7 @@ struct ReleaseRepository: Sendable {
         releaseNotes: String?,
         uploadedByUserID: Int?,
         uploadedByTokenID: Int?,
+        iconPath: String? = nil,
         artifacts: [NewArtifact],
         auditRecord: (actor: AuditActor, action: String, ipAddress: String?, detailsJSON: String?)? = nil
     ) async throws -> (release: ReleaseRecord, artifacts: [ArtifactRecord]) {
@@ -75,14 +77,15 @@ struct ReleaseRepository: Sendable {
             let now = Timestamp.now()
             try await db.execute(
                 """
-                INSERT INTO releases (app_id, version, build_number, release_notes, uploaded_by_user_id, uploaded_by_token_id, status, is_protected, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?)
+                INSERT INTO releases (app_id, version, build_number, release_notes, uploaded_by_user_id, uploaded_by_token_id, status, is_protected, icon_path, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?, ?)
                 """,
                 [
                     .integer(appID), .text(version), .text(buildNumber),
                     releaseNotes.map(SQLiteData.text) ?? .null,
                     uploadedByUserID.map(SQLiteData.integer) ?? .null,
                     uploadedByTokenID.map(SQLiteData.integer) ?? .null,
+                    iconPath.map(SQLiteData.text) ?? .null,
                     .text(now),
                 ]
             )
@@ -127,7 +130,8 @@ struct ReleaseRepository: Sendable {
             let release = ReleaseRecord(
                 id: releaseID, appID: appID, version: version, buildNumber: buildNumber,
                 releaseNotes: releaseNotes, uploadedByUserID: uploadedByUserID,
-                uploadedByTokenID: uploadedByTokenID, status: "active", isProtected: false, createdAt: now
+                uploadedByTokenID: uploadedByTokenID, status: "active", isProtected: false,
+                iconPath: iconPath, createdAt: now
             )
             if let auditRecord {
                 try await AuditLogRepository(db: db).record(
@@ -206,6 +210,7 @@ struct ReleaseRepository: Sendable {
             uploadedByTokenID: uploadedByToken,
             status: row.column("status")?.string ?? "",
             isProtected: protectedValue != 0,
+            iconPath: row.column("icon_path")?.string,
             createdAt: row.column("created_at")?.string ?? ""
         )
     }

@@ -396,7 +396,9 @@ struct UploadService: Sendable {
         let absoluteReleaseDir = (buildsDir as NSString).appendingPathComponent(releaseDir)
         try FileManager.default.createDirectory(atPath: absoluteReleaseDir, withIntermediateDirectories: true)
         var movedPaths: [String] = []
-        var usedNames: Set<String> = []
+        // Reserve icon.png for the extracted icon so an uploaded file
+        // with that name cannot collide with it in the release directory.
+        var usedNames: Set<String> = iconPNG == nil ? [] : ["icon.png"]
         var newArtifacts: [NewArtifact] = []
         do {
             for pending in pendingArtifacts {
@@ -416,6 +418,24 @@ struct UploadService: Sendable {
                 artifact.storagePath = "\(releaseDir)/\(storageName)"
                 newArtifacts.append(artifact)
             }
+            // The icon belongs to this release and lives next to its
+            // artifacts. It is best-effort like the extraction itself:
+            // if writing it fails, the release is registered without an
+            // icon instead of failing the whole upload.
+            var iconPath: String?
+            if let iconPNG {
+                let relativeIconPath = "\(releaseDir)/icon.png"
+                let absoluteIconPath = (buildsDir as NSString).appendingPathComponent(relativeIconPath)
+                do {
+                    try iconPNG.write(to: URL(fileURLWithPath: absoluteIconPath), options: [.atomic])
+                    try Self.fsyncFile(atPath: absoluteIconPath)
+                    movedPaths.append(absoluteIconPath)
+                    iconPath = relativeIconPath
+                } catch {
+                    try? FileManager.default.removeItem(atPath: absoluteIconPath)
+                    logger.warning("Could not store the extracted icon: \(error)")
+                }
+            }
             Self.fsyncDirectory(atPath: absoluteReleaseDir)
 
             let (release, artifacts) = try await ReleaseRepository(db: context.db).create(
@@ -425,6 +445,7 @@ struct UploadService: Sendable {
                 releaseNotes: fields["release_notes"],
                 uploadedByUserID: nil,
                 uploadedByTokenID: token.id,
+                iconPath: iconPath,
                 artifacts: newArtifacts,
                 auditRecord: (
                     actor: .apiToken(token.id),
@@ -433,13 +454,6 @@ struct UploadService: Sendable {
                     detailsJSON: AuditDetails.json(["version": version, "build_number": buildNumber])
                 )
             )
-
-            if let iconPNG {
-                let iconPath = "\(app.id)/icon.png"
-                let absoluteIcon = (buildsDir as NSString).appendingPathComponent(iconPath)
-                try? iconPNG.write(to: URL(fileURLWithPath: absoluteIcon), options: [.atomic])
-                try? await AppRepository(db: context.db).setIconPath(id: app.id, iconPath: iconPath)
-            }
 
             return (release, artifacts)
         } catch {

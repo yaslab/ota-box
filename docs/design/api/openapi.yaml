@@ -135,9 +135,6 @@ components:
         bundle_id:
           type: [string, "null"]
           description: iOS の Bundle ID、Android のパッケージ名。desktop では null 可
-        icon_path:
-          type: [string, "null"]
-          description: アイコンの保存先（ビルド保存ディレクトリ内の相対パス）
         created_at:
           type: string
         updated_at:
@@ -216,6 +213,9 @@ components:
         is_protected:
           type: boolean
           description: 保持ポリシーの自動削除から除外するかどうか
+        icon_path:
+          type: [string, "null"]
+          description: そのリリースのビルドから抽出したアイコンの保存先（ビルド保存ディレクトリ内の相対パス）。抽出できなかった場合は null
         created_at:
           type: string
         artifacts:

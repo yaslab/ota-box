@@ -31,7 +31,7 @@
 | name | TEXT NOT NULL | 表示名 |
 | platform | TEXT NOT NULL | `ios` / `android` / `desktop` |
 | bundle_id | TEXT | iOS の Bundle ID、Android の package 名。ios / android では必須（空文字も不可。アプリ側で検証する）、desktop では NULL 可 |
-| icon_path | TEXT | 既定アイコンの保存先（抽出できなかった場合に使う） |
+| icon_path | TEXT | 旧形式の列。アイコンはリリース単位で持つため新規には使わない。前方互換のため当面残し、次以降のマイグレーションで削除する |
 | created_at | TEXT NOT NULL | |
 | updated_at | TEXT NOT NULL | |
 
@@ -48,6 +48,7 @@
 | uploaded_by_token_id | INTEGER REFERENCES api_tokens(id) | CI 経由の場合 |
 | status | TEXT NOT NULL | `active` / `disabled` / `deleted`（deleted は実ファイルを保持ポリシーで削除済み。deleted から他の状態には戻さない） |
 | is_protected | INTEGER NOT NULL DEFAULT 0 | 1 なら保持ポリシーの自動削除の対象外 |
+| icon_path | TEXT | そのリリースのビルドから抽出したアイコンの保存先（ビルド保存ディレクトリ内の相対パス）。抽出できなかった場合は NULL。既定アイコンは持たない |
 | created_at | TEXT NOT NULL | |
 
 索引: `(app_id, created_at)`。
