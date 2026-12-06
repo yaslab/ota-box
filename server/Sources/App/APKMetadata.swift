@@ -8,6 +8,9 @@ struct APKMetadata: Sendable {
     let label: String?
     /// ABI for split APKs (`native-code` from aapt2); nil for universal.
     let abi: String?
+    /// All ABIs reported by aapt2 `native-code`. Empty when aapt2 was not
+    /// used or the APK contains no native code.
+    let nativeCode: [String]
     let iconPNG: Data?
 }
 
@@ -69,6 +72,7 @@ enum APKMetadataExtractor {
                 // several mean the APK itself is universal (fat), which
                 // is recorded as no specific ABI.
                 abi: badging.nativeCode.count == 1 ? badging.nativeCode[0] : nil,
+                nativeCode: badging.nativeCode,
                 iconPNG: extractIcon(zip: zip, iconPath: badging.iconPath)
             )
         }
@@ -101,6 +105,7 @@ enum APKMetadataExtractor {
             versionName: parsed.versionName,
             label: parsed.label,
             abi: nil,
+            nativeCode: [],
             iconPNG: extractIcon(zip: zip, iconPath: parsed.iconPath)
         )
     }

@@ -27,7 +27,7 @@
 ### アップロードのフォーム構成（ステップ4で具体化）
 
 - iOS: ファイルパート `file` が1つ
-- Android: ファイルパート `file`（universal）または `file_<abi>`（split APK）。ABI はパート名の接尾辞を優先し、`file` の場合は aapt2 の `native-code` から取る（`native-code` が複数ある場合は universal APK として扱い、ABI は記録しない）
+- Android: ファイルパート `file`（universal）または `file_<abi>`（split APK）。`<abi>` は `armeabi-v7a` / `arm64-v8a` / `x86` / `x86_64` のいずれかとし、空や未知の ABI は `400` とする。aapt2 の `native-code` が取れた場合は、パート名の ABI がその中に含まれることも確認する（`native-code` が取れない APK はパート名の ABI を記録する）。ABI はパート名の接尾辞を優先し、`file` の場合は aapt2 の `native-code` から取る（`native-code` が複数ある場合は universal APK として扱い、ABI は記録しない）
 - デスクトップ: ファイルパート `file_macos` / `file_windows` / `file_linux`。テキストフィールド `version` と `build_number` が必須、`release_notes` は任意（全プラットフォーム共通で受け付ける）
 - 抽出したアイコンは `builds/<app_id>/icon.png` に保存し、`apps.icon_path` を指すようにする（新しいリリースのアイコンで上書きする）。`apps.icon_path` の既定アイコンは、抽出できなかった場合のフォールバックとして残る
 - ZIP の読み取りは、ファイル全体をメモリに載せず、セントラルディレクトリと必要なエントリだけをランダムアクセスで読む（数GB の IPA でもメタデータ抽出のメモリ使用量はエントリの上限サイズ程度に収まる）
