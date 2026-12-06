@@ -45,8 +45,9 @@ enum MobileProvisionParser {
         let allDevices = plist["ProvisionsAllDevices"] as? Bool ?? false
         let devices = plist["ProvisionedDevices"] as? [String] ?? []
         // Only Ad Hoc and In-House (Enterprise) profiles can be installed
-        // from a distribution page (docs/spec.md §5: do not distribute
-        // builds that cannot be installed). Everything else is rejected:
+        // from a distribution page (docs/spec.md §6.1,
+        // docs/design/api/api.md: do not distribute builds that cannot be
+        // installed). Everything else is rejected:
         // an App Store profile has no provisioned devices and is not
         // enterprise, and a Development profile additionally carries the
         // get-task-allow entitlement.
