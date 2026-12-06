@@ -36,6 +36,15 @@ struct AppConfig: Sendable {
     /// IANA time zone identifier (environment variable TZ). Daily jobs run
     /// at 03:00 in this time zone.
     var timeZoneIdentifier: String
+    /// SMTP relay host. Nil disables real mail delivery (log transport).
+    var smtpHost: String?
+    var smtpPort: Int
+    var smtpUsername: String?
+    var smtpPassword: String?
+    /// Sender address, optionally in `Name <address>` form.
+    var smtpFrom: String
+    /// "starttls" (default), "tls" (implicit), or "none" (local development).
+    var smtpSecurity: String
 
     var databasePath: String {
         (dataDir as NSString).appendingPathComponent("db/ota-box.sqlite")
@@ -45,6 +54,14 @@ struct AppConfig: Sendable {
         // The identifier is validated in load(); direct construction in
         // tests passes a valid one as well.
         TimeZone(identifier: timeZoneIdentifier) ?? TimeZone(secondsFromGMT: 0)!
+    }
+
+    /// The bare mail address out of `smtpFrom` (envelope sender and From header).
+    var smtpFromAddress: String {
+        if let start = smtpFrom.firstIndex(of: "<"), let end = smtpFrom.firstIndex(of: ">"), start < end {
+            return String(smtpFrom[smtpFrom.index(after: start)..<end])
+        }
+        return smtpFrom
     }
 
     /// Reads one environment variable. An empty value counts as unset:
@@ -58,7 +75,7 @@ struct AppConfig: Sendable {
     /// Loads the configuration, throwing on values that cannot be
     /// interpreted instead of silently substituting defaults.
     static func load(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> AppConfig {
-        let port = try parsePort(value(environment, "PORT"))
+        let port = try parsePort(value(environment, "PORT"), name: "PORT", defaultValue: 8080)
         let generation = try parseGeneration(value(environment, "MASTER_KEY_GENERATION"), name: "MASTER_KEY_GENERATION") ?? 1
 
         // The previous master key and its generation are a pair: one without
@@ -93,6 +110,8 @@ struct AppConfig: Sendable {
             )
         }
 
+        let smtpPort = try parsePort(value(environment, "SMTP_PORT"), name: "SMTP_PORT", defaultValue: 587)
+
         return AppConfig(
             host: value(environment, "HOST") ?? "0.0.0.0",
             port: port,
@@ -102,14 +121,20 @@ struct AppConfig: Sendable {
             masterKeyPreviousBase64: previousKey,
             masterKeyPreviousGeneration: previousGeneration,
             publicBaseURL: value(environment, "PUBLIC_BASE_URL") ?? "http://localhost:8080",
-            timeZoneIdentifier: timeZoneIdentifier
+            timeZoneIdentifier: timeZoneIdentifier,
+            smtpHost: value(environment, "SMTP_HOST"),
+            smtpPort: smtpPort,
+            smtpUsername: value(environment, "SMTP_USERNAME"),
+            smtpPassword: value(environment, "SMTP_PASSWORD"),
+            smtpFrom: value(environment, "SMTP_FROM") ?? "ota-box@localhost",
+            smtpSecurity: value(environment, "SMTP_SECURITY") ?? "starttls"
         )
     }
 
-    private static func parsePort(_ raw: String?) throws -> Int {
-        guard let raw else { return 8080 }
+    private static func parsePort(_ raw: String?, name: String, defaultValue: Int) throws -> Int {
+        guard let raw else { return defaultValue }
         guard let value = Int(raw), (0...65535).contains(value) else {
-            throw ConfigError.invalidValue(name: "PORT", value: raw, reason: "must be an integer between 0 and 65535")
+            throw ConfigError.invalidValue(name: name, value: raw, reason: "must be an integer between 0 and 65535")
         }
         return value
     }

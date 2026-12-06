@@ -33,3 +33,4 @@
 - [swift-linux-abi.md](swift-linux-abi.md): Linux 版 Swift の ABI と、標準ライブラリの静的組み込み
 - [github-fine-grained-pat.md](github-fine-grained-pat.md): fine-grained PAT の権限（Checks は存在しない）と、ジョブサマリーが API で読めないこと
 - [github-stacked-pr-merge.md](github-stacked-pr-merge.md): スタックした PR のマージ方法（非同期マージの API）と、マージ後の自動リベース
+- [argon2-reference-implementation.md](argon2-reference-implementation.md): 同梱している Argon2 のリファレンス実装の出典、公式からの変更点、脆弱性とライセンスの確認

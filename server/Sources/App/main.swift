@@ -11,6 +11,16 @@ do {
     FileHandle.standardError.write(Data("Invalid configuration: \(error)\n".utf8))
     exit(1)
 }
+
+// Admin commands (docs/spec.md §4 item 9) run instead of the server when
+// the first argument names one; anything else starts the server. The
+// commands check for the master key themselves.
+let arguments = CommandLine.arguments
+if arguments.count > 1, arguments[1] == "create-admin" || arguments[1] == "reset-totp" {
+    let code = await runAdminCommand(arguments: Array(arguments.dropFirst()), config: config)
+    exit(code)
+}
+
 guard let masterKey = config.masterKeyBase64, !masterKey.isEmpty else {
     FileHandle.standardError.write(Data("MASTER_KEY is not set; refusing to start\n".utf8))
     exit(1)

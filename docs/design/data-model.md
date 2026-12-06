@@ -23,6 +23,8 @@
 
 ## apps
 
+テーブル自体はステップ3で作成する（`api_tokens` が参照するため）。エンドポイントはステップ4。
+
 | 列 | 型 | 備考 |
 |---|---|---|
 | id | INTEGER PK | |
@@ -137,6 +139,7 @@ iOS の Ad Hoc ビルドに含まれる端末。In-House では作らない。
 | id | INTEGER PK | |
 | user_id | INTEGER NOT NULL REFERENCES users(id) | |
 | session_id_hash | TEXT NOT NULL UNIQUE | Cookie の値そのものは保存しない |
+| csrf_token | TEXT NOT NULL | セッションに紐づく CSRF トークン。発行時にランダム生成し、画面と API レスポンスで払い出す（`docs/design/security.md`） |
 | created_at | TEXT NOT NULL | |
 | last_accessed_at | TEXT NOT NULL | |
 | expires_at | TEXT NOT NULL | |

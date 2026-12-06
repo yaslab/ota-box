@@ -1,0 +1,924 @@
+openapi: 3.1.0
+info:
+  title: OTA Box API
+  version: 0.1.0
+  description: |
+    OTA Box の API 定義。ここでは認証まわり（ステップ3）のエンドポイントを
+    定義する。アプリ・リリース・配布まわりはステップ4以降で追加する。
+    要件は docs/spec.md、認証の方式は docs/design/security.md を参照。
+servers:
+  - url: /
+tags:
+  - name: auth
+    description: ログインとアカウントの有効化・再設定
+  - name: account
+    description: ログイン中の本人の操作
+  - name: admin
+    description: 管理者セッションで認可する管理 API
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-ota_session
+      description: ログイン完了時に発行されるセッション Cookie
+    preAuthCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-ota_preauth
+      description: 一次認証後、TOTP 入力待ちの間だけ有効な中間 Cookie（5分）
+    bearerToken:
+      type: http
+      scheme: bearer
+      description: API トークン（CI アップロードとバージョンチェック用。ステップ4以降で使用）
+  parameters:
+    csrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: セッションに紐づく CSRF トークン。ログイン完了時のレスポンスと GET /account で払い出す
+      schema:
+        type: string
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              examples: [unauthorized]
+            message:
+              type: string
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          examples: [ok]
+    User:
+      type: object
+      required: [id, name, email, role, status, created_at]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [admin, tester]
+        status:
+          type: string
+          enum: [invited, active, disabled]
+        created_at:
+          type: string
+          description: ISO 8601 (UTC)
+    Session:
+      type: object
+      required: [id, created_at, last_accessed_at, expires_at, current]
+      properties:
+        id:
+          type: integer
+        created_at:
+          type: string
+        last_accessed_at:
+          type: string
+        expires_at:
+          type: string
+        ip_address:
+          type: [string, "null"]
+        user_agent:
+          type: [string, "null"]
+        current:
+          type: boolean
+          description: このリクエストのセッションかどうか
+    ApiToken:
+      type: object
+      required: [id, name, kind, app_id, created_at]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [upload, version_check]
+        app_id:
+          type: integer
+        created_at:
+          type: string
+        expires_at:
+          type: [string, "null"]
+        last_used_at:
+          type: [string, "null"]
+        revoked_at:
+          type: [string, "null"]
+  responses:
+    BadRequest:
+      description: 入力エラー
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: 認証失敗
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: 権限不足または CSRF 検証失敗
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: 見つからない
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: 競合（重複、最後の管理者の保護など）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RateLimited:
+      description: レート制限中。Retry-After 秒だけ待つ
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+paths:
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: 一次認証（メールアドレス＋パスワード）
+      description: |
+        成功すると TOTP 入力待ちの中間 Cookie（__Host-ota_preauth、5分）を
+        発行する。失敗は理由を区別せず同じ文言で返す。存在しないメール
+        アドレスでもダミーのハッシュ検証で同程度の時間をかける。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        "200":
+          description: 一次認証成功。totp_required を返し、中間 Cookie を Set-Cookie する
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [totp_required]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: パスワードは正しいが TOTP 再登録が必要（code は totp_registration_required）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /auth/totp:
+    post:
+      tags: [auth]
+      summary: 二次認証（TOTP またはリカバリーコード）
+      description: |
+        中間 Cookie が必要。成功すると本セッション Cookie
+        （__Host-ota_session）を発行し、ログイン通知メールを送る。
+        失敗が5回に達すると中間状態を破棄する。
+      security:
+        - preAuthCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  description: TOTP の6桁コード、またはリカバリーコード
+      responses:
+        "200":
+          description: ログイン完了。csrf_token とユーザー情報を返し、本セッション Cookie を Set-Cookie する
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, csrf_token, user]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+                  csrf_token:
+                    type: string
+                  user:
+                    $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: ログアウト（現在のセッションを失効）
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+      responses:
+        "200":
+          description: ログアウトした（セッションが無い場合も Cookie を消して同じ応答）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+  /auth/activate/{token}:
+    post:
+      tags: [auth]
+      summary: アクティベーション開始（パスワード設定と TOTP 登録の開始）
+      description: |
+        招待メールのリンクのトークン（有効期限72時間）。パスワードが
+        ポリシーを満たせば otpauth URL を返す。確定は confirm で行う。
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  description: 12〜128文字。メールアドレスと同一のものと、よく使われるものは拒否する
+      responses:
+        "200":
+          description: TOTP 登録の開始。otpauth_url を返す
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, otpauth_url]
+                properties:
+                  status:
+                    type: string
+                    enum: [totp_setup]
+                  otpauth_url:
+                    type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /auth/activate/{token}/confirm:
+    post:
+      tags: [auth]
+      summary: アクティベーション確定（TOTP 確認コード）
+      description: 確認が取れるとアカウントが有効になり、リカバリーコード10個を一度だけ返す
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+      responses:
+        "200":
+          description: 有効化完了。recovery_codes を返す
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, recovery_codes]
+                properties:
+                  status:
+                    type: string
+                    enum: [activated]
+                  recovery_codes:
+                    type: array
+                    items:
+                      type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /auth/password-reset:
+    post:
+      tags: [auth]
+      summary: パスワード再設定の申請
+      description: 登録の有無にかかわらず同じ応答を返す。有効なユーザーにだけ再設定リンク（有効期限1時間）をメールで送る
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        "200":
+          description: 申請を受け付けた（常に同じ応答）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /auth/password-reset/{token}:
+    post:
+      tags: [auth]
+      summary: パスワード再設定の確定
+      description: |
+        新しいパスワードと TOTP（またはリカバリーコード）が必須。
+        コードの失敗が5回に達するとリンクが無効になる。成功すると
+        全セッションを失効させ、通知メールを送る。
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, code]
+              properties:
+                password:
+                  type: string
+                code:
+                  type: string
+      responses:
+        "200":
+          description: 再設定完了
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /auth/totp-reset/{token}:
+    post:
+      tags: [auth]
+      summary: TOTP 再登録の開始（現在のパスワードが必要）
+      description: |
+        TOTP リセット後の再登録リンク（有効期限24時間）。現在の
+        パスワードを検証してから otpauth URL を返す。パスワードの
+        失敗が5回に達するとリンクが無効になる。
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+      responses:
+        "200":
+          description: 再登録の開始。otpauth_url を返す
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, otpauth_url]
+                properties:
+                  status:
+                    type: string
+                    enum: [totp_setup]
+                  otpauth_url:
+                    type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /auth/totp-reset/{token}/confirm:
+    post:
+      tags: [auth]
+      summary: TOTP 再登録の確定
+      description: 確認が取れると新しいシークレットが有効になり、リカバリーコード10個を新たに発行して一度だけ返す
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+      responses:
+        "200":
+          description: 再登録完了。recovery_codes を返す
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, recovery_codes]
+                properties:
+                  status:
+                    type: string
+                    enum: [totp_registered]
+                  recovery_codes:
+                    type: array
+                    items:
+                      type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /account:
+    get:
+      tags: [account]
+      summary: 自分のアカウント情報と CSRF トークン
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: アカウント情報
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name, email, role, csrf_token]
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  email:
+                    type: string
+                  role:
+                    type: string
+                  csrf_token:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /account/password:
+    post:
+      tags: [account]
+      summary: パスワード変更
+      description: |
+        現在のパスワードと TOTP コードが必要。成功すると現在の
+        セッション以外をすべて失効させ、現在のセッションを作り直し
+        （新しい Cookie を Set-Cookie）、通知メールを送る。
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password, code]
+              properties:
+                current_password:
+                  type: string
+                new_password:
+                  type: string
+                code:
+                  type: string
+      responses:
+        "200":
+          description: 変更完了
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /account/recovery-codes:
+    post:
+      tags: [account]
+      summary: リカバリーコードの再発行
+      description: TOTP コードが必要。旧コードはすべて無効になり、新しい10個を一度だけ返す
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+      responses:
+        "200":
+          description: 再発行完了。recovery_codes を返す
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, recovery_codes]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+                  recovery_codes:
+                    type: array
+                    items:
+                      type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /account/sessions:
+    get:
+      tags: [account]
+      summary: 自分のログイン中セッション一覧
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: セッション一覧
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Session"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /account/sessions/{id}:
+    delete:
+      tags: [account]
+      summary: セッションの個別失効
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 失効した
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /account/sessions/revoke-others:
+    post:
+      tags: [account]
+      summary: 他のすべてのセッションをログアウト
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+      responses:
+        "200":
+          description: 失効した
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/users:
+    get:
+      tags: [admin]
+      summary: ユーザー一覧（管理者）
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: ユーザー一覧
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [admin]
+      summary: ユーザー作成と招待（管理者）
+      description: 作成と同時に招待メール（アクティベーションリンク、有効期限72時間）を送る
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, role]
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                role:
+                  type: string
+                  enum: [admin, tester]
+      responses:
+        "201":
+          description: 作成した
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/users/{id}:
+    patch:
+      tags: [admin]
+      summary: ユーザー変更（管理者）
+      description: |
+        名前・メールアドレス・ロールの変更と無効化。メールアドレスの
+        変更は旧・新両アドレスへ通知する。ロールの変更と無効化では
+        そのユーザーの全セッションを失効させる。最後の有効な管理者は
+        無効化・降格できない。
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                role:
+                  type: string
+                  enum: [admin, tester]
+                status:
+                  type: string
+                  enum: [active, disabled]
+      responses:
+        "200":
+          description: 変更後のユーザー
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/users/{id}/resend-invitation:
+    post:
+      tags: [admin]
+      summary: 招待メールの再送（管理者）
+      description: 以前のアクティベーションリンクは無効になる
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 再送した
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/users/{id}/reset-totp:
+    post:
+      tags: [admin]
+      summary: TOTP リセット（管理者）
+      description: |
+        TOTP シークレットとリカバリーコードを削除し、全セッションを
+        失効させ、再登録リンク（有効期限24時間）をメールで送る。
+        再登録には現在のパスワードが必要で、済むまでログインできない。
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: リセットした
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/tokens:
+    get:
+      tags: [admin]
+      summary: API トークン一覧（管理者）
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: トークン一覧（値は含まない）
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ApiToken"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [admin]
+      summary: API トークン発行（管理者）
+      description: |
+        値はこのレスポンスで一度だけ返す。スコープは1つのアプリと
+        1つの種別に固定。アップロード用は有効期限が必須で最長1年。
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, kind, app_id]
+              properties:
+                name:
+                  type: string
+                kind:
+                  type: string
+                  enum: [upload, version_check]
+                app_id:
+                  type: integer
+                expires_at:
+                  type: string
+                  description: ISO 8601 (UTC)。アップロード用は必須
+      responses:
+        "201":
+          description: 発行した。token に値が入る
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, record]
+                properties:
+                  token:
+                    type: string
+                  record:
+                    $ref: "#/components/schemas/ApiToken"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/tokens/{id}:
+    delete:
+      tags: [admin]
+      summary: API トークン失効（管理者）
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 失効した
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
