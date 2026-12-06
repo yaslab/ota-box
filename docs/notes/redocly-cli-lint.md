@@ -30,7 +30,7 @@ recommended の内訳:
 ## このリポジトリでの影響
 
 - 認証不要の 7 エンドポイントに `security: []` を明示して、recommended で error 0 件にした
-- Docker のデーモンが無い環境では `redocly/cli` のイメージで実行できない。`npx` で実行する
+- Docker のデーモンが無い環境では `redocly/cli` のイメージで実行できない。npm で入れて実行する（CI では `tools/openapi-lint` の `package-lock.json` から `npm ci` で入れる）
 
 ## 出典
 

@@ -28,5 +28,5 @@
 ## 帰結（Consequences）
 
 - 認証不要のエンドポイントは `security: []` を明示する必要がある
-- Redocly CLI のバージョンは固定する。Dependabot は `npx` の引数のバージョンを更新しないため、更新は手動になる
+- Redocly CLI は、他の依存と同じく依存まで固定し、Dependabot で更新する（仕様書セクション10）。そのために CI 用の小さな npm パッケージ（`package.json` と `package-lock.json`）をリポジトリに置く
 - 新しいバージョンで既定ルールが増えると、更新時に error が増えることがある

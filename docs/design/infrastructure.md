@@ -8,6 +8,7 @@
 
 - Swift: `Package.swift` の `swift-tools-version` と、ビルドに使うコンテナイメージのタグ
 - Swift のパッケージ（Hummingbird、sqlite-nio など）: `Package.swift` でメジャーバージョンを指定し、`Package.resolved` をリポジトリに含めて正確なバージョンを固定する
+- CI で使う Redocly CLI（OpenAPI 定義の検査）: `tools/openapi-lint/package.json` で正確なバージョンを指定し、`package-lock.json` をリポジトリに含めて依存まで固定する
 - コンテナのベースイメージ: 段階ごとに扱いが違う（ADR-0008 の追記）
   - ビルド段階: Swift の公式イメージの Debian 13 版を使い、Dockerfile でタグとダイジェストを指定して固定する。更新は Dependabot の PR で取り込む
   - 実行段階: 素の Debian 13（trixie-slim）を固定せず、ビルドのたびに `apt-get upgrade` でセキュリティ更新を取り込む。標準ライブラリは `--static-swift-stdlib` で静的に組み込むため、実行段階に Swift のランタイムは置かない。「何が動いているか」は、できあがったイメージのダイジェストで追跡する（ADR-0004）
@@ -92,11 +93,11 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 
 `docs/design/api/openapi.yaml` が読めることと、設計として抜けがないことを、CI で確かめる（ADR-0010）。
 
-- CI で、ビルドのジョブとは別のジョブ（`openapi-lint`）を並行して動かし、`npx --yes @redocly/cli@<バージョン> lint docs/design/api/openapi.yaml` を実行する。lint が失敗しても Swift のテストの結果が見えるように、ビルドのジョブには入れない。設定ファイルは置かず、Redocly CLI の既定（recommended）のルールを使う
+- CI で、ビルドのジョブとは別のジョブ（`openapi-lint`）を並行して動かし、`tools/openapi-lint` で `npm ci` と `npm run lint`（`redocly lint docs/design/api/openapi.yaml`）を実行する。lint が失敗しても Swift のテストの結果が見えるように、ビルドのジョブには入れない。設定ファイルは置かず、Redocly CLI の既定（recommended）のルールを使う
 - error があればジョブを失敗させる。warning は表示するだけで失敗させない
-- Redocly CLI のバージョンは `.github/workflows/ci.yml` で固定する。Dependabot は `npx` の引数のバージョンを更新しないため、更新は手動で行い、更新時に lint を手元で実行して error が増えないか確かめる
+- Redocly CLI のバージョンは、依存も含めて `tools/openapi-lint/package-lock.json` で固定する。更新は他の依存と同じく Dependabot の PR で取り込む。新しいバージョンで既定ルールが増えて error が出た場合は、その PR の CI が失敗するので、定義を直すか更新を見送るかをその PR で決める
 - 認証不要のエンドポイント（`/auth/login` など）は、`security: []` を明示する（`security-defined` のルールが、認証の指定がない operation を error にするため）
-- 手元で確かめるには、同じコマンドをリポジトリのルートで実行する（Node.js が必要）
+- 手元で確かめるには、`tools/openapi-lint` で `npm ci` と `npm run lint` を実行する（Node.js が必要）
 - 現時点の warning は、`operationId` が無い operation、`info` の `license` が無いこと、4XX レスポンスが無い operation が1つあること、`oneOf` の候補が排他になっていない箇所が1つあることの4種類。直すかどうかは別に決める
 - 各プリセットの違いと確認した結果は `docs/notes/redocly-cli-lint.md` を参照
 

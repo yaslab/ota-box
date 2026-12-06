@@ -1,0 +1,11 @@
+{
+  "name": "ota-box-openapi-lint",
+  "private": true,
+  "description": "Lints docs/design/api/openapi.yaml with Redocly CLI (docs/design/infrastructure.md)",
+  "scripts": {
+    "lint": "redocly lint ../../docs/design/api/openapi.yaml"
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.87.0"
+  }
+}
