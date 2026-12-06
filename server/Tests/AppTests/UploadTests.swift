@@ -11,7 +11,7 @@ import XCTest
 
 final class UploadTests: XCTestCase {
     func testUploadIPAHappyPath() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let appRecord = try await AppRepository(db: env.db)
@@ -68,7 +68,7 @@ final class UploadTests: XCTestCase {
     }
 
     func testUploadRejectsOversizeAndOutOfScope() async throws {
-        let env = try await makeAppAppTestEnv(uploadMaxFileBytes: 1024, uploadMaxTotalBytes: 2048)
+        let env = try await makeAppTestEnv(uploadMaxFileBytes: 1024, uploadMaxTotalBytes: 2048)
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let apps = AppRepository(db: env.db)
@@ -118,7 +118,7 @@ final class UploadTests: XCTestCase {
     }
 
     func testUploadBundleIDMismatch() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let appRecord = try await AppRepository(db: env.db)
@@ -140,7 +140,7 @@ final class UploadTests: XCTestCase {
     }
 
     func testAndroidAndDesktopUploadFlows() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let apps = AppRepository(db: env.db)
@@ -186,7 +186,7 @@ final class UploadTests: XCTestCase {
     }
 
     func testSplitAPKAndPartValidation() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let androidApp = try await AppRepository(db: env.db).create(name: "Android", platform: "android", bundleID: "com.example.androidapp")
@@ -281,7 +281,7 @@ final class UploadTests: XCTestCase {
             [.posixPermissions: 0o755], ofItemAtPath: script.path
         )
 
-        let env = try await makeAppAppTestEnv(aapt2Path: script.path)
+        let env = try await makeAppTestEnv(aapt2Path: script.path)
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let androidApp = try await AppRepository(db: env.db).create(name: "Android", platform: "android", bundleID: "com.example.androidapp")
@@ -313,7 +313,7 @@ final class UploadTests: XCTestCase {
     }
 
     func testBrokenUploadsReturn400() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let apps = AppRepository(db: env.db)
@@ -383,7 +383,7 @@ final class UploadTests: XCTestCase {
     }
 
     func testUploadTempCleanup() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let tempDir = (env.config.uploadTempDir as NSString).appendingPathComponent("stale")
         try FileManager.default.createDirectory(atPath: tempDir, withIntermediateDirectories: true)
         let file = (tempDir as NSString).appendingPathComponent("leftover.bin")

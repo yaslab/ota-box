@@ -42,7 +42,7 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testAppManagementRequiresAdmin() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         _ = try await seedTestUser(env: env, email: "tester@example.com", role: "tester")
@@ -83,7 +83,7 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testPatchNullVersusOmitted() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         // A desktop app: its bundle_id may be cleared (iOS/Android apps
@@ -125,7 +125,7 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testIOSAndAndroidAppsRequireBundleID() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let apps = AppRepository(db: env.db)
@@ -199,7 +199,7 @@ final class ReleaseTests: XCTestCase {
 
 
     func testDeletedReleaseStatusCannotChange() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let appRecord = try await AppRepository(db: env.db)
@@ -235,7 +235,7 @@ final class ReleaseTests: XCTestCase {
 
 
     func testAppUpdatedAuditLogRecordsChanges() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let appRecord = try await AppRepository(db: env.db)
@@ -284,7 +284,7 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testRetentionPolicy() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
@@ -329,7 +329,7 @@ final class ReleaseTests: XCTestCase {
     func testRetentionExtraExclusionHook() async throws {
         // Step 5 will pass pinned distribution-page releases through
         // extraExcludedReleaseIDs; the hook must already work.
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
         let buildsDir = env.config.buildsDir
@@ -345,7 +345,7 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testProfileExpiryNotification() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
@@ -362,7 +362,7 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testProfileExpiryNotificationNotRepeated() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
@@ -382,7 +382,7 @@ final class ReleaseTests: XCTestCase {
     }
 
     func testProfileExpiryNotificationRollsBackMailWhenRecordingFails() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")

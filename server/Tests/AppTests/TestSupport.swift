@@ -175,7 +175,7 @@ struct AppTestEnv {
     let dataDir: String
 }
 
-final class AppAppTestEnvStore: @unchecked Sendable {
+final class AppTestEnvStore: @unchecked Sendable {
     private var envs: [AppTestEnv] = []
     private let lock = NSLock()
     func retain(_ env: AppTestEnv) {
@@ -185,9 +185,9 @@ final class AppAppTestEnvStore: @unchecked Sendable {
     }
 }
 
-let appTestEnvStore = AppAppTestEnvStore()
+let appTestEnvStore = AppTestEnvStore()
 
-func makeAppAppTestEnv(
+func makeAppTestEnv(
     uploadMaxFileBytes: Int = 2_000_000_000,
     uploadMaxTotalBytes: Int = 4_000_000_000,
     aapt2Path: String? = nil

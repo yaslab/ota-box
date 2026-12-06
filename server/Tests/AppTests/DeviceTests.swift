@@ -11,7 +11,7 @@ import XCTest
 
 final class DeviceTests: XCTestCase {
     func testDeviceDuplicateHoldApproveReject() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let userA = try await seedTestUser(env: env, email: "a@example.com")
@@ -119,7 +119,7 @@ final class DeviceTests: XCTestCase {
     }
 
     func testDeviceConcurrentRegistration() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let userA = try await seedTestUser(env: env, email: "a@example.com")
         let userB = try await seedTestUser(env: env, email: "b@example.com")
         let devices = DeviceRepository(db: env.db)
@@ -143,7 +143,7 @@ final class DeviceTests: XCTestCase {
     }
 
     func testDeviceCSVImport() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let user = try await seedTestUser(env: env, email: "a@example.com")
@@ -194,7 +194,7 @@ final class DeviceTests: XCTestCase {
     // MARK: - PR #17 review fixes
 
     func testCSVImportRowErrorsAndCRLFLineNumbers() async throws {
-        let env = try await makeAppAppTestEnv()
+        let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let user = try await seedTestUser(env: env, email: "a@example.com")
