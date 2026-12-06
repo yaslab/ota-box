@@ -737,6 +737,36 @@ final class Step4HTTPTests: XCTestCase {
         }
     }
 
+    func testDeflateEntryWithZeroCompressedSizeThrowsOnRead() throws {
+        // A deflate entry claiming a compressed size of zero hands an
+        // empty input to the inflater. That must throw, not stop the
+        // process on a nil base address.
+        var data = Data()
+        func a32(_ v: UInt32) { data.append(contentsOf: [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)]) }
+        func a16(_ v: UInt16) { data.append(contentsOf: [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)]) }
+        let name = [UInt8]("a.bin".utf8)
+        a32(0x0403_4B50); a16(20); a16(0); a16(8); a16(0); a16(0)
+        a32(0); a32(0); a32(4); a16(UInt16(name.count)); a16(0)
+        data.append(contentsOf: name)
+        let centralOffset = data.count
+        a32(0x0201_4B50); a16(20); a16(20); a16(0); a16(8); a16(0); a16(0)
+        a32(0); a32(0); a32(4)
+        a16(UInt16(name.count)); a16(0); a16(0); a16(0); a16(0); a32(0); a32(0)
+        data.append(contentsOf: name)
+        let centralSize = data.count - centralOffset
+        a32(0x0605_4B50); a16(0); a16(0); a16(1); a16(1)
+        a32(UInt32(centralSize)); a32(UInt32(centralOffset)); a16(0)
+        let zip = try ZipArchive(data: data)
+        let entry = try XCTUnwrap(zip.entries.first)
+        XCTAssertEqual(entry.method, 8)
+        XCTAssertEqual(entry.compressedSize, 0)
+        XCTAssertThrowsError(try zip.read(entry, maxSize: 1 << 20)) { error in
+            guard case Inflate.InflateError.invalidData = error else {
+                return XCTFail("unexpected error: \(error)")
+            }
+        }
+    }
+
     func testOversizedPNGDimensionsRejected() {
         func chunk(_ type: String, _ payload: [UInt8]) -> Data {
             var out = Data()

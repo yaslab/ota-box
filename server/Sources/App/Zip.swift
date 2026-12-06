@@ -13,6 +13,7 @@ enum Inflate {
     /// Inflates `data`, which must produce at most `maxOutput` bytes.
     /// Throws when the stream is invalid or longer than the cap.
     static func inflate(_ data: Data, maxOutput: Int) throws -> Data {
+        guard !data.isEmpty else { throw InflateError.invalidData }
         // Start with a guess (4x the input, at least 1KB) and grow up to the cap.
         var capacity = max(1024, min(maxOutput, data.count * 4))
         while true {
