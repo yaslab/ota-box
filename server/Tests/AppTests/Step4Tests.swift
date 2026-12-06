@@ -1090,6 +1090,53 @@ final class Step4HTTPTests: XCTestCase {
         }
     }
 
+    func testAppUpdatedAuditLogRecordsChanges() async throws {
+        let env = try await makeStep4Env()
+        let app = makeStep4App(env)
+        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let appRecord = try await AppRepository(db: env.db)
+            .create(name: "App", platform: "ios", bundleID: "com.example.old")
+        try await app.test(.router) { client in
+            let admin = try await step4Login(client, email: "admin@example.com")
+            let updated = try await step4Call(
+                client, .patch, "/api/apps/\(appRecord.id)",
+                json: [
+                    "name": "Renamed",
+                    "platform": "android",
+                    "bundle_id": "com.example.new",
+                ],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(updated.status, .ok, "patch failed: \(updated.json)")
+
+            let cleared = try await step4Call(
+                client, .patch, "/api/apps/\(appRecord.id)",
+                json: ["bundle_id": NSNull()], cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(cleared.status, .ok, "patch failed: \(cleared.json)")
+        }
+
+        let rows = try await env.db.query(
+            """
+            SELECT details FROM audit_logs
+            WHERE action = 'app.updated' AND target_id = ?
+            ORDER BY id
+            """,
+            [.integer(appRecord.id)]
+        )
+        XCTAssertEqual(rows.count, 2)
+        let details = try rows.map { row in
+            let json = try XCTUnwrap(row.column("details")?.string)
+            return try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(details[0], [
+            "name": "Renamed",
+            "platform": "android",
+            "bundle_id": "com.example.new",
+        ])
+        XCTAssertEqual(details[1], ["bundle_id": "(cleared)"])
+    }
+
     func testCSVImportRowErrorsAndCRLFLineNumbers() async throws {
         let env = try await makeStep4Env()
         let app = makeStep4App(env)
