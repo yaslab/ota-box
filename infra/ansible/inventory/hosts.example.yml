@@ -5,6 +5,9 @@ all:
   vars:
     # Domain served by Caddy (written to /srv/ota-box/caddy/caddy.env).
     ota_domain: ota.example.com
+    # Host timezone. The automatic updates (03:00/03:30) and the automatic
+    # reboot (04:00) run at these local times.
+    ota_timezone: Asia/Tokyo
   children:
     vps:
       hosts:

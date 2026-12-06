@@ -57,7 +57,7 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
   - ビルドの実ファイル: `$DATA_DIR/builds/`
 - ログ: どのコンテナも標準出力・標準エラーに出し、Docker のログ（`json-file`）に任せる。フェーズ1.5で Vector が Docker からログを集めるため（仕様書 セクション10）
   - Caddy のアクセスログも、ファイルではなく標準エラー（Caddy の既定の出力）に JSON で出す
-  - Docker のログは、コンテナごとに `max-size: 10m`、`max-file: 3`（30MB）で回す。アクセスログには配布用のトークン入りの URL が含まれるため、量で上限をかけて、古いものが長く残らないようにする（仕様書 セクション10「保持は短め」）。期間での保持（30日）は、フェーズ1.5で VictoriaLogs の設定で行う。ログは `/var/lib/docker/containers/` の下に root だけが読める形で置かれる
+  - Docker のログは、コンテナごとに `max-size: 10m`、`max-file: 3`（30MB）で回す。アクセスログには配布用のトークン入りの URL が含まれるため、量で上限をかけて、古いものが長く残らないようにする（仕様書 セクション10「保持は短め」）。期間での保持（30日）は、フェーズ1.5で VictoriaLogs の設定で行う。MVP の間は量でしか上限をかけないため、アクセスが少ないと古いアクセスログが長く残る（「保持は短め」は量でしか守れない）。ログは `/var/lib/docker/containers/` の下に root だけが読める形で置かれる
 - Caddy のイメージはダイジェストで固定し、Dependabot で更新する（仕様書 セクション4の7）
 
 ## デプロイスクリプト
@@ -100,8 +100,16 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 ## ホストの OS の設定
 
 - `unattended-upgrades` はセキュリティ更新だけを自動で入れる。Debian の既定の設定（`50unattended-upgrades`）はポイントリリースの更新も対象にしていて、apt の設定のリストは複数のファイルで足し合わされるため、別のファイルで `#clear Unattended-Upgrade::Origins-Pattern;` によって既定のリストを消してから、セキュリティのアーカイブ（`codename=<コードネーム>-security,label=Debian-Security`）だけを指定する
-- 例外として、Docker 公式のリポジトリ（Docker Engine、containerd 等）からの更新は、セキュリティ以外も含めて自動で入れる（ADR-0009）。パターンは `origin=Docker,codename=<コードネーム>`。Docker のデーモンが再起動する間、コンテナも短く止まる
+- 例外として、Docker 公式のリポジトリ（Docker Engine、containerd 等）からの更新は、セキュリティ以外も含めて自動で入れる（ADR-0009）。パターンは `origin=Docker,archive=<コードネーム>`。Docker のリポジトリの Release ファイルには `Codename` の項目がなく（`Origin: Docker`、`Label: Docker CE`、`Suite: <コードネーム>` だけ）、`codename=` では一致しないため、`Suite` に対して照合する `archive=` を使う。一致しなくてもエラーにはならず更新が入らないだけなので、VPS を構築したら次の2つで確かめる
+  - `apt-cache policy` で、Docker のリポジトリの行が `o=Docker,a=<コードネーム>,...` になっている（`n=` が無い）こと
+  - `unattended-upgrade --dry-run --debug` の出力で、Docker のリポジトリが許可された配布元（`Allowed origins`）に含まれ、Docker のパッケージが更新の候補として扱われること
+- ホストのタイムゾーンは、インベントリの `ota_timezone`（例では `Asia/Tokyo`）に設定する。下記の時刻はすべてこのタイムゾーンでの時刻（VPS の既定の UTC のままだと、深夜にならないため）
+- 自動更新は深夜にまとめる（ADR-0009）。systemd のタイマーの時刻を drop-in で上書きし、ランダムな遅延をなくす
+  - `apt-daily.timer`（パッケージの一覧の更新とダウンロード）: 03:00
+  - `apt-daily-upgrade.timer`（`unattended-upgrades` による適用）: 03:30
+  - どちらも `Persistent=true`（Debian の既定）のため、その時刻にホストが止まっていた場合は、次の起動時に実行される
 - 再起動が必要な更新のあとは 04:00 に自動で再起動する。再起動の実施の通知と、再起動待ちが続いたときのアラート（仕様書 セクション10）は、メール送信を設定するステップ7で足す
+- Docker のデーモンの `live-restore` を有効にする（`/etc/docker/daemon.json`）。Docker Engine の自動更新でデーモンが再起動する間も、コンテナを動かし続ける。版を飛ばす更新などで効かない場合があり、containerd の更新でも効くかは確かめていない（ADR-0009）
 - ファイアウォール（ufw）は 22、80、443/tcp だけを受け付ける。Docker が公開するポートは ufw を通らないため、Compose では Caddy の 80、443（HTTP/3 用の 443/udp を含む）以外のポートをホストに公開しない
 
 ## Ansible の inventory

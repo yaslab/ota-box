@@ -37,6 +37,18 @@
     state: present
     update_cache: true
 
+# Keep containers running while the daemon restarts, e.g. during an automatic
+# Docker Engine update (ADR-0009).
+- name: Configure the Docker daemon
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+    content: |
+      {
+        "live-restore": true
+      }
+  notify: Reload Docker
+
 - name: Enable and start Docker
   ansible.builtin.service:
     name: docker

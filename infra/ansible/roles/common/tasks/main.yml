@@ -8,6 +8,10 @@
       - ansible_facts.distribution_major_version == "13"
     fail_msg: "OTA Box hosts must run Debian 13 (ADR-0008). Found {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}."
 
+- name: Set the host timezone (times below are in this timezone)
+  community.general.timezone:
+    name: "{{ ota_timezone }}"
+
 - name: Install base packages
   ansible.builtin.apt:
     name:
@@ -33,7 +37,8 @@
 # 50unattended-upgrades (which include point-release updates) are cleared
 # first. The security archive's codename is "<release>-security".
 # Docker's repository has no security-only archive, so all of its updates
-# are applied automatically (ADR-0009).
+# are applied automatically (ADR-0009). Its Release file has no Codename
+# field, only Suite, so it is matched with archive=, not codename=.
 - name: Limit unattended-upgrades to security updates and Docker, reboot at 04:00 if needed
   ansible.builtin.copy:
     dest: /etc/apt/apt.conf.d/52ota-box-unattended-upgrades
@@ -42,7 +47,7 @@
       #clear Unattended-Upgrade::Origins-Pattern;
       Unattended-Upgrade::Origins-Pattern {
           "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
-          "origin=Docker,codename=${distro_codename}";
+          "origin=Docker,archive=${distro_codename}";
       };
       Unattended-Upgrade::Automatic-Reboot "true";
       Unattended-Upgrade::Automatic-Reboot-Time "04:00";
@@ -62,3 +67,29 @@
     state: enabled
     default: deny
     direction: incoming
+
+# Run the apt timers at night, right before the 04:00 automatic reboot, so a
+# Docker Engine update (and its daemon restart) also lands at night
+# (ADR-0009, docs/design/infrastructure.md).
+- name: Create drop-in directories for the apt timers
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.d"
+    state: directory
+    mode: "0755"
+  loop:
+    - apt-daily.timer
+    - apt-daily-upgrade.timer
+
+- name: Schedule the apt timers at night
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.timer }}.d/ota-box.conf"
+    mode: "0644"
+    content: |
+      [Timer]
+      OnCalendar=
+      OnCalendar=*-*-* {{ item.time }}
+      RandomizedDelaySec=0
+  loop:
+    - { timer: apt-daily.timer, time: "03:00" }
+    - { timer: apt-daily-upgrade.timer, time: "03:30" }
+  notify: Restart the apt timers
