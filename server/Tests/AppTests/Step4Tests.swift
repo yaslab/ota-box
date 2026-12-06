@@ -139,7 +139,10 @@ private enum TestZip {
 }
 
 /// Writes fixture bytes to a temporary file so archive tests use the
-/// same file-based path as production uploads.
+/// same file-based path as production uploads. The file is removed when
+/// the body returns; a `ZipArchive` returned from the body keeps its
+/// already-open `FileHandle`, which remains readable after unlink on
+/// Linux and macOS.
 private func withTemporaryFile<T>(_ data: Data, _ body: (URL) throws -> T) throws -> T {
     let url = URL(fileURLWithPath: NSTemporaryDirectory())
         .appendingPathComponent("ota-box-archive-test-\(UUID().uuidString)")
@@ -409,8 +412,7 @@ final class Step4MetadataTests: XCTestCase {
     func testAPKFallbackParser() async throws {
         let metadata = try await withTemporaryFile(Fixtures.apk) { url in
             try await APKMetadataExtractor.extract(
-                from: ZipArchive(fileURL: url), apkFileURL: url, aapt2Path: nil,
-                tempDirectory: URL(fileURLWithPath: NSTemporaryDirectory())
+                from: ZipArchive(fileURL: url), apkFileURL: url, aapt2Path: nil
             )
         }
         XCTAssertEqual(metadata.packageName, "com.example.androidapp")
@@ -424,8 +426,7 @@ final class Step4MetadataTests: XCTestCase {
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: aapt2), "aapt2 not available")
         let metadata = try await withTemporaryFile(Fixtures.apk) { url in
             try await APKMetadataExtractor.extract(
-                from: ZipArchive(fileURL: url), apkFileURL: url, aapt2Path: aapt2,
-                tempDirectory: URL(fileURLWithPath: NSTemporaryDirectory())
+                from: ZipArchive(fileURL: url), apkFileURL: url, aapt2Path: aapt2
             )
         }
         XCTAssertEqual(metadata.packageName, "com.example.androidapp")

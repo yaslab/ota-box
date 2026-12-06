@@ -12,7 +12,7 @@ struct IPAMetadata: Sendable {
 
 /// Extracts metadata from an IPA archive. Uploaded builds can be far
 /// too large to load whole, so the archive is read from the file on disk
-/// through a mapped file.
+/// through a `FileHandle`.
 enum IPAMetadataExtractor {
     enum ExtractError: Error {
         case infoPlistNotFound

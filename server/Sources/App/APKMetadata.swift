@@ -33,23 +33,21 @@ enum APKMetadataExtractor {
     static let resourcesCap = 64 * 1024 * 1024
     static let iconCap = 30 * 1024 * 1024
 
-    /// - Parameter apkFileURL: the APK as a file on disk, when it already
-    ///   exists as one (the upload path). aapt2 runs against it directly.
+    /// - Parameter apkFileURL: the APK as a file on disk. aapt2 runs
+    ///   against it directly.
     ///
     /// aapt2 is tried first; the built-in parser is the fallback for when
     /// aapt2 is unavailable, fails, or returns incomplete badging. Parser
     /// and archive failures are reported as `ExtractError` so callers can
     /// answer 400 for a broken APK.
-    static func extract(from zip: ZipArchive, apkFileURL: URL?, aapt2Path: String?, tempDirectory: URL, logger: (@Sendable (String) -> Void)? = nil) async throws -> APKMetadata {
+    static func extract(from zip: ZipArchive, apkFileURL: URL, aapt2Path: String?, logger: (@Sendable (String) -> Void)? = nil) async throws -> APKMetadata {
         guard zip.firstEntry(matching: { $0 == "AndroidManifest.xml" }) != nil else {
             throw ExtractError.manifestNotFound
         }
 
         var badging: Badging?
         if let aapt2Path {
-            if let apkFileURL {
-                badging = try? await AAPT2.dumpBadging(fileURL: apkFileURL, aapt2Path: aapt2Path)
-            }
+            badging = try? await AAPT2.dumpBadging(fileURL: apkFileURL, aapt2Path: aapt2Path)
             if badging == nil {
                 logger?("aapt2 dump badging failed; using the built-in parser")
             }

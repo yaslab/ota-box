@@ -332,7 +332,6 @@ struct UploadService: Sendable {
                         from: zip,
                         apkFileURL: URL(fileURLWithPath: file.tempPath),
                         aapt2Path: AAPT2.findExecutable(configuredPath: context.config.aapt2Path),
-                        tempDirectory: URL(fileURLWithPath: tempDir),
                         logger: { message in logger.warning("APK extraction: \(message)") }
                     )
                 } catch let error as APKMetadataExtractor.ExtractError {

@@ -42,7 +42,7 @@
 
 ### IPA
 
-- `Payload/<名前>.app/Info.plist`（バイナリ plist）から `CFBundleIdentifier`、`CFBundleShortVersionString`、`CFBundleVersion`、表示名（`CFBundleDisplayName`、無ければ `CFBundleName`）を読む
+- `Payload/<名前>.app/Info.plist`（バイナリ plist）から `CFBundleIdentifier`、`CFBundleShortVersionString`、`CFBundleVersion` を読む
 - アイコン: `CFBundleIcons` → `CFBundlePrimaryIcon` → `CFBundleIconFiles` に挙がっているファイル名から、`.app` 直下にある PNG のうち最も大きいものを選ぶ
   - iOS アプリに含まれる PNG は、Xcode が独自形式（CgBI 形式）に変換している。そのままでは一般的なブラウザで表示できないため、次の手順で通常の PNG に戻す: `CgBI` チャンクを取り除く → `IDAT` を zlib ヘッダーなしの deflate として展開する → 画素を BGRA から RGBA に並べ替え、乗算済みアルファを元に戻す → zlib 形式で圧縮し直し、各チャンクの CRC を計算し直す
   - アイコンがアセットカタログ（`Assets.car`）の中にしか無く、`.app` 直下に PNG が見つからない場合は、アイコンを抽出しない（アプリに登録した既定のアイコンを使う）。`Assets.car` の解析は行わない
@@ -61,10 +61,10 @@
 
 ### APK
 
-- `AndroidManifest.xml` と `resources.arsc` はバイナリ形式で、アプリ名やアイコンを得るにはリソースの解決が必要になる。自前で実装すると重いため、Android SDK の `aapt2`（`aapt2 dump badging`）をコンテナイメージに含めて使う
+- `AndroidManifest.xml` と `resources.arsc` はバイナリ形式で、アイコンを得るにはリソースの解決が必要になる。自前で実装すると重いため、Android SDK の `aapt2`（`aapt2 dump badging`）をコンテナイメージに含めて使う
   - 実装時に次の2点を確認する。(1) 動作環境: `aapt2` の Linux 版は主に x86_64 向けに配布されている。VPS とコンテナイメージは x86_64 に決めた（ADR-0008）ため、確認するのは APIサーバーのコンテナイメージ（Debian ベース）の中で動くかだけになる。(2) ライセンス: 入手元によって Android SDK の利用規約がかかるため、コンテナイメージに含めて配布してよいか
   - ステップ4での確認結果（2026-12-06）: (1) Google の Maven リポジトリで配布されている aapt2 バイナリ（8.7.3-12006047、x86_64 ELF）は、この開発環境（x86_64 Linux、glibc 系）で `aapt2 version` と `dump badging` が動作することを確認した。リンクするライブラリは libc・libstdc++ 等の標準的なものだけで、Debian 13（glibc 2.41）はそれより新しいため、コンテナ内でも動く見込み（コンテナ内での実走は Docker が無いこの環境では未確認）。(2) Maven 配布のアーティファクトには Apache License 2.0 の NOTICE が同梱されており、aapt2 本体は Apache 2.0 で再配布できる。一方、Android SDK の zip は SDK ライセンス契約の対象で再配布に制限があるため、入手元は Maven のアーティファクトにし、Dockerfile で版と SHA-256 を固定して取得し、NOTICE もイメージに含める。実行時に aapt2 が見つからない・失敗した場合は、下記の自前解析にフォールバックする
-  - どちらかで使えない場合は、`AndroidManifest.xml`（バイナリ XML）と `resources.arsc` の解析を自前で実装する。その場合でも最低限 `package`、`versionCode`、`versionName` は取れるようにし、アプリ名とアイコンが取れなければアプリに登録した値を使う
-  - 取り出すもの: `package` の `name`、`versionCode`、`versionName`、`application-label`、アイコンのパス（最も高い密度のもの）
+  - どちらかで使えない場合は、`AndroidManifest.xml`（バイナリ XML）と `resources.arsc` の解析を自前で実装する。その場合でも最低限 `package`、`versionCode`、`versionName` は取れるようにし、アイコンが取れなければアプリに登録した値を使う
+  - 取り出すもの: `package` の `name`、`versionCode`、`versionName`、アイコンのパス（最も高い密度のもの）
   - アイコンが XML（アダプティブアイコンやベクター）の場合は描画できないため、同じ名前の PNG（`mipmap-*` 等）があればそれを使い、無ければアイコンを抽出しない
 - split APK の場合は、ABI（`native-code`）も記録する。universal APK（`native-code` が複数）は ABI を記録しない
