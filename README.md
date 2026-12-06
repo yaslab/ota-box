@@ -18,6 +18,7 @@ A self-hosted server for distributing test builds (iOS / Android / Desktop) with
   - [ADR-0006](docs/adr/0006-adr-addendum.md) — Recording non-overturning changes as ADR addenda
   - [ADR-0007](docs/adr/0007-mvp-scope.md) — Separating the operations platform from the MVP
 - [Design documents](docs/design/) (Japanese)
+- [Notes](docs/notes/) (Japanese) — findings about external services and tools (e.g. SHA-256 repositories and actions/checkout, GHCR package visibility, Swift ABI on Linux)
 
 ## Tech Stack
 
