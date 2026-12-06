@@ -1275,6 +1275,18 @@ paths:
                   type: string
                   format: binary
                   description: iOS の IPA、Android の universal APK
+                file_macos:
+                  type: string
+                  format: binary
+                  description: デスクトップの macOS ビルド
+                file_windows:
+                  type: string
+                  format: binary
+                  description: デスクトップの Windows ビルド
+                file_linux:
+                  type: string
+                  format: binary
+                  description: デスクトップの Linux ビルド
                 release_notes:
                   type: string
                 version:
@@ -1283,6 +1295,12 @@ paths:
                 build_number:
                   type: string
                   description: デスクトップのみ必須
+              patternProperties:
+                '^file_(armeabi-v7a|arm64-v8a|x86|x86_64)$':
+                  type: string
+                  format: binary
+                  description: Android の split APK（file_<abi>）
+              additionalProperties: false
       responses:
         "201":
           description: 登録したリリース
