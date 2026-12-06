@@ -217,7 +217,7 @@ iOS の Ad Hoc ビルドに含まれる端末。In-House では作らない。
 | 列 | 型 | 備考 |
 |---|---|---|
 | id | INTEGER PK | |
-| user_id | INTEGER REFERENCES users(id) | 保留中の登録では確定前のユーザー |
+| user_id | INTEGER REFERENCES users(id) | 所有者。新規登録（単体・CSV）では必須。列自体は、必須化前に登録された所有者なしの既存行を残すため NULL 可のままにする（既存行は削除しない）。保留中の登録では確定前のユーザー |
 | udid | TEXT NOT NULL | 一意性は下記の注記を参照 |
 | product | TEXT | 製品名（PRODUCT） |
 | os_version | TEXT | |

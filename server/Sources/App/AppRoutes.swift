@@ -408,11 +408,17 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
                     results.append(.init(line: row.line, udid: row.udid, outcome: "error", message: error))
                     continue
                 }
-                if let userID = row.userID, try await UserRepository(db: context.db).findByID(userID) == nil {
+                guard let userID = row.userID else {
+                    // DeviceCSV.parse already reports this as a row error;
+                    // keep the route safe if that ever changes.
+                    results.append(.init(line: row.line, udid: row.udid, outcome: "error", message: "user_id が必要です"))
+                    continue
+                }
+                if try await UserRepository(db: context.db).findByID(userID) == nil {
                     results.append(.init(line: row.line, udid: row.udid, outcome: "error", message: "ユーザーが存在しません"))
                     continue
                 }
-                switch try await devices.register(userID: row.userID, udid: row.udid, product: row.product, osVersion: row.osVersion) {
+                switch try await devices.register(userID: userID, udid: row.udid, product: row.product, osVersion: row.osVersion) {
                 case .registered:
                     registered += 1
                     results.append(.init(line: row.line, udid: DeviceRepository.normalizeUDID(row.udid), outcome: "registered", message: nil))
@@ -436,10 +442,15 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         guard DeviceRepository.isValidUDID(body.udid) else {
             return jsonError(.badRequest, "bad_request", "UDID の形式が正しくありません")
         }
-        if let userID = body.user_id, try await UserRepository(db: context.db).findByID(userID) == nil {
+        // The owner is required (docs/spec.md §6.1): an ownerless device
+        // would not show up in the per-user device checks.
+        guard let userID = body.user_id else {
+            return jsonError(.badRequest, "bad_request", "user_id が必要です")
+        }
+        if try await UserRepository(db: context.db).findByID(userID) == nil {
             return jsonError(.badRequest, "bad_request", "ユーザーが存在しません")
         }
-        switch try await devices.register(userID: body.user_id, udid: body.udid, product: body.product, osVersion: body.os_version) {
+        switch try await devices.register(userID: userID, udid: body.udid, product: body.product, osVersion: body.os_version) {
         case .registered(let device):
             try await context.audit.record(
                 actor: .user(admin.user.id), action: "device.registered",
