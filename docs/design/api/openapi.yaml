@@ -245,6 +245,7 @@ components:
           type: integer
         user_id:
           type: [integer, "null"]
+          description: 所有者であるユーザーの ID。null になるのは user_id 必須化前の既存行だけ
         udid:
           type: string
         product:
