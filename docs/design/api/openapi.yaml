@@ -1418,7 +1418,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Device"
         "200":
-          description: 既存の端末（JSON の場合）、または CSV 取り込みの行ごとの結果（Content-Type: text/csv の場合）
+          description: "既存の端末（JSON の場合）、または CSV 取り込みの行ごとの結果（Content-Type: text/csv の場合）"
           content:
             application/json:
               schema:
