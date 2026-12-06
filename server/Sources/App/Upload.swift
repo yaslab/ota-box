@@ -194,6 +194,12 @@ struct ReceivedUploadFile: Sendable {
 /// extracts and validates metadata, then moves the files into place
 /// (fsync + atomic rename) and registers the release in one transaction.
 struct UploadService: Sendable {
+    /// Android ABIs accepted in split-APK part names (`file_<abi>`).
+    /// These are the ABIs supported by the current Android NDK.
+    private static let knownAndroidABIs: Set<String> = [
+        "armeabi-v7a", "arm64-v8a", "x86", "x86_64",
+    ]
+
     let context: AppContext
     let logger: Logger
 
@@ -301,10 +307,20 @@ struct UploadService: Sendable {
                files.contains(where: { $0.partName.hasPrefix("file_") }) {
                 throw HTTPError(.badRequest, message: "file と file_<abi> のパートは混在できません")
             }
-            var extracted: [(file: ReceivedUploadFile, metadata: APKMetadata)] = []
+            var extracted: [(file: ReceivedUploadFile, metadata: APKMetadata, partABI: String?)] = []
             for file in files {
                 guard file.partName == "file" || file.partName.hasPrefix("file_") else {
                     throw HTTPError(.badRequest, message: "パート名が正しくありません: \(file.partName)")
+                }
+                let partABI: String?
+                if file.partName == "file" {
+                    partABI = nil
+                } else {
+                    let abi = String(file.partName.dropFirst("file_".count))
+                    guard Self.knownAndroidABIs.contains(abi) else {
+                        throw HTTPError(.badRequest, message: "パート名の ABI が正しくありません: \(file.partName)")
+                    }
+                    partABI = abi
                 }
                 let zip = try openZip(file)
                 let metadata: APKMetadata
@@ -322,7 +338,14 @@ struct UploadService: Sendable {
                 if expectedBundleID != metadata.packageName {
                     throw HTTPError(.badRequest, message: "APK のパッケージ名（\(metadata.packageName)）がアプリの登録値（\(expectedBundleID)）と一致しません")
                 }
-                extracted.append((file, metadata))
+                if let partABI, !metadata.nativeCode.isEmpty,
+                   !metadata.nativeCode.contains(partABI) {
+                    throw HTTPError(
+                        .badRequest,
+                        message: "パート名の ABI（\(partABI)）が APK の native-code（\(metadata.nativeCode.joined(separator: ", "))）と一致しません"
+                    )
+                }
+                extracted.append((file, metadata, partABI))
             }
             let first = extracted[0].metadata
             for item in extracted.dropFirst() {
@@ -334,9 +357,7 @@ struct UploadService: Sendable {
             buildNumber = String(first.versionCode)
             iconPNG = extracted.first { $0.file.partName == "file" }?.metadata.iconPNG ?? extracted[0].metadata.iconPNG
             for item in extracted {
-                let partABI: String? = item.file.partName == "file"
-                    ? item.metadata.abi
-                    : String(item.file.partName.dropFirst("file_".count))
+                let partABI: String? = item.partABI ?? item.metadata.abi
                 newArtifacts.append(NewArtifact(
                     kind: "android-apk", abi: partABI, fileName: item.file.filename, storagePath: "",
                     size: item.file.size, sha256: item.file.sha256,

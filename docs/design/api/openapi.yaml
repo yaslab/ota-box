@@ -1243,7 +1243,11 @@ paths:
         認証はアップロード用 API トークン（対象アプリに限定）で、セッション
         Cookie と CSRF トークンは使わない。
         フォーム構成: iOS はファイルパート `file` が1つ。Android は `file`
-        （universal）または `file_<abi>`（split APK）。デスクトップは
+        （universal）または `file_<abi>`（split APK）。`<abi>` は
+        `armeabi-v7a` / `arm64-v8a` / `x86` / `x86_64` のいずれかとし、
+        空や未知の ABI は 400 とする。aapt2 の `native-code` が取れた
+        場合は、パート名の ABI がその中に含まれることも確認し、含まれ
+        なければ 400 とする。デスクトップは
         `file_macos` / `file_windows` / `file_linux` で、`version` と
         `build_number` のフィールドが必須。`release_notes` は全プラット
         フォーム共通で任意。

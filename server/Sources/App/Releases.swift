@@ -484,20 +484,27 @@ enum ReleaseMaintenance {
         lines.append("")
         lines.append("期限切れのビルドはインストールできなくなります。再ビルドをご検討ください。")
         let body = lines.joined(separator: "\n")
-        for admin in admins {
-            try await outbox.enqueue(
-                recipient: admin.email, kind: "other",
-                subject: "OTA Box: プロファイル・証明書の有効期限が近づいています", body: body
-            )
-        }
-        for item in fresh {
-            try await db.execute(
-                """
-                INSERT OR IGNORE INTO expiry_notifications (artifact_id, kind, expires_at, notified_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                [.integer(item.artifactID), .text(item.kind), .text(item.expiresAt), .text(nowISO8601())]
-            )
+        let freshItems = fresh
+        // Queueing the mails and recording that they were announced must
+        // succeed or fail together. Otherwise a failure part-way through
+        // could leave some admins mailed without a record, and the next
+        // daily job would mail those admins again.
+        try await db.transaction {
+            for admin in admins {
+                try await outbox.enqueue(
+                    recipient: admin.email, kind: "other",
+                    subject: "OTA Box: プロファイル・証明書の有効期限が近づいています", body: body
+                )
+            }
+            for item in freshItems {
+                try await db.execute(
+                    """
+                    INSERT OR IGNORE INTO expiry_notifications (artifact_id, kind, expires_at, notified_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    [.integer(item.artifactID), .text(item.kind), .text(item.expiresAt), .text(nowISO8601())]
+                )
+            }
         }
         return admins.count
     }
