@@ -115,6 +115,8 @@
 
 ### ステップ8: MVP の受け入れ確認
 
+- Caddy の `handle_response` で `X-Accel-Redirect` 経由のファイル送出が動き、API サーバーが決めた `Content-Type` / `Content-Disposition` / `Cache-Control` が引き継がれること（ステップ5の PR では実 Docker / Caddy 環境が無く未確認）
+- Docker イメージに SwiftPM のリソースバンドル（代替画像 `fallback-icon.png`）が同梱され、コンテナ内の API サーバーから読み込めること（同上、未確認）
 - 実機で iOS の OTA インストール（Ad Hoc）が通ること
 - Android の APK インストール、Desktop のダウンロードが通ること
 - テスター役のアカウントで、招待からインストールまでの一連の流れが詰まらないこと

@@ -282,7 +282,7 @@ private func encodedPathSegment(_ segment: String) -> String {
 /// written by the upload flow, but they are checked again here so a
 /// corrupt row cannot make Caddy serve files outside the builds
 /// directory.
-private func accelRedirectPath(buildsDir: String, storagePath: String) -> String? {
+func accelRedirectPath(buildsDir: String, storagePath: String) -> String? {
     guard !storagePath.isEmpty, !storagePath.hasPrefix("/") else { return nil }
     let components = storagePath.split(separator: "/", omittingEmptySubsequences: false)
     guard components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
@@ -305,7 +305,7 @@ private func fileExists(buildsDir: String, storagePath: String) -> Bool {
 
 /// Content-Disposition with an ASCII fallback name plus the RFC 5987
 /// UTF-8 form, so non-ASCII file names survive.
-private func contentDisposition(fileName: String) -> String {
+func contentDisposition(fileName: String) -> String {
     let fallback = fileName.unicodeScalars.map { scalar -> Character in
         if scalar.isASCII, scalar.value >= 0x20, scalar.value != 0x7F,
            scalar != "\"", scalar != "\\" {
@@ -644,7 +644,10 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
 
     // MARK: Session-authorized downloads and icon
 
-    router.get("d/:pageToken/releases/:releaseID/artifacts/:artifactID") { request, ctx -> Response in
+    // HEAD is registered alongside GET so download managers probing
+    // the file get the same authorization (and headers) without being
+    // recorded as an install event (shouldRecordFileFetch).
+    @Sendable func sessionDownload(request: Request, ctx: AppRequestContext) async throws -> Response {
         let authed = try await requireAuth(request, context: context)
         guard let pageToken = ctx.parameters.get("pageToken"),
               let releaseID = ctx.parameters.get("releaseID", as: Int.self),
@@ -658,6 +661,12 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
         guard app.platform != "ios",
               let release = try await releases.findByID(releaseID),
               release.appID == app.id,
+              // A pinned page hands out only its pinned release; a
+              // latest page any active release of the app
+              // (docs/spec.md §6.2). An inactive release of a latest
+              // page falls through to the 409 below, as does the
+              // pinned release itself once disabled.
+              page.releaseMode != "pinned" || page.allows(release: release),
               let artifact = try await releases.artifacts(releaseID: releaseID)
                 .first(where: { $0.id == artifactID })
         else {
@@ -683,6 +692,8 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
         }
         return response
     }
+    router.get("d/:pageToken/releases/:releaseID/artifacts/:artifactID", use: sessionDownload)
+    router.head("d/:pageToken/releases/:releaseID/artifacts/:artifactID", use: sessionDownload)
 
     router.get("d/:pageToken/releases/:releaseID/icon.png") { request, ctx -> Response in
         let authed = try await requireAuth(request, context: context)
@@ -691,13 +702,17 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
         else {
             return jsonError(.notFound, "not_found", "アイコンが見つかりません")
         }
-        let (page, _) = try await authorizedPage(pageToken: pageToken, user: authed.user)
-        // Only the page's display-target release: a page does not expose
-        // other releases' icons.
-        guard let release = try await pages.displayRelease(page: page),
-              release.id == releaseID
+        let (page, app) = try await authorizedPage(pageToken: pageToken, user: authed.user)
+        // The icon follows the same rule as downloads (docs/spec.md
+        // §6.2): a pinned page only its pinned release, a latest page
+        // any active release of the app, so an icon URL issued before
+        // a newer release was uploaded keeps working. A release the
+        // page may not hand out gets the fallback image, not a 404.
+        guard let release = try await releases.findByID(releaseID),
+              release.appID == app.id,
+              page.allows(release: release)
         else {
-            return jsonError(.notFound, "not_found", "アイコンが見つかりません")
+            return fallbackIconResponse(cacheControl: "private, no-store")
         }
         if let iconPath = release.iconPath,
            fileExists(buildsDir: context.config.buildsDir, storagePath: iconPath),
@@ -720,7 +735,11 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
     /// user must still be active, the page neither revoked nor expired,
     /// the release active, and the user still allowed to view the page
     /// (admins included). Revocation therefore takes effect immediately
-    /// even for already-issued tokens (docs/spec.md §6.2).
+    /// even for already-issued tokens (docs/spec.md §6.2). The page's
+    /// current target is deliberately not re-checked: a token issued
+    /// for a release stays valid for that release (until its 24-hour
+    /// expiry) even after the page is re-pinned to another release
+    /// (docs/design/security.md).
     @Sendable func authorizedDownload(
         token rawToken: String
     ) async throws -> (token: DownloadToken, page: DistributionPageRecord, app: AppRecord, release: ReleaseRecord, artifact: ArtifactRecord) {
@@ -755,7 +774,7 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
         return (token, page, app, release, artifact)
     }
 
-    router.get("i/:downloadToken/manifest.plist") { request, ctx -> Response in
+    @Sendable func manifest(request: Request, ctx: AppRequestContext) async throws -> Response {
         guard let rawToken = ctx.parameters.get("downloadToken") else {
             return jsonError(.unauthorized, "unauthorized", "ダウンロードトークンが無効です")
         }
@@ -779,8 +798,10 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
             body: .init(byteBuffer: ByteBuffer(string: plist))
         )
     }
+    router.get("i/:downloadToken/manifest.plist", use: manifest)
+    router.head("i/:downloadToken/manifest.plist", use: manifest)
 
-    router.get("i/:downloadToken/app.ipa") { request, ctx -> Response in
+    @Sendable func appIPA(request: Request, ctx: AppRequestContext) async throws -> Response {
         guard let rawToken = ctx.parameters.get("downloadToken") else {
             return jsonError(.unauthorized, "unauthorized", "ダウンロードトークンが無効です")
         }
@@ -802,6 +823,8 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
         }
         return response
     }
+    router.get("i/:downloadToken/app.ipa", use: appIPA)
+    router.head("i/:downloadToken/app.ipa", use: appIPA)
 
     router.get("i/:downloadToken/icon.png") { _, ctx -> Response in
         guard let rawToken = ctx.parameters.get("downloadToken") else {

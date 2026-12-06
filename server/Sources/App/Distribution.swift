@@ -19,6 +19,20 @@ struct DistributionPageRecord: Sendable {
 
     var isRevoked: Bool { status == "revoked" }
 
+    /// Whether this page may hand out the given release: a pinned page
+    /// only its pinned release, a latest page any active release of
+    /// the app (docs/spec.md §6.2). Callers still check that the
+    /// release belongs to the page's app; for a pinned release the
+    /// active check is left to the caller so it can answer 409 /
+    /// download-unavailable for the pinned release itself instead of
+    /// treating it as a different release.
+    func allows(release: ReleaseRecord) -> Bool {
+        if releaseMode == "pinned" {
+            return release.id == pinnedReleaseID
+        }
+        return release.status == "active"
+    }
+
     func isExpired(now: Date = Date()) -> Bool {
         guard let expiresAt, let expiry = Timestamp.parse(expiresAt) else { return false }
         return expiry <= now
@@ -151,9 +165,16 @@ struct DistributionPageRepository: Sendable {
         try await db.transaction {
             guard let current = try await findByID(id) else { return nil }
             guard !current.isRevoked else { throw DistributionRepositoryError.revoked }
+            // The pinned release is only re-validated when the target
+            // changes: after the pinned release has been disabled or
+            // deleted, renaming the page or changing its viewers must
+            // still work (the page then reports download-unavailable).
+            let targetChanged = releaseMode != current.releaseMode
+                || pinnedReleaseID != current.pinnedReleaseID
             try await validateReferences(
                 appID: current.appID, releaseMode: releaseMode,
-                pinnedReleaseID: pinnedReleaseID, userIDs: userIDs ?? []
+                pinnedReleaseID: pinnedReleaseID, userIDs: userIDs ?? [],
+                validatePinnedRelease: targetChanged
             )
             try await db.execute(
                 """
@@ -264,7 +285,8 @@ struct DistributionPageRepository: Sendable {
     }
 
     private func validateReferences(
-        appID: Int, releaseMode: String, pinnedReleaseID: Int?, userIDs: [Int]
+        appID: Int, releaseMode: String, pinnedReleaseID: Int?, userIDs: [Int],
+        validatePinnedRelease: Bool = true
     ) async throws {
         let appRows = try await db.query(
             "SELECT COUNT(*) AS c FROM apps WHERE id = ?", [.integer(appID)]
@@ -275,6 +297,15 @@ struct DistributionPageRepository: Sendable {
         if releaseMode == "pinned" {
             guard let pinnedReleaseID else {
                 throw DistributionRepositoryError.invalidReference
+            }
+            guard validatePinnedRelease else {
+                // Unchanged target: skip the existence / app / active
+                // check (see update). User references below are still
+                // validated.
+                for userID in userIDs {
+                    try await validateUser(userID)
+                }
+                return
             }
             let releaseRows = try await db.query(
                 """
@@ -290,12 +321,16 @@ struct DistributionPageRepository: Sendable {
             throw DistributionRepositoryError.invalidReference
         }
         for userID in userIDs {
-            let userRows = try await db.query(
-                "SELECT COUNT(*) AS c FROM users WHERE id = ?", [.integer(userID)]
-            )
-            guard Int(userRows.first?.column("c")?.integer ?? 0) > 0 else {
-                throw DistributionRepositoryError.invalidReference
-            }
+            try await validateUser(userID)
+        }
+    }
+
+    private func validateUser(_ userID: Int) async throws {
+        let userRows = try await db.query(
+            "SELECT COUNT(*) AS c FROM users WHERE id = ?", [.integer(userID)]
+        )
+        guard Int(userRows.first?.column("c")?.integer ?? 0) > 0 else {
+            throw DistributionRepositoryError.invalidReference
         }
     }
 
