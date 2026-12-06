@@ -49,6 +49,14 @@ GitHub のドキュメントの記述:
 - 別のイメージ名で、上の手順で作る
 - public のまま運用する
 
+### 公開範囲とダイジェストの確認方法
+
+パッケージが public かどうかと、タグに対応するダイジェストは、認証なしでレジストリ API から確認できる（PR #7 のマージ後確認で実施）。
+
+1. `https://ghcr.io/token?scope=repository:yaslab/ota-box-api:pull` に認証なしでアクセスし、トークンを得る。public のパッケージならこれで得られる
+2. `GET https://ghcr.io/v2/yaslab/ota-box-api/tags/list`（上のトークンを Bearer で付ける）でタグの一覧が返る
+3. `HEAD https://ghcr.io/v2/yaslab/ota-box-api/manifests/<タグ>` の応答ヘッダー `Docker-Content-Digest` が、そのタグのダイジェスト。同じパスで `<タグ>` の代わりにダイジェストを指定して引ければ、`docker pull ghcr.io/yaslab/ota-box-api@<ダイジェスト>` の形で取得できることも確認できる
+
 ## このリポジトリでの影響
 
 - `ghcr.io/yaslab/ota-box-api` は、PR #7 のマージ後の main での CI（2026-12-05）が `GITHUB_TOKEN` で最初に push したため、public で作られた。リポジトリ `yaslab/ota-box` が public のため

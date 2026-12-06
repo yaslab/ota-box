@@ -31,3 +31,5 @@
 - [github-sha256-repository.md](github-sha256-repository.md): SHA-256 形式のリポジトリと `actions/checkout`
 - [ghcr-package-visibility.md](ghcr-package-visibility.md): GHCR のパッケージの公開範囲の決まり方と、private で作る手順
 - [swift-linux-abi.md](swift-linux-abi.md): Linux 版 Swift の ABI と、標準ライブラリの静的組み込み
+- [github-fine-grained-pat.md](github-fine-grained-pat.md): fine-grained PAT の権限（Checks は存在しない）と、ジョブサマリーが API で読めないこと
+- [github-stacked-pr-merge.md](github-stacked-pr-merge.md): スタックした PR のマージ方法（非同期マージの API）と、マージ後の自動リベース
