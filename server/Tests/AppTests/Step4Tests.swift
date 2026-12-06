@@ -1007,7 +1007,7 @@ final class Step4HTTPTests: XCTestCase {
             developerCertificates: [Fixtures.developerCertificate]
         ))
         XCTAssertEqual(
-            SessionRepository.format(try XCTUnwrap(withDeveloperCertificate.signingCertExpiresAt)),
+            Timestamp.format(try XCTUnwrap(withDeveloperCertificate.signingCertExpiresAt)),
             "2031-01-14T06:57:33Z"
         )
         // BER-style bytes around the plist defeat DER parsing; the
