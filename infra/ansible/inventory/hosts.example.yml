@@ -10,6 +10,15 @@ all:
     # /srv/ota-box/app-tz.env and passed to the API container as TZ, so
     # the daily jobs (03:00) use the same zone.
     ota_timezone: Asia/Tokyo
+    # Host-side alert mail (step 7): reboot, backup, disk/TLS and
+    # deploy failures go to ota_alert_email through the SMTP relay.
+    # The relay password is not here; it is SMTP_PASSWORD in the host
+    # /srv/ota-box/.env. Leave ota_alert_email empty to disable.
+    ota_alert_email: ""
+    ota_smtp_host: ""
+    ota_smtp_port: 587
+    ota_smtp_from: ""
+    ota_smtp_user: ""
   children:
     vps:
       hosts:

@@ -6,8 +6,6 @@
 # Usage: ota-box-deploy sha256:<64 hex digits> [--rollback]
 #
 # Not yet implemented (see docs/plan/implementation-plan.md):
-#   - schema compatibility check (step 2)
-#   - mail notification on failure (step 7)
 #   - artifact attestation verification (phase 1.5)
 set -euo pipefail
 umask 077
@@ -26,6 +24,8 @@ readonly APP_UID=10001
 readonly BACKUP_KEEP=5
 readonly ROLLBACK_WINDOW=5
 readonly HEALTH_TIMEOUT=60
+readonly NOTIFY_BIN="${OTA_BOX_NOTIFY_BIN:-/usr/local/sbin/ota-box-notify}"
+readonly SCHEMA_LABEL="io.github.yaslab.ota-box.schema-version"
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
@@ -92,7 +92,41 @@ record() {
     "$mode" "${current:--}" "$digest" "$1" >> "$HISTORY"
 }
 
-refuse() { record refused; die "$*"; }
+notify_failure() {
+  # Mail problems must not change the deploy result (step 7).
+  "$NOTIFY_BIN" "デプロイに失敗しました" "$*" >/dev/null 2>&1 || true
+}
+
+refuse() { record refused; notify_failure "$*"; die "$*"; }
+
+# Schema version recorded by CI as an image label, or empty.
+image_schema_version() {
+  docker image inspect \
+    --format "{{ index .Config.Labels \"$SCHEMA_LABEL\" }}" \
+    "$IMAGE_REPO@$1" 2>/dev/null || true
+}
+
+# Compatibility floor recorded in the database, or empty when there is
+# no database / no migration record yet (first deploy).
+db_min_compatible_version() {
+  [ -f "$DB_FILE" ] || return 0
+  sqlite3 -readonly "$DB_FILE" \
+    "SELECT min_compatible_version FROM schema_migrations ORDER BY version DESC LIMIT 1;" \
+    2>/dev/null || true
+}
+
+check_schema_compatibility() {
+  local floor image_version
+  floor=$(db_min_compatible_version)
+  [ -n "$floor" ] || return 0
+  image_version=$(image_schema_version "$digest")
+  if ! [[ "$image_version" =~ ^[0-9]+$ ]]; then
+    refuse "The image has no valid $SCHEMA_LABEL label; refusing to deploy against a database that requires schema >= $floor."
+  fi
+  if [ "$image_version" -lt "$floor" ]; then
+    refuse "The image schema version $image_version is older than the database compatibility floor $floor; refusing to switch."
+  fi
+}
 
 backup_db() {
   if [ ! -f "$DB_FILE" ]; then
@@ -207,6 +241,8 @@ if [ "$mode" = deploy ] && [ -n "$current" ]; then
   fi
 fi
 
+check_schema_compatibility
+
 backup_db || refuse "The pre-deploy database backup failed."
 
 log "Switching ${current:-<none>} -> $digest ($mode)"
@@ -224,10 +260,13 @@ if [ -n "$current" ]; then
   switch_to "$current" || true
   record failed
   if healthy; then
+    notify_failure "Deploy of $digest failed its health check; reverted to $current."
     die "Deploy of $digest failed its health check; reverted to $current."
   fi
   report_containers
+  notify_failure "Deploy of $digest failed and $current is not healthy either. Distribution is down."
   die "Deploy of $digest failed and $current is not healthy either. Distribution is down; see the restore procedure in docs/spec.md §4."
 fi
 record failed
+notify_failure "Deploy of $digest failed its health check and there is no previous image to revert to."
 die "Deploy of $digest failed its health check and there is no previous image to revert to."

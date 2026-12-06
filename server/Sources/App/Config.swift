@@ -54,7 +54,32 @@ struct AppConfig: Sendable {
     var aapt2Path: String?
 
     var databasePath: String {
+        (dataDir as NSString).appendingPathComponent("db/ota-box.sqlite3")
+    }
+
+    /// The database file name used before step 7. The deploy and backup
+    /// scripts have always expected `ota-box.sqlite3`
+    /// (docs/design/infrastructure.md), so a database left under the
+    /// old name is moved to the canonical one at startup.
+    var legacyDatabasePath: String {
         (dataDir as NSString).appendingPathComponent("db/ota-box.sqlite")
+    }
+
+    /// Moves a legacy-named database (with its -wal / -shm files) to
+    /// the canonical path when only the legacy one exists. When both
+    /// exist the canonical one wins and the legacy files are left
+    /// untouched for manual inspection.
+    func prepareDatabasePath() throws {
+        let fileManager = FileManager.default
+        guard !fileManager.fileExists(atPath: databasePath),
+              fileManager.fileExists(atPath: legacyDatabasePath)
+        else { return }
+        for suffix in ["", "-wal", "-shm"] {
+            let source = legacyDatabasePath + suffix
+            if fileManager.fileExists(atPath: source) {
+                try fileManager.moveItem(atPath: source, toPath: databasePath + suffix)
+            }
+        }
     }
 
     /// Directory holding uploaded build files. Artifact `storage_path`

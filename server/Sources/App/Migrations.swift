@@ -295,6 +295,12 @@ let allMigrations: [Migration] = [
     ]),
 ]
 
+/// The newest schema version this build migrates to. CI records it
+/// as an image label and the deploy script compares it with the
+/// database compatibility floor (docs/spec.md §4, step 7). Keep it in
+/// step with `allMigrations`; a test checks that.
+let currentSchemaVersion = 6
+
 extension Database {
     /// Applies pending migrations in version order, each in its own transaction.
     func migrate(logger: Logger) async throws {
