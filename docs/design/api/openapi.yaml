@@ -300,7 +300,7 @@ components:
                 type: string
               outcome:
                 type: string
-                enum: [registered, pending, error]
+                enum: [registered, pending, existing, error]
               message:
                 type: [string, "null"]
   responses:
@@ -1393,7 +1393,10 @@ paths:
         取り込みも受け付ける。CSV の列は `udid[, user_id[, product[,
         os_version]]]` で、先頭が `udid` のヘッダー行は読み飛ばす。
         登録済みの UDID を別のユーザーが登録しようとした場合は上書き
-        せず、保留（pending）として登録する。
+        せず、保留（pending）として登録する。同じユーザーの有効な登録、
+        または同じ保留中の登録がすでにある場合は、新規登録せず既存の
+        端末を 200 で返す。CSV 取り込みで既存の登録に当たった行は
+        outcome が existing になり、新規登録・保留の件数には含めない。
       security:
         - sessionCookie: []
       parameters:
@@ -1409,17 +1412,19 @@ paths:
               type: string
       responses:
         "201":
-          description: 登録した端末（重複の場合は status が pending）
+          description: 新規登録した端末（重複の場合は status が pending）
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Device"
         "200":
-          description: CSV 取り込みの行ごとの結果
+          description: "既存の端末（JSON の場合）、または CSV 取り込みの行ごとの結果（Content-Type: text/csv の場合）"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DeviceCSVImportResult"
+                oneOf:
+                  - $ref: "#/components/schemas/Device"
+                  - $ref: "#/components/schemas/DeviceCSVImportResult"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":

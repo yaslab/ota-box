@@ -387,6 +387,7 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
             var results: [CSVImportResponse.Line] = []
             var registered = 0
             var pending = 0
+            var existing = 0
             for row in DeviceCSV.parse(text) {
                 if let error = row.error {
                     results.append(.init(line: row.line, udid: row.udid, outcome: "error", message: error))
@@ -403,12 +404,15 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
                 case .pending:
                     pending += 1
                     results.append(.init(line: row.line, udid: DeviceRepository.normalizeUDID(row.udid), outcome: "pending", message: nil))
+                case .existing, .existingPending:
+                    existing += 1
+                    results.append(.init(line: row.line, udid: DeviceRepository.normalizeUDID(row.udid), outcome: "existing", message: nil))
                 }
             }
             try await context.audit.record(
                 actor: .user(admin.user.id), action: "device.csv_imported",
                 ipAddress: clientIP(request, context: ctx),
-                detailsJSON: AuditDetails.json(["registered": registered, "pending": pending])
+                detailsJSON: AuditDetails.json(["registered": registered, "pending": pending, "existing": existing])
             )
             return jsonResponse(CSVImportResponse(results: results))
         }
@@ -433,6 +437,10 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
                 targetType: "device", targetId: device.id, ipAddress: clientIP(request, context: ctx)
             )
             return jsonResponse(DeviceResponse(device), status: .created)
+        case .existing(let device), .existingPending(let device):
+            // Nothing was created, so this is not a new registration:
+            // return the existing row without an audit entry.
+            return jsonResponse(DeviceResponse(device))
         }
     }
 

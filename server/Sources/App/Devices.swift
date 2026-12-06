@@ -21,7 +21,11 @@ struct DeviceRepository: Sendable {
 
     enum RegisterOutcome: Sendable {
         case registered(DeviceRecord)
+        /// The same user already has this UDID active; no row was created.
+        case existing(DeviceRecord)
         case pending(DeviceRecord)
+        /// The same pending registration already exists; no row was created.
+        case existingPending(DeviceRecord)
     }
 
     /// Normalizes a UDID for storage and comparison: trimmed and
@@ -48,19 +52,25 @@ struct DeviceRepository: Sendable {
 
     func register(userID: Int?, udid rawUDID: String, product: String?, osVersion: String?) async throws -> RegisterOutcome {
         let udid = Self.normalizeUDID(rawUDID)
-        if let active = try await activeDevice(udid: udid) {
-            if active.userID == userID {
-                return .registered(active)
+        // The check and the insert must be atomic: without the transaction,
+        // two concurrent registrations of the same UDID can both see no
+        // active row and the second insert then hits the partial unique
+        // index instead of becoming a pending registration.
+        return try await db.transaction {
+            if let active = try await activeDevice(udid: udid) {
+                if active.userID == userID {
+                    return .existing(active)
+                }
+                // Duplicate: hold the new registration for an admin decision.
+                if let existing = try await pendingDevice(udid: udid, userID: userID) {
+                    return .existingPending(existing)
+                }
+                let record = try await insert(userID: userID, udid: udid, product: product, osVersion: osVersion, status: "pending")
+                return .pending(record)
             }
-            // Duplicate: hold the new registration for an admin decision.
-            if let existing = try await pendingDevice(udid: udid, userID: userID) {
-                return .pending(existing)
-            }
-            let record = try await insert(userID: userID, udid: udid, product: product, osVersion: osVersion, status: "pending")
-            return .pending(record)
+            let record = try await insert(userID: userID, udid: udid, product: product, osVersion: osVersion, status: "active")
+            return .registered(record)
         }
-        let record = try await insert(userID: userID, udid: udid, product: product, osVersion: osVersion, status: "active")
-        return .registered(record)
     }
 
     func activeDevice(udid: String) async throws -> DeviceRecord? {
@@ -183,7 +193,7 @@ enum DeviceCSV {
     struct LineResult: Sendable {
         let line: Int
         let udid: String
-        let outcome: String // "registered", "pending", or "error"
+        let outcome: String // "registered", "pending", "existing", or "error"
         let message: String?
     }
 
