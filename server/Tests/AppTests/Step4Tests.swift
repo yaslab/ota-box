@@ -663,6 +663,16 @@ final class Step4HTTPTests: XCTestCase {
             XCTAssertEqual(first.status, .created, "register failed: \(first.json)")
             XCTAssertEqual(first.json["status"] as? String, "active")
 
+            // Registering the same device for the same user again returns
+            // the existing row with 200, not a new registration.
+            let repeated = try await step4Call(
+                client, .post, "/api/devices",
+                json: ["udid": udid, "user_id": userA.id],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(repeated.status, .ok)
+            XCTAssertEqual(repeated.json["id"] as? Int, first.json["id"] as? Int)
+
             // Same UDID for another user goes to pending, not overwritten.
             let second = try await step4Call(
                 client, .post, "/api/devices",
@@ -673,6 +683,16 @@ final class Step4HTTPTests: XCTestCase {
             XCTAssertEqual(second.json["status"] as? String, "pending")
             let pendingID = second.json["id"] as? Int
             XCTAssertNotNil(pendingID)
+
+            // Repeating the same pending registration also returns the
+            // existing row with 200.
+            let repeatedPending = try await step4Call(
+                client, .post, "/api/devices",
+                json: ["udid": udid, "user_id": userB.id],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(repeatedPending.status, .ok)
+            XCTAssertEqual(repeatedPending.json["id"] as? Int, pendingID)
 
             let pendingList = try await step4Call(
                 client, .get, "/api/devices?status=pending", cookie: admin.cookie
@@ -710,6 +730,40 @@ final class Step4HTTPTests: XCTestCase {
         let moved = devices.filter { $0.udid == udid }
         XCTAssertEqual(moved.count, 1)
         XCTAssertEqual(moved.first?.userID, userB.id)
+        // The repeated registrations above created no audit entries: two
+        // active registrations and two pending registrations were new.
+        let registeredAudits = try await env.db.query(
+            "SELECT COUNT(*) AS c FROM audit_logs WHERE action = 'device.registered'"
+        )
+        XCTAssertEqual(registeredAudits.first?.column("c")?.integer, 2)
+        let pendingAudits = try await env.db.query(
+            "SELECT COUNT(*) AS c FROM audit_logs WHERE action = 'device.registration_pending'"
+        )
+        XCTAssertEqual(pendingAudits.first?.column("c")?.integer, 2)
+    }
+
+    func testDeviceConcurrentRegistration() async throws {
+        let env = try await makeStep4Env()
+        let userA = try await seedStep4User(env: env, email: "a@example.com")
+        let userB = try await seedStep4User(env: env, email: "b@example.com")
+        let devices = DeviceRepository(db: env.db)
+        let udid = "00008101-001234567890001E"
+        async let first = devices.register(userID: userA.id, udid: udid, product: nil, osVersion: nil)
+        async let second = devices.register(userID: userB.id, udid: udid, product: nil, osVersion: nil)
+        let outcomes = try await [first, second]
+        var registered = 0
+        var pending = 0
+        for outcome in outcomes {
+            switch outcome {
+            case .registered: registered += 1
+            case .pending: pending += 1
+            case .existing, .existingPending: XCTFail("unexpected existing outcome")
+            }
+        }
+        XCTAssertEqual(registered, 1)
+        XCTAssertEqual(pending, 1)
+        let rows = try await devices.list(status: nil)
+        XCTAssertEqual(rows.count, 2)
     }
 
     func testDeviceCSVImport() async throws {

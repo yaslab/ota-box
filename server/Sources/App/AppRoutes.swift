@@ -397,10 +397,10 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
                     continue
                 }
                 switch try await devices.register(userID: row.userID, udid: row.udid, product: row.product, osVersion: row.osVersion) {
-                case .registered:
+                case .registered, .existing:
                     registered += 1
                     results.append(.init(line: row.line, udid: DeviceRepository.normalizeUDID(row.udid), outcome: "registered", message: nil))
-                case .pending:
+                case .pending, .existingPending:
                     pending += 1
                     results.append(.init(line: row.line, udid: DeviceRepository.normalizeUDID(row.udid), outcome: "pending", message: nil))
                 }
@@ -433,6 +433,10 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
                 targetType: "device", targetId: device.id, ipAddress: clientIP(request, context: ctx)
             )
             return jsonResponse(DeviceResponse(device), status: .created)
+        case .existing(let device), .existingPending(let device):
+            // Nothing was created, so this is not a new registration:
+            // return the existing row without an audit entry.
+            return jsonResponse(DeviceResponse(device))
         }
     }
 
