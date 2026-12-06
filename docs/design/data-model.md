@@ -217,12 +217,14 @@ iOS の Ad Hoc ビルドに含まれる端末。In-House では作らない。
 |---|---|---|
 | id | INTEGER PK | |
 | user_id | INTEGER REFERENCES users(id) | 保留中の登録では確定前のユーザー |
-| udid | TEXT NOT NULL UNIQUE | |
+| udid | TEXT NOT NULL | 一意性は下記の注記を参照 |
 | product | TEXT | 製品名（PRODUCT） |
 | os_version | TEXT | |
 | apple_registration_status | TEXT NOT NULL | `unregistered` / `registered` |
 | status | TEXT NOT NULL | `active` / `pending`（重複により保留中） |
 | created_at | TEXT NOT NULL | |
+
+注記（ステップ4で具体化）: UDID の一意性は `active` な行に対してのみ部分ユニーク索引（`WHERE status = 'active'`）で担保する。同じ UDID の登録が別のユーザーから来た場合、その登録を `pending` の行として並べて保持し、管理者の承認（所有者の移転）・却下を待つ必要があるため、列そのものへの単純な UNIQUE 制約では両立しない。
 
 ## install_events
 

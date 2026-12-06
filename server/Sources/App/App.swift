@@ -36,6 +36,18 @@ func buildApplication(config: AppConfig) async throws -> some ApplicationProtoco
     await jobs.register(name: "audit-log-retention") {
         try await audit.deleteOlderThanOneYear()
     }
+    let buildsDir = (config.dataDir as NSString).appendingPathComponent("builds")
+    // Leftover upload temp files: at startup nothing can be in flight, so
+    // everything in the temp directory is stale (docs/design/api/api.md).
+    ReleaseMaintenance.cleanupUploadTemp(buildsDir: buildsDir, olderThan: 0, logger: logger)
+    await jobs.register(name: "release-retention") {
+        _ = try await ReleaseMaintenance.applyRetention(
+            db: db, buildsDir: buildsDir, audit: audit, logger: logger
+        )
+    }
+    await jobs.register(name: "upload-temp-cleanup") {
+        ReleaseMaintenance.cleanupUploadTemp(buildsDir: buildsDir, olderThan: 24 * 3600, logger: logger)
+    }
 
     var outbox: EmailOutboxRepository?
     var keys: KeyStore?
@@ -53,6 +65,9 @@ func buildApplication(config: AppConfig) async throws -> some ApplicationProtoco
         keys = keyStore
         let repository = EmailOutboxRepository(db: db, keys: keyStore)
         outbox = repository
+        await jobs.register(name: "profile-expiry-notification") {
+            _ = try await ReleaseMaintenance.notifyExpiringProfiles(db: db, outbox: repository)
+        }
         auth = AuthService(
             db: db, keys: keyStore, config: config, audit: audit, outbox: repository, logger: logger
         )
@@ -116,6 +131,7 @@ func buildApplication(
         }
     }
     registerAuthRoutes(router: router, context: context)
+    registerAppRoutes(router: router, context: context, logger: logger)
 
     var app = Application(
         router: router,

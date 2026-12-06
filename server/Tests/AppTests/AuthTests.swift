@@ -47,7 +47,9 @@ private func makeEnv() async throws -> TestEnv {
         publicBaseURL: "https://ota.example.com",
         timeZoneIdentifier: "Asia/Tokyo",
         smtpHost: nil, smtpPort: 587, smtpUsername: nil, smtpPassword: nil,
-        smtpFrom: "ota-box@example.com", smtpSecurity: "none"
+        smtpFrom: "ota-box@example.com", smtpSecurity: "none",
+        uploadMaxFileBytes: 2_000_000_000, uploadMaxTotalBytes: 4_000_000_000,
+        aapt2Path: nil
     )
     let audit = AuditLogRepository(db: db)
     let outbox = EmailOutboxRepository(db: db, keys: keys)
@@ -1110,7 +1112,7 @@ final class ReviewFixTests: XCTestCase {
         let json = try XCTUnwrap(AuditDetails.json(["email": "a\"b@example.com"]))
         let parsed = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: String]
         XCTAssertEqual(parsed?["email"], "a\"b@example.com")
-        XCTAssertNil(AuditDetails.json([:]))
+        XCTAssertNil(AuditDetails.json([:] as [String: String]))
     }
 
     /// The login notification carries the active administrators' contact

@@ -45,6 +45,13 @@ struct AppConfig: Sendable {
     var smtpFrom: String
     /// "starttls" (default), "tls" (implicit), or "none" (local development).
     var smtpSecurity: String
+    /// Upload size limits (docs/spec.md §6.1). Configurable because very
+    /// large desktop builds may need a higher ceiling; the defaults are
+    /// the spec values (2 GB per file, 4 GB per request, decimal).
+    var uploadMaxFileBytes: Int
+    var uploadMaxTotalBytes: Int
+    /// Path to an aapt2 executable. Nil means "look in /usr/local/bin and PATH".
+    var aapt2Path: String?
 
     var databasePath: String {
         (dataDir as NSString).appendingPathComponent("db/ota-box.sqlite")
@@ -127,7 +134,10 @@ struct AppConfig: Sendable {
             smtpUsername: value(environment, "SMTP_USERNAME"),
             smtpPassword: value(environment, "SMTP_PASSWORD"),
             smtpFrom: value(environment, "SMTP_FROM") ?? "ota-box@localhost",
-            smtpSecurity: value(environment, "SMTP_SECURITY") ?? "starttls"
+            smtpSecurity: value(environment, "SMTP_SECURITY") ?? "starttls",
+            uploadMaxFileBytes: Int(value(environment, "UPLOAD_MAX_FILE_BYTES") ?? "") ?? 2_000_000_000,
+            uploadMaxTotalBytes: Int(value(environment, "UPLOAD_MAX_TOTAL_BYTES") ?? "") ?? 4_000_000_000,
+            aapt2Path: value(environment, "AAPT2_PATH")
         )
     }
 

@@ -134,6 +134,85 @@ let allMigrations: [Migration] = [
         """,
         "CREATE INDEX api_tokens_app ON api_tokens (app_id)",
     ]),
+    // Step 4 (apps and releases): releases, artifacts, provisioned devices, devices.
+    // compatibleDownTo is 1: this migration only adds tables, so earlier
+    // application versions (which never touch them) still run on a
+    // database that has this migration applied.
+    Migration(version: 3, compatibleDownTo: 1, statements: [
+        """
+        CREATE TABLE releases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            app_id INTEGER NOT NULL REFERENCES apps(id),
+            version TEXT NOT NULL,
+            build_number TEXT NOT NULL,
+            release_notes TEXT,
+            uploaded_by_user_id INTEGER REFERENCES users(id),
+            uploaded_by_token_id INTEGER REFERENCES api_tokens(id),
+            status TEXT NOT NULL CHECK (status IN ('active', 'disabled', 'deleted')),
+            is_protected INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX releases_app_created ON releases (app_id, created_at)",
+        """
+        CREATE TABLE release_artifacts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            release_id INTEGER NOT NULL REFERENCES releases(id),
+            kind TEXT NOT NULL CHECK (kind IN ('ios-ipa', 'android-apk', 'macos', 'windows', 'linux')),
+            abi TEXT,
+            file_name TEXT NOT NULL,
+            storage_path TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            content_type TEXT NOT NULL,
+            profile_type TEXT,
+            profile_expires_at TEXT,
+            signing_cert_expires_at TEXT,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX release_artifacts_release ON release_artifacts (release_id)",
+        """
+        CREATE TABLE release_provisioned_devices (
+            release_artifact_id INTEGER NOT NULL REFERENCES release_artifacts(id),
+            udid TEXT NOT NULL,
+            PRIMARY KEY (release_artifact_id, udid)
+        )
+        """,
+        """
+        CREATE TABLE devices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER REFERENCES users(id),
+            udid TEXT NOT NULL,
+            product TEXT,
+            os_version TEXT,
+            apple_registration_status TEXT NOT NULL CHECK (apple_registration_status IN ('unregistered', 'registered')),
+            status TEXT NOT NULL CHECK (status IN ('active', 'pending')),
+            created_at TEXT NOT NULL
+        )
+        """,
+        // docs/design/data-model.md says UDID is unique, but a duplicate
+        // registration must be storable as a pending row next to the active
+        // one (spec §5), so uniqueness is enforced for active rows only.
+        "CREATE UNIQUE INDEX devices_active_udid ON devices (udid) WHERE status = 'active'",
+        "CREATE INDEX devices_udid ON devices (udid)",
+    ]),
+    // Step 4 review fix: profile/certificate expiry notifications are
+    // sent once per (artifact, kind, expiry) — the daily job records what
+    // it has already announced here so the same release is not mailed
+    // about every day. Adds a table only, hence compatibleDownTo 1.
+    Migration(version: 4, compatibleDownTo: 1, statements: [
+        """
+        CREATE TABLE expiry_notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artifact_id INTEGER NOT NULL REFERENCES release_artifacts(id),
+            kind TEXT NOT NULL CHECK (kind IN ('profile', 'signing_cert')),
+            expires_at TEXT NOT NULL,
+            notified_at TEXT NOT NULL,
+            UNIQUE (artifact_id, kind, expires_at)
+        )
+        """,
+    ]),
 ]
 
 extension Database {

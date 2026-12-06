@@ -38,6 +38,14 @@ enum AuditDetails {
         guard let data = try? encoder.encode(fields) else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
+
+    static func json(_ fields: [String: Int]) -> String? {
+        guard !fields.isEmpty else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(fields) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
 }
 
 /// Append-only audit log (docs/spec.md §10). Nothing in the application
