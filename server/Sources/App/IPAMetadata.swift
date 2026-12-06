@@ -5,16 +5,14 @@ struct IPAMetadata: Sendable {
     let bundleID: String
     let version: String
     let buildNumber: String
-    let displayName: String?
-    let minimumOSVersion: String?
     /// Standard PNG (CgBI already converted), if an icon was found.
     let iconPNG: Data?
     let profile: ProvisioningProfile
 }
 
-/// Extracts metadata from IPA bytes held in memory. Uploaded builds are
-/// far too large for this; the upload path extracts from the file on disk
-/// through the same functions, with the archive read from a mapped file.
+/// Extracts metadata from an IPA archive. Uploaded builds can be far
+/// too large to load whole, so the archive is read from the file on disk
+/// through a mapped file.
 enum IPAMetadataExtractor {
     enum ExtractError: Error {
         case infoPlistNotFound
@@ -34,11 +32,6 @@ enum IPAMetadataExtractor {
     static let infoPlistCap = 5 * 1024 * 1024
     static let profileCap = 10 * 1024 * 1024
     static let iconCap = 30 * 1024 * 1024
-
-    static func extract(from zipData: Data) throws -> IPAMetadata {
-        let zip = try ZipArchive(data: zipData)
-        return try extract(from: zip)
-    }
 
     static func extract(from zip: ZipArchive) throws -> IPAMetadata {
         guard let infoEntry = zip.firstEntry(matching: { name in
@@ -97,8 +90,6 @@ enum IPAMetadataExtractor {
             bundleID: bundleID,
             version: version,
             buildNumber: build,
-            displayName: (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String),
-            minimumOSVersion: info["MinimumOSVersion"] as? String,
             iconPNG: extractIcon(zip: zip, info: info, appPrefix: appPrefix),
             profile: profile
         )

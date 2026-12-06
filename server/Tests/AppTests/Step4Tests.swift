@@ -138,6 +138,24 @@ private enum TestZip {
     }
 }
 
+/// Writes fixture bytes to a temporary file so archive tests use the
+/// same file-based path as production uploads.
+private func withTemporaryFile<T>(_ data: Data, _ body: (URL) throws -> T) throws -> T {
+    let url = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("ota-box-archive-test-\(UUID().uuidString)")
+    try data.write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    return try body(url)
+}
+
+private func withTemporaryFile<T>(_ data: Data, _ body: (URL) async throws -> T) async throws -> T {
+    let url = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("ota-box-archive-test-\(UUID().uuidString)")
+    try data.write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    return try await body(url)
+}
+
 // MARK: - Test environment
 
 private struct Step4Env {
@@ -389,28 +407,30 @@ final class Step4MetadataTests: XCTestCase {
     }
 
     func testAPKFallbackParser() async throws {
-        let metadata = try await APKMetadataExtractor.extract(
-            from: Fixtures.apk, aapt2Path: nil,
-            tempDirectory: URL(fileURLWithPath: NSTemporaryDirectory())
-        )
+        let metadata = try await withTemporaryFile(Fixtures.apk) { url in
+            try await APKMetadataExtractor.extract(
+                from: ZipArchive(fileURL: url), apkFileURL: url, aapt2Path: nil,
+                tempDirectory: URL(fileURLWithPath: NSTemporaryDirectory())
+            )
+        }
         XCTAssertEqual(metadata.packageName, "com.example.androidapp")
         XCTAssertEqual(metadata.versionCode, 42)
         XCTAssertEqual(metadata.versionName, "1.2.3")
-        XCTAssertEqual(metadata.label, "Android Test App")
         XCTAssertNotNil(metadata.iconPNG)
     }
 
     func testAPKViaAapt2() async throws {
         let aapt2 = ProcessInfo.processInfo.environment["AAPT2_TEST_PATH"] ?? "/tmp/aapt2"
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: aapt2), "aapt2 not available")
-        let metadata = try await APKMetadataExtractor.extract(
-            from: Fixtures.apk, aapt2Path: aapt2,
-            tempDirectory: URL(fileURLWithPath: NSTemporaryDirectory())
-        )
+        let metadata = try await withTemporaryFile(Fixtures.apk) { url in
+            try await APKMetadataExtractor.extract(
+                from: ZipArchive(fileURL: url), apkFileURL: url, aapt2Path: aapt2,
+                tempDirectory: URL(fileURLWithPath: NSTemporaryDirectory())
+            )
+        }
         XCTAssertEqual(metadata.packageName, "com.example.androidapp")
         XCTAssertEqual(metadata.versionCode, 42)
         XCTAssertEqual(metadata.versionName, "1.2.3")
-        XCTAssertEqual(metadata.label, "Android Test App")
     }
 
     func testAapt2StderrIsDiscarded() async throws {
@@ -444,11 +464,10 @@ final class Step4MetadataTests: XCTestCase {
     }
 
     func testIPAExtraction() throws {
-        let metadata = try IPAMetadataExtractor.extract(from: Fixtures.ipa())
+        let metadata = try withTemporaryFile(Fixtures.ipa()) { try IPAMetadataExtractor.extract(from: ZipArchive(fileURL: $0)) }
         XCTAssertEqual(metadata.bundleID, "com.example.testapp")
         XCTAssertEqual(metadata.version, "2.0")
         XCTAssertEqual(metadata.buildNumber, "77")
-        XCTAssertEqual(metadata.minimumOSVersion, "16.0")
         XCTAssertEqual(metadata.profile.type, "adhoc")
         XCTAssertEqual(Timestamp.format(metadata.profile.expiresAt), "2027-05-01T12:00:00Z")
         XCTAssertEqual(metadata.profile.provisionedDevices.count, 2)
@@ -464,7 +483,7 @@ final class Step4MetadataTests: XCTestCase {
         ]
         let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
         let ipa = TestZip.build([("Payload/TestApp.app/Info.plist", plist)])
-        XCTAssertThrowsError(try IPAMetadataExtractor.extract(from: ipa)) { error in
+        XCTAssertThrowsError(try withTemporaryFile(ipa) { try IPAMetadataExtractor.extract(from: ZipArchive(fileURL: $0)) }) { error in
             guard case IPAMetadataExtractor.ExtractError.profileNotFound = error else {
                 return XCTFail("expected profileNotFound, got \(error)")
             }
@@ -838,7 +857,7 @@ final class Step4HTTPTests: XCTestCase {
         let centralSize = data.count - centralOffset
         a32(0x0605_4B50); a16(0); a16(0); a16(1); a16(1)
         a32(UInt32(centralSize)); a32(UInt32(centralOffset)); a16(0)
-        XCTAssertThrowsError(try ZipArchive(data: data))
+        XCTAssertThrowsError(try withTemporaryFile(data) { try ZipArchive(fileURL: $0) })
     }
 
     func testZip64HugeLocalHeaderOffsetThrowsOnRead() throws {
@@ -861,7 +880,7 @@ final class Step4HTTPTests: XCTestCase {
         let centralSize = data.count - centralOffset
         a32(0x0605_4B50); a16(0); a16(0); a16(1); a16(1)
         a32(UInt32(centralSize)); a32(UInt32(centralOffset)); a16(0)
-        let zip = try ZipArchive(data: data)
+        let zip = try withTemporaryFile(data) { try ZipArchive(fileURL: $0) }
         let entry = try XCTUnwrap(zip.entries.first)
         XCTAssertEqual(entry.localHeaderOffset, Int.max)
         XCTAssertThrowsError(try zip.read(entry, maxSize: 1 << 20)) { error in
@@ -890,7 +909,7 @@ final class Step4HTTPTests: XCTestCase {
         let centralSize = data.count - centralOffset
         a32(0x0605_4B50); a16(0); a16(0); a16(1); a16(1)
         a32(UInt32(centralSize)); a32(UInt32(centralOffset)); a16(0)
-        let zip = try ZipArchive(data: data)
+        let zip = try withTemporaryFile(data) { try ZipArchive(fileURL: $0) }
         let entry = try XCTUnwrap(zip.entries.first)
         XCTAssertEqual(entry.method, 8)
         XCTAssertEqual(entry.compressedSize, 0)
@@ -926,7 +945,7 @@ final class Step4HTTPTests: XCTestCase {
     }
 
     func testStringPoolCountBombIsClamped() throws {
-        let zip = try ZipArchive(data: Fixtures.apk)
+        let zip = try withTemporaryFile(Fixtures.apk) { try ZipArchive(fileURL: $0) }
         let manifestEntry = try XCTUnwrap(zip.entries.first { $0.name == "AndroidManifest.xml" })
         var manifest = [UInt8](try zip.read(manifestEntry, maxSize: 1 << 20))
         // The chunk right after the XML header is the string pool; make
