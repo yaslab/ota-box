@@ -1,6 +1,6 @@
 # AGENTS.md
 
-OTA Box（テストビルドの自前配布サーバー）の開発ガイド。作業前に [仕様書](docs/spec.md)、`docs/adr/`、`docs/design/` を読むこと。
+OTA Box（テストビルドの自前配布サーバー）の開発ガイド。作業前に [仕様書](docs/spec.md)、`docs/adr/`、`docs/design/` を読むこと。外部のサービスやツールでつまずいたときは `docs/notes/` も確認する。
 
 ## 進め方
 
@@ -25,6 +25,10 @@ OTA Box（テストビルドの自前配布サーバー）の開発ガイド。�
 
 仕様書と設計書の役割分担: 仕様書には「何を満たすか（要件・制約）」を書き、設計書には「どう実現するか（詳細）」を書く。内容が重なる場合は詳細を設計書に置き、仕様書からは参照する。
 
+## ナレッジ
+
+外部のサービス・ツール・言語について調べて分かった事実と、それがこのリポジトリに与える影響は `docs/notes/` に残す（1つの話題につき1ファイル、`<対象>-<話題>.md`）。このリポジトリの決定ではないものを置く場所で、決定は ADR に、実現方法は設計書に書く。各ファイルには確認日と出典を書き、外部の仕様が変わったら確認し直して書き換えてよい。書き方の詳細は [docs/notes/README.md](docs/notes/README.md) を参照。
+
 ## リポジトリ構成
 
 ```
@@ -33,7 +37,7 @@ ota-box/
 ├── compose.dev.yaml        # ローカル開発用
 ├── .env.example            # .env の雛形（実物は置かない）
 ├── .gitignore
-├── docs/                   # spec.md、adr/、design/、plan/
+├── docs/                   # spec.md、adr/、design/、plan/、notes/
 ├── server/                 # Swift パッケージ（Hummingbird）。Package.swift、Sources/、Tests/、Dockerfile
 ├── infra/
 │   ├── ansible/            # プレイブック、inventory、roles
