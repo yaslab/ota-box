@@ -387,6 +387,7 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
             var results: [CSVImportResponse.Line] = []
             var registered = 0
             var pending = 0
+            var existing = 0
             for row in DeviceCSV.parse(text) {
                 if let error = row.error {
                     results.append(.init(line: row.line, udid: row.udid, outcome: "error", message: error))
@@ -397,18 +398,21 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
                     continue
                 }
                 switch try await devices.register(userID: row.userID, udid: row.udid, product: row.product, osVersion: row.osVersion) {
-                case .registered, .existing:
+                case .registered:
                     registered += 1
                     results.append(.init(line: row.line, udid: DeviceRepository.normalizeUDID(row.udid), outcome: "registered", message: nil))
-                case .pending, .existingPending:
+                case .pending:
                     pending += 1
                     results.append(.init(line: row.line, udid: DeviceRepository.normalizeUDID(row.udid), outcome: "pending", message: nil))
+                case .existing, .existingPending:
+                    existing += 1
+                    results.append(.init(line: row.line, udid: DeviceRepository.normalizeUDID(row.udid), outcome: "existing", message: nil))
                 }
             }
             try await context.audit.record(
                 actor: .user(admin.user.id), action: "device.csv_imported",
                 ipAddress: clientIP(request, context: ctx),
-                detailsJSON: AuditDetails.json(["registered": registered, "pending": pending])
+                detailsJSON: AuditDetails.json(["registered": registered, "pending": pending, "existing": existing])
             )
             return jsonResponse(CSVImportResponse(results: results))
         }

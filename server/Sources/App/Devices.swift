@@ -193,7 +193,7 @@ enum DeviceCSV {
     struct LineResult: Sendable {
         let line: Int
         let udid: String
-        let outcome: String // "registered", "pending", or "error"
+        let outcome: String // "registered", "pending", "existing", or "error"
         let message: String?
     }
 

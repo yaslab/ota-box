@@ -787,9 +787,32 @@ final class Step4HTTPTests: XCTestCase {
             let lines = result.json["results"] as? [[String: Any]]
             XCTAssertEqual(lines?.count, 2)
             XCTAssertEqual(lines?.first?["outcome"] as? String, "registered")
+
+            // Importing the same rows again creates nothing: both rows are
+            // reported as existing, not as new registrations.
+            let repeated = try await step4Call(
+                client, .post, "/api/devices",
+                rawBody: Data(csv.utf8), contentType: "text/csv",
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(repeated.status, .ok, "csv re-import failed: \(repeated.json)")
+            let repeatedLines = repeated.json["results"] as? [[String: Any]]
+            XCTAssertEqual(repeatedLines?.count, 2)
+            XCTAssertEqual(repeatedLines?.map { $0["outcome"] as? String }, ["existing", "existing"])
         }
         let devices = try await DeviceRepository(db: env.db).list(status: nil)
         XCTAssertEqual(devices.count, 2)
+        let importAudits = try await env.db.query(
+            "SELECT details FROM audit_logs WHERE action = 'device.csv_imported' ORDER BY id"
+        )
+        XCTAssertEqual(importAudits.count, 2)
+        let latestDetails = try XCTUnwrap(importAudits.last?.column("details")?.string)
+        let details = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(latestDetails.utf8)) as? [String: Any]
+        )
+        XCTAssertEqual(details["registered"] as? Int, 0)
+        XCTAssertEqual(details["pending"] as? Int, 0)
+        XCTAssertEqual(details["existing"] as? Int, 2)
     }
 
     // MARK: - PR #17 review fixes
