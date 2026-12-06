@@ -1,12 +1,8 @@
 import Foundation
 import Hummingbird
 import Logging
+import NIOCore
 import ServiceLifecycle
-
-struct HealthResponse: ResponseCodable {
-    let status: String
-    let database: String
-}
 
 /// Everything the routes and services share.
 struct AppContext: Sendable {
@@ -41,10 +37,12 @@ func buildApplication(config: AppConfig) async throws -> some ApplicationProtoco
     // order, so the connection closes after the other services have stopped.
     var services: [any Service] = [
         DatabaseCloseService(db: db, logger: logger),
-        DailyJobService(registry: jobs, logger: logger),
+        DailyJobService(registry: jobs, logger: logger, timeZone: config.timeZone),
     ]
     if let masterKey = config.masterKeyBase64, !masterKey.isEmpty {
-        let keys = try KeyStore(masterKeyBase64: masterKey, generation: config.masterKeyGeneration)
+        // Holds the current master key plus the previous one during a
+        // rotation, so older ciphertexts stay readable (docs/spec.md §6.2).
+        let keys = try KeyStore(config: config)
         let repository = EmailOutboxRepository(db: db, keys: keys)
         outbox = repository
         services.append(
@@ -72,9 +70,24 @@ func buildApplication(
     router.addMiddleware {
         JSONErrorMiddleware()
     }
-    router.get("healthz") { _, _ -> HealthResponse in
-        _ = try await context.db.query("SELECT 1")
-        return HealthResponse(status: "ok", database: "ok")
+    // docs/spec.md §6.5: the body is a fixed short string only; no version
+    // or internal state. The database is still checked, and only the status
+    // code reflects the outcome.
+    router.get("healthz") { _, _ -> Response in
+        do {
+            _ = try await context.db.query("SELECT 1")
+            return Response(
+                status: .ok,
+                headers: [.contentType: "text/plain; charset=utf-8"],
+                body: .init(byteBuffer: ByteBuffer(string: "ok"))
+            )
+        } catch {
+            return Response(
+                status: .serviceUnavailable,
+                headers: [.contentType: "text/plain; charset=utf-8"],
+                body: .init(byteBuffer: ByteBuffer(string: "unavailable"))
+            )
+        }
     }
 
     var app = Application(

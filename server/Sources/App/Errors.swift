@@ -17,19 +17,33 @@ struct JSONErrorMiddleware<Context: RequestContext>: RouterMiddleware {
         do {
             return try await next(request, context)
         } catch let error as HTTPError {
-            return Self.response(status: error.status, code: Self.code(for: error.status), message: error.body ?? error.status.reasonPhrase)
+            // Carry the error's headers (e.g. Retry-After on rate limiting)
+            // over to the JSON response instead of dropping them.
+            var headers = error.headers
+            headers[.contentType] = "application/json"
+            return Self.response(
+                status: error.status,
+                headers: headers,
+                code: Self.code(for: error.status),
+                message: error.body ?? error.status.reasonPhrase
+            )
         } catch {
             context.logger.error("Unhandled error: \(error)")
             return Self.response(status: .internalServerError, code: "internal_error", message: "Internal server error")
         }
     }
 
-    private static func response(status: HTTPResponse.Status, code: String, message: String) -> Response {
+    private static func response(
+        status: HTTPResponse.Status,
+        headers: HTTPFields = [.contentType: "application/json"],
+        code: String,
+        message: String
+    ) -> Response {
         let body = ErrorBody(error: .init(code: code, message: message))
         let data = (try? JSONEncoder().encode(body)) ?? Data()
         return Response(
             status: status,
-            headers: [.contentType: "application/json"],
+            headers: headers,
             body: .init(byteBuffer: ByteBuffer(bytes: data))
         )
     }

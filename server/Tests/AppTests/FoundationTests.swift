@@ -1,5 +1,7 @@
+import Crypto
 import Foundation
 import Logging
+import NIOCore
 import XCTest
 
 @testable import App
@@ -28,6 +30,167 @@ final class FoundationTests: XCTestCase {
     func testMissingMasterKeyThrows() {
         XCTAssertThrowsError(try KeyStore(masterKeyBase64: nil, generation: 1))
         XCTAssertThrowsError(try KeyStore(masterKeyBase64: "!!!", generation: 1))
+    }
+
+    func testCiphertextCarriesGenerationAndSurvivesRotation() throws {
+        let oldKey = Data(repeating: 3, count: 32).base64EncodedString()
+        let newKey = Data(repeating: 4, count: 32).base64EncodedString()
+        let plaintext = Data("totp secret".utf8)
+
+        let before = try KeyStore(masterKeyBase64: oldKey, generation: 1)
+        let encrypted = try before.encrypt(plaintext, for: .totpEncryption)
+        XCTAssertEqual(try KeyStore.generation(of: encrypted), 1)
+
+        // Rotation: generation 2 is current, generation 1 is still held.
+        let after = try KeyStore(masterKeys: [1: oldKey, 2: newKey], currentGeneration: 2)
+        XCTAssertEqual(after.currentGeneration, 2)
+        XCTAssertEqual(try after.decrypt(encrypted, for: .totpEncryption), plaintext)
+
+        // New values are written with the new generation.
+        let newEncrypted = try after.encrypt(plaintext, for: .totpEncryption)
+        XCTAssertEqual(try KeyStore.generation(of: newEncrypted), 2)
+        XCTAssertEqual(try after.decrypt(newEncrypted, for: .totpEncryption), plaintext)
+
+        // Without the old generation configured, the old value is unreadable.
+        let newOnly = try KeyStore(masterKeyBase64: newKey, generation: 2)
+        XCTAssertThrowsError(try newOnly.decrypt(encrypted, for: .totpEncryption))
+    }
+
+    func testSigningKeyIsGenerationAware() throws {
+        let oldKey = Data(repeating: 3, count: 32).base64EncodedString()
+        let newKey = Data(repeating: 4, count: 32).base64EncodedString()
+        let message = Data("42.7.99.9999999999".utf8)
+
+        let before = try KeyStore(masterKeyBase64: oldKey, generation: 1)
+        let mac = HMAC<SHA256>.authenticationCode(for: message, using: try before.signingKey(forGeneration: 1))
+
+        // After rotation, generation 1's signing key is unchanged, so tokens
+        // issued before the rotation still verify.
+        let after = try KeyStore(masterKeys: [1: oldKey, 2: newKey], currentGeneration: 2)
+        XCTAssertTrue(
+            HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: message, using: try after.signingKey(forGeneration: 1))
+        )
+        // A different generation derives a different key.
+        XCTAssertFalse(
+            HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: message, using: try after.signingKey(forGeneration: 2))
+        )
+        XCTAssertThrowsError(try after.signingKey(forGeneration: 99))
+    }
+
+    func testConfigRejectsInvalidValues() {
+        XCTAssertThrowsError(try AppConfig.load(environment: ["PORT": "abc"]))
+        XCTAssertThrowsError(try AppConfig.load(environment: ["PORT": "70000"]))
+        XCTAssertThrowsError(try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "zero"]))
+        XCTAssertThrowsError(try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "0"]))
+        XCTAssertThrowsError(try AppConfig.load(environment: ["TZ": "Not/AZone"]))
+        // Previous key without its generation (and vice versa) is a mistake.
+        XCTAssertThrowsError(try AppConfig.load(environment: [
+            "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
+        ]))
+        XCTAssertThrowsError(try AppConfig.load(environment: [
+            "MASTER_KEY_PREVIOUS_GENERATION": "1",
+        ]))
+        // Previous generation must differ from the current one.
+        XCTAssertThrowsError(try AppConfig.load(environment: [
+            "MASTER_KEY_GENERATION": "2",
+            "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
+            "MASTER_KEY_PREVIOUS_GENERATION": "2",
+        ]))
+    }
+
+    func testConfigLoadsRotationPair() throws {
+        let config = try AppConfig.load(environment: [
+            "MASTER_KEY": Data(repeating: 4, count: 32).base64EncodedString(),
+            "MASTER_KEY_GENERATION": "2",
+            "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
+            "MASTER_KEY_PREVIOUS_GENERATION": "1",
+        ])
+        XCTAssertEqual(config.masterKeyGeneration, 2)
+        XCTAssertEqual(config.masterKeyPreviousGeneration, 1)
+        XCTAssertEqual(config.port, 8080)
+        XCTAssertEqual(config.timeZoneIdentifier, "Asia/Tokyo")
+    }
+
+    func testCompatibilityFloorIsRecorded() async throws {
+        let logger = Logger(label: "test")
+        let db = try await Database.openInMemory(logger: logger)
+        try await db.migrate(logger: logger)
+        let floor = try await db.recordedCompatibilityFloor()
+        XCTAssertEqual(floor, 1)
+        let rows = try await db.query("SELECT min_compatible_version FROM schema_migrations WHERE version = 1")
+        XCTAssertEqual(rows.first?.column("min_compatible_version")?.integer, 1)
+        try await db.close()
+    }
+
+    func testTransactionIsolatesConcurrentWrites() async throws {
+        let logger = Logger(label: "test")
+        let db = try await Database.openInMemory(logger: logger)
+        try await db.execute("CREATE TABLE items (name TEXT)")
+        let log = OrderLog()
+
+        let transactionTask = Task {
+            try await db.transaction {
+                await log.append("tx-begin")
+                try await db.execute("INSERT INTO items (name) VALUES ('a')")
+                try await Task.sleep(for: .milliseconds(300))
+                try await db.execute("INSERT INTO items (name) VALUES ('b')")
+            }
+        }
+        // Wait until the transaction is under way, then write from outside.
+        // With an unguarded connection this insert would land between 'a'
+        // and 'b' (inside the transaction); it must wait for the commit.
+        while await log.entries.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try await db.execute("INSERT INTO items (name) VALUES ('outside')")
+        try await transactionTask.value
+
+        let rows = try await db.query("SELECT name FROM items ORDER BY rowid")
+        XCTAssertEqual(rows.map { $0.column("name")?.string }, ["a", "b", "outside"])
+        try await db.close()
+    }
+
+    func testOutboxFailsUndecryptableMailAndContinues() async throws {
+        let logger = Logger(label: "test")
+        let db = try await Database.openInMemory(logger: logger)
+        try await db.migrate(logger: logger)
+        let keys = try makeKeyStore()
+        let outbox = EmailOutboxRepository(db: db, keys: keys)
+
+        // The corrupt mail comes first, so a poisoned queue head is covered.
+        try await outbox.enqueue(recipient: "bad@example.com", kind: "other", subject: "Bad", body: "unreadable")
+        try await outbox.enqueue(recipient: "good@example.com", kind: "other", subject: "Good", body: "readable")
+        try await db.execute(
+            "UPDATE email_outbox SET body_encrypted = ? WHERE recipient = 'bad@example.com'",
+            [.blob(ByteBuffer(bytes: [0xFF, 0x01, 0x02]))]
+        )
+
+        let collector = CollectingTransport()
+        let sender = MailSender(outbox: outbox, transport: collector, logger: logger)
+        await sender.drainOnce()
+
+        let sentMails = await collector.sent
+        XCTAssertEqual(sentMails.map(\.recipient), ["good@example.com"])
+        let sentCount = try await outbox.count(status: "sent")
+        XCTAssertEqual(sentCount, 1)
+        let failedCount = try await outbox.count(status: "failed")
+        XCTAssertEqual(failedCount, 1)
+        let pendingCount = try await outbox.count(status: "pending")
+        XCTAssertEqual(pendingCount, 0)
+        // The failed mail's body is erased.
+        let rows = try await db.query("SELECT body_encrypted FROM email_outbox WHERE status = 'failed'")
+        XCTAssertTrue(rows.first?.column("body_encrypted")?.isNull ?? false)
+
+        try await db.close()
+    }
+
+    func testDailyJobRunsAt0300InConfiguredTimeZone() throws {
+        // 2026-12-06 00:00 UTC is 09:00 in Asia/Tokyo; the next 03:00 there
+        // is 18 hours later (2026-12-07 03:00 JST = 2026-12-06 18:00 UTC).
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-06T00:00:00Z"))
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        let seconds = DailyJobService.secondsUntilNextRun(now: now, timeZone: tokyo)
+        XCTAssertEqual(seconds, 18 * 3600, accuracy: 1)
     }
 
     func testMigrationsAuditAndOutbox() async throws {
@@ -80,6 +243,13 @@ final class FoundationTests: XCTestCase {
         let rows = try await db.query("PRAGMA journal_mode")
         XCTAssertEqual(rows.first?.columns.first?.data.string, "wal")
         try await db.close()
+    }
+}
+
+actor OrderLog {
+    var entries: [String] = []
+    func append(_ entry: String) {
+        entries.append(entry)
     }
 }
 

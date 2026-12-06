@@ -23,11 +23,16 @@ struct LogMailTransport: MailTransport {
     }
 }
 
-struct PendingMail: Sendable {
+/// A queued mail whose delivery is due. `mail` is nil when the stored body
+/// could not be decrypted (wrong or rotated-away master key, corrupt data):
+/// such a mail can never be delivered and is failed permanently by the
+/// sender, without holding up the rest of the queue.
+struct DueMail: Sendable {
     let id: Int
-    let mail: OutgoingMail
     let attempts: Int
     let createdAt: String
+    let mail: OutgoingMail?
+    let decryptionError: String?
 }
 
 /// The email outbox (docs/spec.md §6.2). Mail is queued here first and sent
@@ -55,8 +60,10 @@ struct EmailOutboxRepository: Sendable {
         )
     }
 
-    /// Mails whose next attempt is due.
-    func due(limit: Int = 20) async throws -> [PendingMail] {
+    /// Mails whose next attempt is due. A body that fails to decrypt does not
+    /// fail the whole batch: the row is returned with `mail == nil` and the
+    /// error attached, so the sender can fail just that one mail.
+    func due(limit: Int = 20) async throws -> [DueMail] {
         let rows = try await db.query(
             """
             SELECT id, recipient, subject, body_encrypted, attempts, created_at FROM email_outbox
@@ -65,18 +72,28 @@ struct EmailOutboxRepository: Sendable {
             """,
             [.text(nowISO8601()), .integer(Int(limit))]
         )
-        return try rows.map { row in
+        return rows.map { row in
             let encrypted = row.column("body_encrypted")?.blob.map { Data($0.readableBytesView) } ?? Data()
-            let body = try keys.decrypt(encrypted, for: .outboxEncryption)
-            return PendingMail(
-                id: row.column("id")?.integer ?? 0,
-                mail: OutgoingMail(
+            let mail: OutgoingMail?
+            let decryptionError: String?
+            do {
+                let body = try keys.decrypt(encrypted, for: .outboxEncryption)
+                mail = OutgoingMail(
                     recipient: row.column("recipient")?.string ?? "",
                     subject: row.column("subject")?.string ?? "",
                     body: String(decoding: body, as: UTF8.self)
-                ),
+                )
+                decryptionError = nil
+            } catch {
+                mail = nil
+                decryptionError = String(describing: error)
+            }
+            return DueMail(
+                id: row.column("id")?.integer ?? 0,
                 attempts: Int(row.column("attempts")?.integer ?? 0),
-                createdAt: row.column("created_at")?.string ?? ""
+                createdAt: row.column("created_at")?.string ?? "",
+                mail: mail,
+                decryptionError: decryptionError
             )
         }
     }
@@ -88,19 +105,15 @@ struct EmailOutboxRepository: Sendable {
         )
     }
 
-    /// Records a failed attempt. Retries continue for up to 24 hours after the
-    /// mail was queued; after that the mail is marked failed and its body erased.
-    func markAttemptFailed(_ mail: PendingMail, error: String, now: Date = Date()) async throws {
+    /// Records a failed delivery attempt. Retries continue for up to 24 hours
+    /// after the mail was queued; after that the mail is marked failed and
+    /// its body erased.
+    func markAttemptFailed(_ mail: DueMail, error: String, now: Date = Date()) async throws {
         let attempts = mail.attempts + 1
         let created = ISO8601DateFormatter().date(from: mail.createdAt) ?? now
         let isFinal = now.timeIntervalSince(created) > 24 * 3600
         if isFinal {
-            try await db.execute(
-                """
-                UPDATE email_outbox SET status = 'failed', attempts = ?, last_error = ?, body_encrypted = NULL WHERE id = ?
-                """,
-                [.integer(Int(attempts)), .text(error), .integer(mail.id)]
-            )
+            try await markFailed(id: mail.id, attempts: attempts, error: error)
         } else {
             // Exponential backoff: 1, 2, 4, ... minutes, capped at 60.
             let delayMinutes = min(60.0, pow(2.0, Double(attempts - 1)))
@@ -110,6 +123,15 @@ struct EmailOutboxRepository: Sendable {
                 [.integer(Int(attempts)), .text(error), .text(next), .integer(mail.id)]
             )
         }
+    }
+
+    /// Permanently fails a mail and erases its encrypted body. Used when
+    /// delivery can never succeed, e.g. the body cannot be decrypted.
+    func markFailed(id: Int, attempts: Int, error: String) async throws {
+        try await db.execute(
+            "UPDATE email_outbox SET status = 'failed', attempts = ?, last_error = ?, body_encrypted = NULL WHERE id = ?",
+            [.integer(attempts), .text(error), .integer(id)]
+        )
     }
 
     func count(status: String) async throws -> Int {
@@ -126,18 +148,32 @@ struct MailSender: Sendable {
     let logger: Logger
 
     func drainOnce() async {
+        let due: [DueMail]
         do {
-            for mail in try await outbox.due() {
-                do {
-                    try await transport.send(mail.mail)
-                    try await outbox.markSent(id: mail.id)
-                } catch {
-                    logger.warning("Mail delivery failed (id=\(mail.id)): \(error)")
-                    try? await outbox.markAttemptFailed(mail, error: String(describing: error))
-                }
-            }
+            due = try await outbox.due()
         } catch {
             logger.error("Mail outbox drain failed: \(error)")
+            return
+        }
+        for mail in due {
+            guard let outgoing = mail.mail else {
+                // Undecryptable body: retrying can never fix this. Fail the
+                // mail (erasing the body) and keep draining the rest.
+                logger.error("Mail body cannot be decrypted (id=\(mail.id)): \(mail.decryptionError ?? "unknown error")")
+                try? await outbox.markFailed(
+                    id: mail.id,
+                    attempts: mail.attempts + 1,
+                    error: "body decryption failed: \(mail.decryptionError ?? "unknown error")"
+                )
+                continue
+            }
+            do {
+                try await transport.send(outgoing)
+                try await outbox.markSent(id: mail.id)
+            } catch {
+                logger.warning("Mail delivery failed (id=\(mail.id)): \(error)")
+                try? await outbox.markAttemptFailed(mail, error: String(describing: error))
+            }
         }
     }
 }

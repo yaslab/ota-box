@@ -47,15 +47,19 @@ struct MailSenderService: Service {
     }
 }
 
-/// Runs the registered daily jobs once a day at 03:00 local time.
+/// Runs the registered daily jobs once a day at 03:00 in the configured
+/// time zone (AppConfig.timeZone, from the TZ environment variable,
+/// defaulting to Asia/Tokyo). The container's system time zone is not
+/// relied on: compose does not propagate the host's zone.
 struct DailyJobService: Service {
     let registry: JobRegistry
     let logger: Logger
+    let timeZone: TimeZone
 
     func run() async throws {
         logger.info("Daily job service started")
         while !Task.isCancelled {
-            let seconds = Self.secondsUntilNextRun()
+            let seconds = Self.secondsUntilNextRun(timeZone: timeZone)
             do {
                 // Same as MailSenderService: wake early on graceful shutdown
                 // instead of sleeping until 03:00.
@@ -70,7 +74,9 @@ struct DailyJobService: Service {
         }
     }
 
-    static func secondsUntilNextRun(now: Date = Date(), calendar: Calendar = .current) -> TimeInterval {
+    static func secondsUntilNextRun(now: Date = Date(), timeZone: TimeZone) -> TimeInterval {
+        var calendar = Calendar.current
+        calendar.timeZone = timeZone
         var components = calendar.dateComponents([.year, .month, .day], from: now)
         components.hour = 3
         components.minute = 0

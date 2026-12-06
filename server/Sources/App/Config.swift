@@ -1,5 +1,20 @@
 import Foundation
 
+/// Configuration errors: an environment variable holds a value that cannot
+/// be interpreted. Startup must fail on these instead of silently falling
+/// back to a default (a mistyped master key generation, for example, would
+/// otherwise make every stored ciphertext undecryptable).
+enum ConfigError: Error, CustomStringConvertible {
+    case invalidValue(name: String, value: String, reason: String)
+
+    var description: String {
+        switch self {
+        case .invalidValue(let name, let value, let reason):
+            return "\(name)=\(value): \(reason)"
+        }
+    }
+}
+
 /// Application configuration, read from environment variables.
 /// See `.env.example` at the repository root.
 struct AppConfig: Sendable {
@@ -11,21 +26,91 @@ struct AppConfig: Sendable {
     var masterKeyBase64: String?
     /// Generation number of the master key, mixed into HKDF derivation.
     var masterKeyGeneration: Int
+    /// Previous master key and its generation, kept while a rotation is in
+    /// flight so values written with the old generation stay readable
+    /// (docs/spec.md §6.2). Both are nil when no rotation is in progress.
+    var masterKeyPreviousBase64: String?
+    var masterKeyPreviousGeneration: Int?
     /// Public base URL of this instance, used in mail links and manifests.
     var publicBaseURL: String
+    /// IANA time zone identifier (environment variable TZ). Daily jobs run
+    /// at 03:00 in this time zone.
+    var timeZoneIdentifier: String
 
     var databasePath: String {
         (dataDir as NSString).appendingPathComponent("db/ota-box.sqlite")
     }
 
-    static func load(environment: [String: String] = ProcessInfo.processInfo.environment) -> AppConfig {
-        AppConfig(
+    var timeZone: TimeZone {
+        // The identifier is validated in load(); direct construction in
+        // tests passes a valid one as well.
+        TimeZone(identifier: timeZoneIdentifier) ?? TimeZone(secondsFromGMT: 0)!
+    }
+
+    /// Loads the configuration, throwing on values that cannot be
+    /// interpreted instead of silently substituting defaults.
+    static func load(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> AppConfig {
+        let port = try parsePort(environment["PORT"])
+        let generation = try parseGeneration(environment["MASTER_KEY_GENERATION"], name: "MASTER_KEY_GENERATION") ?? 1
+
+        // The previous master key and its generation are a pair: one without
+        // the other is a configuration mistake.
+        let previousKey = environment["MASTER_KEY_PREVIOUS"]
+        let previousGenerationRaw = environment["MASTER_KEY_PREVIOUS_GENERATION"]
+        var previousGeneration: Int?
+        if previousKey != nil || previousGenerationRaw != nil {
+            guard previousKey != nil, previousGenerationRaw != nil else {
+                throw ConfigError.invalidValue(
+                    name: "MASTER_KEY_PREVIOUS",
+                    value: previousKey ?? previousGenerationRaw ?? "",
+                    reason: "MASTER_KEY_PREVIOUS and MASTER_KEY_PREVIOUS_GENERATION must be set together"
+                )
+            }
+            previousGeneration = try parseGeneration(previousGenerationRaw, name: "MASTER_KEY_PREVIOUS_GENERATION")
+            if previousGeneration == generation {
+                throw ConfigError.invalidValue(
+                    name: "MASTER_KEY_PREVIOUS_GENERATION",
+                    value: previousGenerationRaw ?? "",
+                    reason: "must differ from MASTER_KEY_GENERATION"
+                )
+            }
+        }
+
+        let timeZoneIdentifier = environment["TZ"] ?? "Asia/Tokyo"
+        guard TimeZone(identifier: timeZoneIdentifier) != nil else {
+            throw ConfigError.invalidValue(
+                name: "TZ",
+                value: timeZoneIdentifier,
+                reason: "not an IANA time zone identifier"
+            )
+        }
+
+        return AppConfig(
             host: environment["HOST"] ?? "0.0.0.0",
-            port: Int(environment["PORT"] ?? "8080") ?? 8080,
+            port: port,
             dataDir: environment["DATA_DIR"] ?? "./data",
             masterKeyBase64: environment["MASTER_KEY"],
-            masterKeyGeneration: Int(environment["MASTER_KEY_GENERATION"] ?? "1") ?? 1,
-            publicBaseURL: environment["PUBLIC_BASE_URL"] ?? "http://localhost:8080"
+            masterKeyGeneration: generation,
+            masterKeyPreviousBase64: previousKey,
+            masterKeyPreviousGeneration: previousGeneration,
+            publicBaseURL: environment["PUBLIC_BASE_URL"] ?? "http://localhost:8080",
+            timeZoneIdentifier: timeZoneIdentifier
         )
+    }
+
+    private static func parsePort(_ raw: String?) throws -> Int {
+        guard let raw else { return 8080 }
+        guard let value = Int(raw), (0...65535).contains(value) else {
+            throw ConfigError.invalidValue(name: "PORT", value: raw, reason: "must be an integer between 0 and 65535")
+        }
+        return value
+    }
+
+    private static func parseGeneration(_ raw: String?, name: String) throws -> Int? {
+        guard let raw else { return nil }
+        guard let value = Int(raw), value >= 1 else {
+            throw ConfigError.invalidValue(name: name, value: raw, reason: "must be a positive integer")
+        }
+        return value
     }
 }
