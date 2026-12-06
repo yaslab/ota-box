@@ -7,9 +7,9 @@
 # `docker compose ...` works on the host, e.g. for admin commands:
 #   cd /srv/ota-box/compose && docker compose exec api /app/ota-box ...
 #
-# Environment variables for the API container live in ../app.env, a separate
-# file from ../.env, so host-only values (GHCR_TOKEN, ...) never enter the
-# container.
+# Environment variables for the API container live in ../app.env (plus
+# ../app-tz.env, written by Ansible), separate files from ../.env, so
+# host-only values (GHCR_TOKEN, ...) never enter the container.
 name: ota-box
 
 # Every container logs to stdout/stderr. Docker keeps the logs, capped by
@@ -50,6 +50,13 @@ services:
     logging: *logging
     env_file:
       - ../app.env
+      # TZ, written by Ansible from the inventory's ota_timezone. Daily
+      # jobs run at 03:00 in this zone; the container does not inherit the
+      # host time zone on its own. Like Caddy's domain, the value is
+      # passed as a container environment variable, not through Compose
+      # substitution, so compose/.env stays the deploy script's file
+      # holding only the image digest.
+      - ../app-tz.env
     environment:
       HOST: 0.0.0.0
       PORT: "8080"

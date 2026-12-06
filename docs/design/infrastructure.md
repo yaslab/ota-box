@@ -35,6 +35,7 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 |---|---|---|
 | `.env` | root、0600 | ホスト用の値（GHCR の読み取り用のユーザー名とトークン等）。手動で置く（`.env.example` の [host]） |
 | `app.env` | root、0600 | APIサーバーのコンテナに渡す値（親鍵、SMTP 等）。手動で置く（`.env.example` の [app]） |
+| `app-tz.env` | root、0644 | APIサーバーのコンテナに渡すタイムゾーン（`TZ`）。Ansible がインベントリの `ota_timezone` から作る |
 | `compose/docker-compose.yml` | root、0644 | 本番の Compose ファイル（`infra/compose/`）。Ansible が置く |
 | `compose/.env` | root、0644 | 動かす APIサーバーのイメージのダイジェスト（`OTA_IMAGE_DIGEST=sha256:...`）だけを書く。デプロイスクリプトだけが書き換える |
 | `caddy/config/Caddyfile` | root、0644 | `infra/caddy/Caddyfile`。Ansible が置く |
@@ -44,7 +45,7 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 | `backups/pre-deploy/` | uid 10001、0700 | デプロイ前の SQLite のバックアップ（直近5世代） |
 
 - ダイジェストを `compose/.env` に書くのは、Compose がプロジェクトのディレクトリにある `.env` を自動で読むため。ホスト上で `docker compose exec api ...`（管理コマンド等。仕様書 セクション4の9）を実行するときに、ダイジェストを指定し直さずに済む
-- Caddy のドメインは、Compose の変数展開ではなくコンテナの環境変数（`env_file`）で渡す。これで Compose の変数展開に使う値がダイジェストだけになり、`compose/.env` をデプロイスクリプトだけが持てる
+- Caddy のドメインは、Compose の変数展開ではなくコンテナの環境変数（`env_file`）で渡す。これで Compose の変数展開に使う値がダイジェストだけになり、`compose/.env` をデプロイスクリプトだけが持てる。APIサーバーのタイムゾーン（`TZ`）も同じ方式で、`app-tz.env` として `env_file` で渡す。設定する場所はインベントリの `ota_timezone` の1か所だけにする（ホストのタイムゾーンと同じ値。コンテナはホストのタイムゾーンを引き継がないため、日次ジョブの 03:00 をホスト側の時刻に合わせるには明示的に渡す必要がある）
 - Caddyfile はファイル単位ではなく、ディレクトリ（`caddy/config/`）単位でコンテナにマウントする。Ansible はファイルを置き換えるとき別ファイルからの rename で入れ替えるため、ファイル単位のマウントだとコンテナが古い内容を見続ける
 
 ## Compose の構成
@@ -83,7 +84,7 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
   3. VPS に `.env` と `app.env` を置く（`.env.example` を元にする。root、0600）
   4. CI のジョブのサマリーからダイジェストを取り、`infra/ansible/playbooks/deploy.yml` を実行する。最初のデプロイで Caddy も起動する
 - 後のステップで足すもの
-  - スキーマの互換性の確認（仕様書 セクション4の8）: マイグレーションの管理テーブルとイメージのラベルを作るステップ2で足す。それまでは確認しない
+  - スキーマの互換性の確認（仕様書 セクション4の8）: 互換下限をマイグレーションの管理テーブル（`schema_migrations.min_compatible_version`）に記録するところまではステップ2で実装済み。イメージへのスキーマバージョンのラベル付けと、デプロイスクリプトがそのラベルと管理テーブルの互換下限を比べる確認はステップ7で足す。それまでは確認しない
   - デプロイの失敗の管理者への通知: メール送信を設定するステップ7で足す。それまでは Ansible の実行結果で気づく
   - artifact attestation の検証: フェーズ1.5
 

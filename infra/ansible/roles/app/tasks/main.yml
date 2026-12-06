@@ -46,6 +46,15 @@
     mode: "0644"
   notify: Apply the compose stack
 
+- name: Install the API time zone environment
+  ansible.builtin.template:
+    src: app-tz.env.j2
+    dest: "{{ ota_base_dir }}/app-tz.env"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply the compose stack
+
 - name: Install the Caddyfile
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../../caddy/Caddyfile"

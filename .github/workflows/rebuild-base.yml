@@ -73,7 +73,7 @@ jobs:
             org.opencontainers.image.revision=${{ steps.tag.outputs.revision }}
       - name: Boot the built image and check /healthz
         run: |
-          docker run -d --name smoke -p 8080:8080 ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+          docker run -d --name smoke -e MASTER_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= -p 8080:8080 ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
           ok=""
           for i in $(seq 1 30); do
             if curl -fs http://localhost:8080/healthz; then
