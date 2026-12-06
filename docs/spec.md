@@ -27,7 +27,7 @@
 - 両URLとも **ログイン・Cookie・同意画面リダイレクトなしで直接ファイルが返る** こと。iOSはブラウザセッションではないため、認証付きURLではインストールできない（＝配布ファイルは実質「URLを知る者は取得可能」になる。対策はセクション8）
 - MIMEタイプ: `.plist` → `text/xml`（または `application/xml`）、`.ipa` → `application/octet-stream`
 - manifest.plist の構造（サーバーがリリースごとに動的生成する）
-  - `items[0].assets`: `software-package`（IPAのURL、必須）、`display-image`（57×57、任意）、`full-size-image`（512×512、任意）
+  - `items[0].assets`: `software-package`（IPAのURL、必須）、`display-image`（57×57）、`full-size-image`（512×512）。対象リリースからアイコンを抽出できなかった場合も画像アセットは省略せず、代替画像のURLを入れる
   - `items[0].metadata`: `bundle-identifier`、`bundle-version`、`kind = software`、`title`
 - itms-services リンクの形式: `itms-services://?action=download-manifest&url=<manifestのURLを全体URLエンコード>`
   - manifest URL自体にクエリ文字列（署名付きURL等）が含まれる場合は、全体をパーセントエンコードしないと途中で切れる
@@ -237,9 +237,9 @@ CSRF対策:
 
 セッション不要（iOSの itms-services 用。署名付きダウンロードトークンで認可）:
 
-- `GET /i/{download_token}/manifest.plist` : manifestを生成して返す。中のIPA・アイコンのURLにも同じ `download_token` を使う
+- `GET /i/{download_token}/manifest.plist` : manifestを生成して返す。中のIPA・アイコンのURLにも同じ `download_token` を使う。`display-image` と `full-size-image` には、対象リリースにアイコンが無い場合も省略せず、代替画像を返す `icon.png` のURLを入れる
 - `GET /i/{download_token}/app.ipa` : IPA本体
-- `GET /i/{download_token}/icon.png` : 対象リリースのアイコン（manifestの画像アセット用）
+- `GET /i/{download_token}/icon.png` : 対象リリースのアイコン（manifestの画像アセット用）。対象リリースからアイコンを抽出できなかった場合は、404にせず代替画像を返す。デスクトップなど、そもそもアイコンを抽出できないリリースでも同じ扱いとする
 
 ダウンロードトークン（`download_token`）:
 

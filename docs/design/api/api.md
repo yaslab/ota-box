@@ -81,3 +81,9 @@
   - 取り出すもの: `package` の `name`、`versionCode`、`versionName`、アイコンのパス（最も高い密度のもの）
   - アイコンが XML（アダプティブアイコンやベクター）の場合は描画できないため、同じ名前の PNG（`mipmap-*` 等）があればそれを使い、無ければアイコンを抽出しない
 - split APK の場合は、ABI（`native-code`）も記録する。universal APK（`native-code` が複数）は ABI を記録しない
+
+## 配布用アイコンと manifest（ステップ5で実装）
+
+- `GET /i/{download_token}/icon.png` は、ダウンロードトークンの検証を通った場合に、対象リリースの `releases.icon_path` が指す抽出済みアイコンを `image/png` で返す。`icon_path` が NULL の場合は 404 にせず、サーバーに同梱する代替画像を `image/png` で返す。デスクトップなど、そもそもアイコンを抽出できないリリースでも同じ扱いとし、別のリリースのアイコンでは代用しない
+- manifest の `display-image` と `full-size-image` は、対象リリースにアイコンが無い場合も省略せず、どちらも同じ `download_token` を使った `icon.png` の URL を入れる。これにより、抽出済みアイコンがある場合はその画像、無い場合は代替画像が使われる
+- 代替画像は 512×512 の PNG を1つ、サーバーの静的アセットとして同梱する。DB やビルド保存ディレクトリには保存せず、リリースごとに複製もしない。画像ファイル自体はステップ5の実装時に用意する
