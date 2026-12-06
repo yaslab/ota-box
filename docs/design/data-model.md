@@ -30,7 +30,7 @@
 | id | INTEGER PK | |
 | name | TEXT NOT NULL | 表示名 |
 | platform | TEXT NOT NULL | `ios` / `android` / `desktop` |
-| bundle_id | TEXT | iOS の Bundle ID、Android の package 名。desktop では NULL 可 |
+| bundle_id | TEXT | iOS の Bundle ID、Android の package 名。ios / android では必須（空文字も不可。アプリ側で検証する）、desktop では NULL 可 |
 | icon_path | TEXT | 既定アイコンの保存先（抽出できなかった場合に使う） |
 | created_at | TEXT NOT NULL | |
 | updated_at | TEXT NOT NULL | |
@@ -46,7 +46,7 @@
 | release_notes | TEXT | |
 | uploaded_by_user_id | INTEGER REFERENCES users(id) | ユーザー経由の場合 |
 | uploaded_by_token_id | INTEGER REFERENCES api_tokens(id) | CI 経由の場合 |
-| status | TEXT NOT NULL | `active` / `disabled` / `deleted`（deleted は実ファイルを保持ポリシーで削除済み） |
+| status | TEXT NOT NULL | `active` / `disabled` / `deleted`（deleted は実ファイルを保持ポリシーで削除済み。deleted から他の状態には戻さない） |
 | is_protected | INTEGER NOT NULL DEFAULT 0 | 1 なら保持ポリシーの自動削除の対象外 |
 | created_at | TEXT NOT NULL | |
 
@@ -60,8 +60,8 @@
 | release_id | INTEGER NOT NULL REFERENCES releases(id) | |
 | kind | TEXT NOT NULL | `ios-ipa` / `android-apk` / `macos` / `windows` / `linux` |
 | abi | TEXT | Android の split APK 用。universal なら NULL |
-| file_name | TEXT NOT NULL | 元のファイル名 |
-| storage_path | TEXT NOT NULL | ビルド保存ディレクトリ内の相対パス |
+| file_name | TEXT NOT NULL | 元のファイル名（パス部分を除いたもの）。ダウンロード時の `Content-Disposition` に使う。保存先の名前とは別に持つ |
+| storage_path | TEXT NOT NULL | ビルド保存ディレクトリ内の相対パス。1リリースに同名のファイルが複数ある場合（ABI 別の APK がすべて `app.apk` など）は、保存先の名前に連番を付けて一意にする |
 | size | INTEGER NOT NULL | バイト数 |
 | sha256 | TEXT NOT NULL | 16進小文字 |
 | content_type | TEXT NOT NULL | |

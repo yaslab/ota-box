@@ -153,6 +153,7 @@ components:
           enum: [ios, android, desktop]
         bundle_id:
           type: [string, "null"]
+          description: ios / android では必須（空文字も不可）。desktop では省略・null 可
     AppUpdate:
       type: object
       properties:
@@ -163,7 +164,10 @@ components:
           enum: [ios, android, desktop]
         bundle_id:
           type: [string, "null"]
-          description: null を渡すと登録値を消す。省略すると変更しない
+          description: |
+            null を渡すと登録値を消す。省略すると変更しない。
+            変更後のプラットフォームが ios / android のときは、空にする
+            変更（null・空文字）を 400 で拒否する
     ReleaseArtifact:
       type: object
       required: [id, kind, file_name, size, sha256, content_type]
@@ -227,7 +231,9 @@ components:
         status:
           type: string
           enum: [active, disabled]
-          description: deleted は保持ポリシーのジョブだけが付ける
+          description: |
+            deleted は保持ポリシーのジョブだけが付ける。deleted のリリース
+            の status は変更できない（409）
         is_protected:
           type: boolean
     Device:
@@ -1328,6 +1334,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/devices:
     get:
       tags: [admin]

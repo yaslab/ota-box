@@ -329,6 +329,17 @@ private func pngChunks(_ data: Data) -> [(type: String, data: Data)] {
 }
 
 final class Step4MetadataTests: XCTestCase {
+    func testUniqueStorageName() {
+        XCTAssertEqual(UploadService.uniqueStorageName(for: "app.apk", avoiding: []), "app.apk")
+        XCTAssertEqual(UploadService.uniqueStorageName(for: "app.apk", avoiding: ["app.apk"]), "app-2.apk")
+        // A suffixed name that is itself taken by another part is skipped.
+        XCTAssertEqual(
+            UploadService.uniqueStorageName(for: "app.apk", avoiding: ["app.apk", "app-2.apk"]),
+            "app-3.apk"
+        )
+        XCTAssertEqual(UploadService.uniqueStorageName(for: "build", avoiding: ["build"]), "build-2")
+    }
+
     func testMobileProvisionParsing() throws {
         let profile = try MobileProvisionParser.parse(Fixtures.mobileprovision)
         XCTAssertEqual(profile.type, "adhoc")
@@ -881,7 +892,7 @@ final class Step4HTTPTests: XCTestCase {
         let app = makeStep4App(env)
         let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
         let apps = AppRepository(db: env.db)
-        let androidApp = try await apps.create(name: "Android", platform: "android", bundleID: nil)
+        let androidApp = try await apps.create(name: "Android", platform: "android", bundleID: "com.example.androidapp")
         let desktopApp = try await apps.create(name: "Desktop", platform: "desktop", bundleID: nil)
         let tokens = APITokenRepository(db: env.db)
         let androidToken = try await tokens.create(
@@ -926,7 +937,7 @@ final class Step4HTTPTests: XCTestCase {
         let env = try await makeStep4Env()
         let app = makeStep4App(env)
         let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
-        let androidApp = try await AppRepository(db: env.db).create(name: "Android", platform: "android", bundleID: nil)
+        let androidApp = try await AppRepository(db: env.db).create(name: "Android", platform: "android", bundleID: "com.example.androidapp")
         let token = try await APITokenRepository(db: env.db).create(
             name: "CI", kind: "upload", appID: androidApp.id, createdByUserID: admin.id,
             expiresAt: Date().addingTimeInterval(3600)
@@ -946,7 +957,13 @@ final class Step4HTTPTests: XCTestCase {
             let artifacts = split.json["artifacts"] as? [[String: Any]]
             XCTAssertEqual(artifacts?.count, 2)
             XCTAssertEqual(Set(artifacts?.compactMap { $0["abi"] as? String } ?? []), ["arm64-v8a", "armeabi-v7a"])
-            XCTAssertEqual(Set(artifacts?.compactMap { $0["file_name"] as? String } ?? []).count, 2)
+            // file_name keeps the original name (it becomes the download
+            // name); only the storage paths are made unique.
+            XCTAssertEqual(artifacts?.compactMap { $0["file_name"] as? String }, ["app.apk", "app.apk"])
+            let releaseID = split.json["id"] as? Int ?? 0
+            let stored = try await ReleaseRepository(db: env.db).artifacts(releaseID: releaseID)
+            XCTAssertEqual(Set(stored.map(\.storagePath)).count, 2)
+            XCTAssertTrue(stored.allSatisfy { $0.fileName == "app.apk" })
 
             // file and file_<abi> must not be mixed.
             let (mixBody, mixCT) = multipartBody(parts: [
@@ -986,7 +1003,7 @@ final class Step4HTTPTests: XCTestCase {
         let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
         let apps = AppRepository(db: env.db)
         let iosApp = try await apps.create(name: "iOS", platform: "ios", bundleID: "com.example.testapp")
-        let androidApp = try await apps.create(name: "Android", platform: "android", bundleID: nil)
+        let androidApp = try await apps.create(name: "Android", platform: "android", bundleID: "com.example.androidapp")
         let tokens = APITokenRepository(db: env.db)
         let iosToken = try await tokens.create(
             name: "CI", kind: "upload", appID: iosApp.id, createdByUserID: admin.id,
@@ -1054,8 +1071,10 @@ final class Step4HTTPTests: XCTestCase {
         let env = try await makeStep4Env()
         let app = makeStep4App(env)
         _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        // A desktop app: its bundle_id may be cleared (iOS/Android apps
+        // require one; see testIOSAndAndroidAppsRequireBundleID).
         let appRecord = try await AppRepository(db: env.db)
-            .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
+            .create(name: "App", platform: "desktop", bundleID: "com.example.testapp")
         let (release, _) = try await ReleaseRepository(db: env.db).create(
             appID: appRecord.id, version: "1.0", buildNumber: "1", releaseNotes: "initial",
             uploadedByUserID: nil, uploadedByTokenID: nil, artifacts: []
@@ -1088,6 +1107,114 @@ final class Step4HTTPTests: XCTestCase {
             XCTAssertEqual(clearedRelease.status, .ok, "patch failed: \(clearedRelease.json)")
             XCTAssertNil(clearedRelease.json["release_notes"] as? String)
         }
+    }
+
+    func testIOSAndAndroidAppsRequireBundleID() async throws {
+        let env = try await makeStep4Env()
+        let app = makeStep4App(env)
+        let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let apps = AppRepository(db: env.db)
+        let desktopApp = try await apps.create(name: "Desktop", platform: "desktop", bundleID: nil)
+        let iosApp = try await apps.create(name: "iOS", platform: "ios", bundleID: "com.example.testapp")
+        try await app.test(.router) { client in
+            let session = try await step4Login(client, email: "admin@example.com")
+            // Creating an iOS / Android app without a bundle ID (absent,
+            // null or blank) is rejected; a desktop app needs none.
+            for platform in ["ios", "android"] {
+                for json: [String: Any] in [
+                    ["name": "X", "platform": platform],
+                    ["name": "X", "platform": platform, "bundle_id": NSNull()],
+                    ["name": "X", "platform": platform, "bundle_id": "  "],
+                ] {
+                    let result = try await step4Call(
+                        client, .post, "/api/apps", json: json, cookie: session.cookie, csrf: session.csrf
+                    )
+                    XCTAssertEqual(result.status, .badRequest, "\(json): \(result.json)")
+                }
+            }
+            let desktop = try await step4Call(
+                client, .post, "/api/apps",
+                json: ["name": "D", "platform": "desktop"], cookie: session.cookie, csrf: session.csrf
+            )
+            XCTAssertEqual(desktop.status, .created, "desktop create failed: \(desktop.json)")
+
+            // Clearing the bundle ID of an iOS app is rejected.
+            let cleared = try await step4Call(
+                client, .patch, "/api/apps/\(iosApp.id)",
+                json: ["bundle_id": NSNull()], cookie: session.cookie, csrf: session.csrf
+            )
+            XCTAssertEqual(cleared.status, .badRequest)
+            // So is switching a desktop app without one to Android...
+            let switched = try await step4Call(
+                client, .patch, "/api/apps/\(desktopApp.id)",
+                json: ["platform": "android"], cookie: session.cookie, csrf: session.csrf
+            )
+            XCTAssertEqual(switched.status, .badRequest)
+            // ...unless the bundle ID comes with the change.
+            let switchedWithID = try await step4Call(
+                client, .patch, "/api/apps/\(desktopApp.id)",
+                json: ["platform": "android", "bundle_id": "com.example.androidapp"],
+                cookie: session.cookie, csrf: session.csrf
+            )
+            XCTAssertEqual(switchedWithID.status, .ok, "switch failed: \(switchedWithID.json)")
+        }
+        let unchanged = try await apps.findByID(iosApp.id)
+        XCTAssertEqual(unchanged?.bundleID, "com.example.testapp")
+
+        // An iOS app row that still lacks a bundle ID (written before the
+        // check existed) cannot take uploads: the IPA would go unchecked.
+        try await env.db.execute("UPDATE apps SET bundle_id = NULL WHERE id = ?", [.integer(iosApp.id)])
+        let token = try await APITokenRepository(db: env.db).create(
+            name: "CI", kind: "upload", appID: iosApp.id, createdByUserID: admin.id,
+            expiresAt: Date().addingTimeInterval(3600)
+        )
+        try await app.test(.router) { client in
+            let (body, contentType) = multipartBody(parts: [
+                (name: "file", filename: "app.ipa", contentType: "application/octet-stream", data: try Fixtures.ipa()),
+            ])
+            let result = try await step4Call(
+                client, .post, "/api/apps/\(iosApp.id)/releases",
+                rawBody: body, contentType: contentType, authorization: "Bearer \(token.value)"
+            )
+            XCTAssertEqual(result.status, .badRequest, "expected 400, got \(result.status): \(result.json)")
+        }
+        let releases = try await ReleaseRepository(db: env.db).list(appID: iosApp.id)
+        XCTAssertEqual(releases.count, 0)
+    }
+
+    func testDeletedReleaseStatusCannotChange() async throws {
+        let env = try await makeStep4Env()
+        let app = makeStep4App(env)
+        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let appRecord = try await AppRepository(db: env.db)
+            .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
+        let (release, _) = try await ReleaseRepository(db: env.db).create(
+            appID: appRecord.id, version: "1.0", buildNumber: "1", releaseNotes: "initial",
+            uploadedByUserID: nil, uploadedByTokenID: nil, artifacts: []
+        )
+        try await env.db.execute("UPDATE releases SET status = 'deleted' WHERE id = ?", [.integer(release.id)])
+        try await app.test(.router) { client in
+            let admin = try await step4Login(client, email: "admin@example.com")
+            for status in ["active", "disabled"] {
+                let result = try await step4Call(
+                    client, .patch, "/api/releases/\(release.id)",
+                    json: ["status": status], cookie: admin.cookie, csrf: admin.csrf
+                )
+                XCTAssertEqual(result.status, .conflict, "\(status): \(result.json)")
+            }
+            // Editing the notes of a deleted release is still allowed.
+            let notes = try await step4Call(
+                client, .patch, "/api/releases/\(release.id)",
+                json: ["release_notes": "kept for the record"], cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(notes.status, .ok, "notes edit failed: \(notes.json)")
+            XCTAssertEqual(notes.json["status"] as? String, "deleted")
+        }
+        // The repository refuses too, so a release deleted by the retention
+        // job between the route's check and the UPDATE stays deleted.
+        let revived = try await ReleaseRepository(db: env.db)
+            .update(id: release.id, releaseNotes: nil, status: "active", isProtected: nil)
+        XCTAssertEqual(revived?.status, "deleted")
     }
 
     func testCSVImportRowErrorsAndCRLFLineNumbers() async throws {
