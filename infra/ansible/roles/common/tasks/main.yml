@@ -8,6 +8,16 @@
       - ansible_facts.distribution_major_version == "13"
     fail_msg: "OTA Box hosts must run Debian 13 (ADR-0008). Found {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}."
 
+- name: Check that the inventory sets the host timezone
+  ansible.builtin.assert:
+    that:
+      - ota_timezone is defined
+      - ota_timezone | length > 0
+    fail_msg: >-
+      Set ota_timezone (e.g. Asia/Tokyo) in inventory/hosts.yml, as in
+      inventory/hosts.example.yml. The automatic updates and reboot run at
+      local times in this timezone.
+
 - name: Set the host timezone (times below are in this timezone)
   community.general.timezone:
     name: "{{ ota_timezone }}"

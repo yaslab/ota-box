@@ -68,7 +68,7 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 - 処理の順序
   1. `flock` で `state/deploy.lock` を取る。取れなければ失敗する
   2. ロールバックの指定があれば、入れ替え先がロールバックで戻せる範囲（下記）にあるかを確かめる
-  3. イメージを取得する。ホストの `.env` に `GHCR_USERNAME` と `GHCR_TOKEN` があれば、GHCR にログインしてから取得し、取得が終わったらログアウトする（`docker login` は認証情報を `/root/.docker/config.json` にも保存するため、トークンを `.env` 以外に残さない）。両方とも空なら、ログインせずに取得する（パッケージが public の間はログインなしで取得できる。公開範囲は未決で、private にする場合は必須になる）。片方だけ設定されている場合は失敗する。`.env` はシェルとして読み込まず、`KEY=VALUE` の行として読む
+  3. イメージを取得する。ホストの `.env` に `GHCR_USERNAME` と `GHCR_TOKEN`（classic の個人用アクセストークンで、スコープは `read:packages` だけ。GitHub Packages は fine-grained の個人用アクセストークンに対応していない）があれば、GHCR にログインしてから取得し、取得が終わったらログアウトする（`docker login` は認証情報を `/root/.docker/config.json` にも保存するため、トークンを `.env` 以外に残さない）。両方とも空なら、ログインせずに取得する（パッケージが public の間はログインなしで取得できる。公開範囲は未決で、private にする場合は必須になる）。片方だけ設定されている場合は失敗する。`.env` はシェルとして読み込まず、`KEY=VALUE` の行として読む
   4. ロールバックの指定がなければ、入れ替え先のビルド日時を、いま動いているイメージのビルド日時と比べ、古ければ拒否する。ビルド日時はイメージのラベル `org.opencontainers.image.created`（CI が付ける。UTC の ISO 8601）から読む。ラベルが無いイメージは拒否する
   5. SQLite のオンラインバックアップ（`.backup`）を `backups/pre-deploy/` に取り、直近5世代を残す。DB がまだ無ければ飛ばす。`sqlite3` は APIサーバーのコンテナと同じ uid 10001 で実行する（root で実行すると、`-wal` や `-shm` ファイルが root の所有で作られ、APIサーバーが DB を開けなくなることがあるため）
   6. `compose/.env` のダイジェストを書き換え、`docker compose up -d` で入れ替える
@@ -89,7 +89,7 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 
 ## GHCR の掃除
 
-`scripts/ghcr-cleanup.sh` を管理者が手元で実行する。`delete:packages` の権限のあるトークンが要るため、VPS には置かない（VPS のトークンは読み取り専用）。
+`scripts/ghcr-cleanup.sh` を管理者が手元で実行する。`delete:packages` のスコープのある classic の個人用アクセストークンが要るため、VPS には置かない（VPS のトークンは読み取り専用）。GitHub Packages は fine-grained の個人用アクセストークンに対応していないため、classic を使う（GitHub Docs「About permissions for GitHub Packages」）。
 
 - 消さないもの（仕様書 セクション10）: VPS のデプロイ履歴で結果が `success` の直近5件のダイジェストと、そのうち最新のもの（いま動いているもの）より後に作られた版
 - デプロイ履歴は VPS から取ってきて、ファイルで渡す。履歴に成功したデプロイが1件もない場合や、いま動いているダイジェストが GHCR に見つからない場合は、何も消さずに止まる
@@ -109,6 +109,7 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
   - `apt-daily-upgrade.timer`（`unattended-upgrades` による適用）: 03:30
   - どちらも `Persistent=true`（Debian の既定）のため、その時刻にホストが止まっていた場合は、次の起動時に実行される
 - 再起動が必要な更新のあとは 04:00 に自動で再起動する。再起動の実施の通知と、再起動待ちが続いたときのアラート（仕様書 セクション10）は、メール送信を設定するステップ7で足す
+  - 03:30 に始まった適用が 04:00 を過ぎた場合に、再起動がその日のうちに行われるか、翌日に回るかは確かめていない。普段の適用は数分で終わるため実害は小さいが、VPS を構築したら、再起動を伴う更新が入った日に、`unattended-upgrades` のログ（`/var/log/unattended-upgrades/`）と `journalctl --list-boots` で、適用と再起動の時刻を一度確かめる
 - Docker のデーモンの `live-restore` を有効にする（`/etc/docker/daemon.json`）。Docker Engine の自動更新でデーモンが再起動する間も、コンテナを動かし続ける。版を飛ばす更新などで効かない場合があり、containerd の更新でも効くかは確かめていない（ADR-0009）
 - ファイアウォール（ufw）は 22、80、443/tcp だけを受け付ける。Docker が公開するポートは ufw を通らないため、Compose では Caddy の 80、443（HTTP/3 用の 443/udp を含む）以外のポートをホストに公開しない
 
