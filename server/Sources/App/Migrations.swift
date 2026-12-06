@@ -242,7 +242,7 @@ extension Database {
                     """,
                     [
                         .integer(Int(migration.version)),
-                        .text(nowISO8601()),
+                        .text(Timestamp.now()),
                         .integer(Int(migration.compatibleDownTo)),
                     ]
                 )

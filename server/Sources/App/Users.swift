@@ -22,7 +22,7 @@ struct UserRepository: Sendable {
     let db: Database
 
     func create(name: String, email: String, role: String) async throws -> UserRecord {
-        let now = nowISO8601()
+        let now = Timestamp.now()
         try await db.execute(
             "INSERT INTO users (name, email, role, status, created_at) VALUES (?, ?, ?, 'invited', ?)",
             [.text(name), .text(email), .text(role), .text(now)]
@@ -59,7 +59,7 @@ struct UserRepository: Sendable {
     func setPasswordHash(userID: Int, hash: String) async throws {
         try await db.execute(
             "UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?",
-            [.text(hash), .text(nowISO8601()), .integer(userID)]
+            [.text(hash), .text(Timestamp.now()), .integer(userID)]
         )
     }
 
@@ -137,7 +137,7 @@ struct RecoveryCodeRepository: Sendable {
             for code in codes {
                 try await db.execute(
                     "INSERT INTO recovery_codes (user_id, code_hash, created_at) VALUES (?, ?, ?)",
-                    [.integer(userID), .text(RecoveryCodes.hash(code)), .text(nowISO8601())]
+                    [.integer(userID), .text(RecoveryCodes.hash(code)), .text(Timestamp.now())]
                 )
             }
         }
@@ -167,7 +167,7 @@ struct RecoveryCodeRepository: Sendable {
                 WHERE id = ? AND used_at IS NULL
                 RETURNING id
                 """,
-                [.text(nowISO8601()), .integer(Int(id))]
+                [.text(Timestamp.now()), .integer(Int(id))]
             )
             return !updated.isEmpty
         }

@@ -17,7 +17,7 @@ struct AppRepository: Sendable {
     let db: Database
 
     func create(name: String, platform: String, bundleID: String?) async throws -> AppRecord {
-        let now = nowISO8601()
+        let now = Timestamp.now()
         try await db.execute(
             "INSERT INTO apps (name, platform, bundle_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
             [.text(name), .text(platform), bundleID.map(SQLiteData.text) ?? .null, .text(now), .text(now)]
@@ -52,7 +52,7 @@ struct AppRepository: Sendable {
             binds.append(bundleID.map(SQLiteData.text) ?? .null)
         }
         sets.append("updated_at = ?")
-        binds.append(.text(nowISO8601()))
+        binds.append(.text(Timestamp.now()))
         binds.append(.integer(id))
         try await db.execute("UPDATE apps SET \(sets.joined(separator: ", ")) WHERE id = ?", binds)
         return try await findByID(id)
@@ -61,7 +61,7 @@ struct AppRepository: Sendable {
     func setIconPath(id: Int, iconPath: String) async throws {
         try await db.execute(
             "UPDATE apps SET icon_path = ?, updated_at = ? WHERE id = ?",
-            [.text(iconPath), .text(nowISO8601()), .integer(id)]
+            [.text(iconPath), .text(Timestamp.now()), .integer(id)]
         )
     }
 

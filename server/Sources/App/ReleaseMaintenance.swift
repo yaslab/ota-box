@@ -27,7 +27,7 @@ enum ReleaseMaintenance {
         now: Date = Date(),
         logger: Logger
     ) async throws -> (deletedIDs: [Int], freedBytes: Int) {
-        let cutoff = SessionRepository.format(now.addingTimeInterval(-Double(policy.maxAgeDays) * 24 * 3600))
+        let cutoff = Timestamp.format(now.addingTimeInterval(-Double(policy.maxAgeDays) * 24 * 3600))
         var deletedIDs: [Int] = []
         var freedBytes = 0
 
@@ -102,7 +102,7 @@ enum ReleaseMaintenance {
     /// iOS artifacts of active releases whose provisioning profile or
     /// signing certificate expires within `days` (docs/spec.md §10).
     static func expiringProfiles(db: Database, days: Int = 30, now: Date = Date()) async throws -> [ExpiringItem] {
-        let horizon = SessionRepository.format(now.addingTimeInterval(Double(days) * 24 * 3600))
+        let horizon = Timestamp.format(now.addingTimeInterval(Double(days) * 24 * 3600))
         let rows = try await db.query(
             """
             SELECT apps.name AS app_name, releases.version AS version, releases.build_number AS build_number,
@@ -201,7 +201,7 @@ enum ReleaseMaintenance {
                     INSERT OR IGNORE INTO expiry_notifications (artifact_id, kind, expires_at, notified_at)
                     VALUES (?, ?, ?, ?)
                     """,
-                    [.integer(item.artifactID), .text(item.kind), .text(item.expiresAt), .text(nowISO8601())]
+                    [.integer(item.artifactID), .text(item.kind), .text(item.expiresAt), .text(Timestamp.now())]
                 )
             }
         }

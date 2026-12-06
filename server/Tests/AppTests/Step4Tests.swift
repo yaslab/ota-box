@@ -353,7 +353,7 @@ final class Step4MetadataTests: XCTestCase {
     func testMobileProvisionParsing() throws {
         let profile = try MobileProvisionParser.parse(Fixtures.mobileprovision)
         XCTAssertEqual(profile.type, "adhoc")
-        XCTAssertEqual(SessionRepository.format(profile.expiresAt), "2027-05-01T12:00:00Z")
+        XCTAssertEqual(Timestamp.format(profile.expiresAt), "2027-05-01T12:00:00Z")
         XCTAssertEqual(profile.provisionedDevices.count, 2)
         XCTAssertTrue(profile.provisionedDevices.contains("00008110-000A1B2C3D4E501E"))
         // The fixture plist has no DeveloperCertificates. The CMS signer
@@ -450,7 +450,7 @@ final class Step4MetadataTests: XCTestCase {
         XCTAssertEqual(metadata.buildNumber, "77")
         XCTAssertEqual(metadata.minimumOSVersion, "16.0")
         XCTAssertEqual(metadata.profile.type, "adhoc")
-        XCTAssertEqual(SessionRepository.format(metadata.profile.expiresAt), "2027-05-01T12:00:00Z")
+        XCTAssertEqual(Timestamp.format(metadata.profile.expiresAt), "2027-05-01T12:00:00Z")
         XCTAssertEqual(metadata.profile.provisionedDevices.count, 2)
         let icon = try XCTUnwrap(metadata.iconPNG)
         XCTAssertFalse(pngChunks(icon).contains { $0.type == "CgBI" })
@@ -1543,7 +1543,7 @@ final class Step4MaintenanceTests: XCTestCase {
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
         let buildsDir = (env.dataDir as NSString).appendingPathComponent("builds")
         let old = "2026-01-01T00:00:00Z"
-        let recent = SessionRepository.format(Date())
+        let recent = Timestamp.format(Date())
 
         // 4 releases, newest first r4, r3, r2, r1. With keepLatest = 2
         // only r2 and r1 are deletion candidates; r2 is protected, so
@@ -1588,7 +1588,7 @@ final class Step4MaintenanceTests: XCTestCase {
         let buildsDir = (env.dataDir as NSString).appendingPathComponent("builds")
         let old = "2026-01-01T00:00:00Z"
         let r1 = try await insertRelease(env: env, appID: app.id, version: "1.0", createdAt: old)
-        _ = try await insertRelease(env: env, appID: app.id, version: "1.1", createdAt: SessionRepository.format(Date()))
+        _ = try await insertRelease(env: env, appID: app.id, version: "1.1", createdAt: Timestamp.format(Date()))
         let policy = RetentionPolicy(keepLatest: 0, maxAgeDays: 90, extraExcludedReleaseIDs: [r1.release.id])
         let result = try await ReleaseMaintenance.applyRetention(
             db: env.db, buildsDir: buildsDir, policy: policy,
@@ -1602,10 +1602,10 @@ final class Step4MaintenanceTests: XCTestCase {
         _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
-        let soon = SessionRepository.format(Date().addingTimeInterval(10 * 24 * 3600))
+        let soon = Timestamp.format(Date().addingTimeInterval(10 * 24 * 3600))
         _ = try await insertRelease(
             env: env, appID: app.id, version: "1.0",
-            createdAt: SessionRepository.format(Date()), profileExpiresAt: soon
+            createdAt: Timestamp.format(Date()), profileExpiresAt: soon
         )
         let sent = try await ReleaseMaintenance.notifyExpiringProfiles(db: env.db, outbox: env.outbox)
         XCTAssertEqual(sent, 1)
@@ -1633,10 +1633,10 @@ final class Step4MaintenanceTests: XCTestCase {
         _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
-        let soon = SessionRepository.format(Date().addingTimeInterval(10 * 24 * 3600))
+        let soon = Timestamp.format(Date().addingTimeInterval(10 * 24 * 3600))
         _ = try await insertRelease(
             env: env, appID: app.id, version: "1.0",
-            createdAt: SessionRepository.format(Date()), profileExpiresAt: soon
+            createdAt: Timestamp.format(Date()), profileExpiresAt: soon
         )
         let first = try await ReleaseMaintenance.notifyExpiringProfiles(db: env.db, outbox: env.outbox)
         XCTAssertEqual(first, 1)
@@ -1653,10 +1653,10 @@ final class Step4MaintenanceTests: XCTestCase {
         _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
-        let soon = SessionRepository.format(Date().addingTimeInterval(10 * 24 * 3600))
+        let soon = Timestamp.format(Date().addingTimeInterval(10 * 24 * 3600))
         _ = try await insertRelease(
             env: env, appID: app.id, version: "1.0",
-            createdAt: SessionRepository.format(Date()), profileExpiresAt: soon
+            createdAt: Timestamp.format(Date()), profileExpiresAt: soon
         )
         // Force the recording step to fail after the mail has been queued.
         // The queued mail must roll back with it, or the next daily job

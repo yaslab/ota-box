@@ -101,7 +101,7 @@ struct DeviceRepository: Sendable {
                 product.map(SQLiteData.text) ?? .null,
                 osVersion.map(SQLiteData.text) ?? .null,
                 .text(status),
-                .text(nowISO8601()),
+                .text(Timestamp.now()),
             ]
         )
         let rows = try await db.query("SELECT last_insert_rowid() AS id")

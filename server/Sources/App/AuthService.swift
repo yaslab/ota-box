@@ -252,7 +252,7 @@ final class AuthService: Sendable {
         let lastAlert = stateBox.withLock { $0.lastLoginAlertAt[user.id] }
         if let lastAlert, now.timeIntervalSince(lastAlert) < 3600 { return }
         do {
-            let hourAgo = SessionRepository.format(now.addingTimeInterval(-3600))
+            let hourAgo = Timestamp.format(now.addingTimeInterval(-3600))
             let rows = try await db.query(
                 """
                 SELECT COUNT(*) AS c FROM audit_logs
@@ -334,7 +334,7 @@ final class AuthService: Sendable {
             var lines = [
                 "OTA Box へのログインがありました。",
                 "",
-                "日時: \(nowISO8601())",
+                "日時: \(Timestamp.now())",
                 "IPアドレス: \(ip)",
                 "ユーザーエージェント: \(userAgent ?? "不明")",
             ]
