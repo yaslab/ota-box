@@ -12,6 +12,11 @@ struct AppContext: Sendable {
     let jobs: JobRegistry
     /// Nil when MASTER_KEY is not configured (mail is disabled then).
     let outbox: EmailOutboxRepository?
+    /// Nil when MASTER_KEY is not configured.
+    let keys: KeyStore?
+    /// Nil when MASTER_KEY is not configured (authentication needs the
+    /// key store for TOTP secrets).
+    let auth: AuthService?
 }
 
 /// Builds the application: opens the database, applies migrations,
@@ -33,6 +38,8 @@ func buildApplication(config: AppConfig) async throws -> some ApplicationProtoco
     }
 
     var outbox: EmailOutboxRepository?
+    var keys: KeyStore?
+    var auth: AuthService?
     // DatabaseCloseService first: the group shuts services down in reverse
     // order, so the connection closes after the other services have stopped.
     var services: [any Service] = [
@@ -42,20 +49,39 @@ func buildApplication(config: AppConfig) async throws -> some ApplicationProtoco
     if let masterKey = config.masterKeyBase64, !masterKey.isEmpty {
         // Holds the current master key plus the previous one during a
         // rotation, so older ciphertexts stay readable (docs/spec.md §6.2).
-        let keys = try KeyStore(config: config)
-        let repository = EmailOutboxRepository(db: db, keys: keys)
+        let keyStore = try KeyStore(config: config)
+        keys = keyStore
+        let repository = EmailOutboxRepository(db: db, keys: keyStore)
         outbox = repository
+        auth = AuthService(
+            db: db, keys: keyStore, config: config, audit: audit, outbox: repository, logger: logger
+        )
+        let transport: any MailTransport
+        if let smtpHost = config.smtpHost {
+            transport = SMTPTransport(
+                host: smtpHost,
+                port: config.smtpPort,
+                username: config.smtpUsername,
+                password: config.smtpPassword,
+                fromAddress: config.smtpFromAddress,
+                fromHeader: config.smtpFrom,
+                security: config.smtpSecurity,
+                logger: logger
+            )
+        } else {
+            transport = LogMailTransport(logger: logger)
+        }
         services.append(
             MailSenderService(
-                sender: MailSender(outbox: repository, transport: LogMailTransport(logger: logger), logger: logger),
+                sender: MailSender(outbox: repository, transport: transport, logger: logger),
                 logger: logger
             )
         )
     } else {
-        logger.warning("MASTER_KEY is not set; the mail outbox is disabled")
+        logger.warning("MASTER_KEY is not set; the mail outbox and authentication are disabled")
     }
 
-    let context = AppContext(config: config, db: db, audit: audit, jobs: jobs, outbox: outbox)
+    let context = AppContext(config: config, db: db, audit: audit, jobs: jobs, outbox: outbox, keys: keys, auth: auth)
     return buildApplication(config: config, context: context, services: services, logger: logger)
 }
 
@@ -66,7 +92,7 @@ func buildApplication(
     services: [any Service],
     logger: Logger
 ) -> some ApplicationProtocol {
-    let router = Router()
+    let router = Router(context: AppRequestContext.self)
     router.addMiddleware {
         JSONErrorMiddleware()
     }
@@ -89,6 +115,7 @@ func buildApplication(
             )
         }
     }
+    registerAuthRoutes(router: router, context: context)
 
     var app = Application(
         router: router,

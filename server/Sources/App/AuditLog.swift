@@ -24,6 +24,22 @@ enum AuditActor: Sendable {
     }
 }
 
+/// Builds audit-log `details` values with a real JSON encoder.
+///
+/// Audit details must never be assembled by interpolating values into a
+/// JSON-shaped string: quotes, backslashes and control characters in an
+/// email address or other field could otherwise corrupt the JSON or add
+/// fields that were not intended to be recorded.
+enum AuditDetails {
+    static func json(_ fields: [String: String]) -> String? {
+        guard !fields.isEmpty else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(fields) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
 /// Append-only audit log (docs/spec.md §10). Nothing in the application
 /// updates or deletes rows; the only deletion is the retention job below.
 struct AuditLogRepository: Sendable {

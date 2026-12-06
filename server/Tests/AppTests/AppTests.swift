@@ -17,7 +17,13 @@ final class AppTests: XCTestCase {
             masterKeyPreviousBase64: nil,
             masterKeyPreviousGeneration: nil,
             publicBaseURL: "http://localhost",
-            timeZoneIdentifier: "Asia/Tokyo"
+            timeZoneIdentifier: "Asia/Tokyo",
+            smtpHost: nil,
+            smtpPort: 587,
+            smtpUsername: nil,
+            smtpPassword: nil,
+            smtpFrom: "ota-box@localhost",
+            smtpSecurity: "none"
         )
         let app = try await buildApplication(config: config)
         try await app.test(.router) { client in

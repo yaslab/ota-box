@@ -47,7 +47,93 @@ let allMigrations: [Migration] = [
         )
         """,
         "CREATE INDEX email_outbox_status ON email_outbox (status, next_attempt_at)",
-    ])
+    ]),
+    // Step 3 (authentication): users and everything tied to them.
+    // The apps table is created here too, ahead of the step 4 endpoints,
+    // because api_tokens references it.
+    // compatibleDownTo is 1: this migration only adds tables, so the
+    // version 1 application (which never touches them) still runs on a
+    // database that has this migration applied.
+    Migration(version: 2, compatibleDownTo: 1, statements: [
+        """
+        CREATE TABLE apps (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            platform TEXT NOT NULL CHECK (platform IN ('ios', 'android', 'desktop')),
+            bundle_id TEXT,
+            icon_path TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            email TEXT COLLATE NOCASE NOT NULL UNIQUE,
+            password_hash TEXT,
+            totp_secret BLOB,
+            totp_last_used_step INTEGER,
+            role TEXT NOT NULL CHECK (role IN ('admin', 'tester')),
+            status TEXT NOT NULL CHECK (status IN ('invited', 'active', 'disabled')),
+            created_at TEXT NOT NULL,
+            password_changed_at TEXT
+        )
+        """,
+        """
+        CREATE TABLE recovery_codes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            code_hash TEXT NOT NULL,
+            used_at TEXT,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX recovery_codes_user ON recovery_codes (user_id)",
+        """
+        CREATE TABLE sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            session_id_hash TEXT NOT NULL UNIQUE,
+            csrf_token TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            last_accessed_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            ip_address TEXT,
+            user_agent TEXT,
+            totp_verified INTEGER NOT NULL DEFAULT 0
+        )
+        """,
+        "CREATE INDEX sessions_user ON sessions (user_id)",
+        """
+        CREATE TABLE one_time_tokens (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            kind TEXT NOT NULL CHECK (kind IN ('activation', 'password_reset', 'totp_reset')),
+            token_hash TEXT NOT NULL UNIQUE,
+            expires_at TEXT NOT NULL,
+            used_at TEXT,
+            failed_attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX one_time_tokens_user ON one_time_tokens (user_id, kind)",
+        """
+        CREATE TABLE api_tokens (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            token_hash TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL CHECK (kind IN ('upload', 'version_check')),
+            app_id INTEGER NOT NULL REFERENCES apps(id),
+            created_by_user_id INTEGER NOT NULL REFERENCES users(id),
+            created_at TEXT NOT NULL,
+            expires_at TEXT,
+            last_used_at TEXT,
+            revoked_at TEXT
+        )
+        """,
+        "CREATE INDEX api_tokens_app ON api_tokens (app_id)",
+    ]),
 ]
 
 extension Database {
