@@ -7,8 +7,9 @@ import SQLiteNIO
 /// The retention policy (docs/spec.md §10): per app, a release is deleted
 /// when it is both outside the newest `keepLatest` and older than
 /// `maxAgeDays`. Protected releases and each app's newest active release
-/// are always excluded. Step 5 adds one more exclusion (releases pinned
-/// by a distribution page) through `extraExcludedReleaseIDs`.
+/// are always excluded, as are releases pinned by a distribution page
+/// that is neither revoked nor expired (docs/spec.md §10).
+/// `extraExcludedReleaseIDs` remains as an additional exclusion hook.
 struct RetentionPolicy: Sendable {
     var keepLatest = 10
     var maxAgeDays = 90
@@ -28,6 +29,22 @@ enum ReleaseMaintenance {
         logger: Logger
     ) async throws -> (deletedIDs: [Int], freedBytes: Int) {
         let cutoff = Timestamp.format(now.addingTimeInterval(-Double(policy.maxAgeDays) * 24 * 3600))
+        // Releases pinned by a distribution page that is still usable
+        // are excluded; revoked and expired pages do not protect their
+        // pinned release (docs/spec.md §10).
+        let pinnedRows = try await db.query(
+            """
+            SELECT pinned_release_id FROM distribution_pages
+            WHERE release_mode = 'pinned'
+              AND status = 'active'
+              AND (expires_at IS NULL OR expires_at > ?)
+              AND pinned_release_id IS NOT NULL
+            """,
+            [.text(Timestamp.format(now))]
+        )
+        let pinnedReleaseIDs = Set(pinnedRows.compactMap {
+            $0.column("pinned_release_id")?.integer.map { Int($0) }
+        })
         var deletedIDs: [Int] = []
         var freedBytes = 0
 
@@ -42,7 +59,8 @@ enum ReleaseMaintenance {
                       release.status == "active" || release.status == "disabled",
                       !release.isProtected,
                       release.id != newestActiveID,
-                      !policy.extraExcludedReleaseIDs.contains(release.id)
+                      !policy.extraExcludedReleaseIDs.contains(release.id),
+                      !pinnedReleaseIDs.contains(release.id)
                 else { continue }
 
                 let artifacts = try await ReleaseRepository(db: db).artifacts(releaseID: release.id)

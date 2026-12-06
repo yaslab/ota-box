@@ -253,6 +253,11 @@ struct TestHTTPResult {
     let status: HTTPResponse.Status
     let data: Data
     let cookies: [String: String]
+    let headers: HTTPFields
+
+    func header(_ name: String) -> String? {
+        HTTPField.Name(name).flatMap { headers[$0] }
+    }
 
     var json: [String: Any] {
         (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
@@ -272,7 +277,8 @@ func testCall<C: TestClientProtocol>(
     contentType: String? = nil,
     cookie: String? = nil,
     csrf: String? = nil,
-    authorization: String? = nil
+    authorization: String? = nil,
+    extraHeaders: HTTPFields = [:]
 ) async throws -> TestHTTPResult {
     var headers: HTTPFields = [:]
     if json != nil {
@@ -290,6 +296,9 @@ func testCall<C: TestClientProtocol>(
     if let authorization {
         headers[.authorization] = authorization
     }
+    for field in extraHeaders {
+        headers.append(field)
+    }
     let bodyData = try json.map { try JSONSerialization.data(withJSONObject: $0) } ?? rawBody
     let body = bodyData.map { ByteBuffer(bytes: $0) }
     return try await client.execute(uri: uri, method: method, headers: headers, body: body) { response in
@@ -302,7 +311,9 @@ func testCall<C: TestClientProtocol>(
                 cookies[String(pair[0])] = String(pair[1])
             }
         }
-        return TestHTTPResult(status: response.status, data: data, cookies: cookies)
+        return TestHTTPResult(
+            status: response.status, data: data, cookies: cookies, headers: response.headers
+        )
     }
 }
 
