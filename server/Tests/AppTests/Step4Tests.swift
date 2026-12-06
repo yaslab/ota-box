@@ -389,6 +389,36 @@ final class Step4MetadataTests: XCTestCase {
         XCTAssertEqual(metadata.label, "Android Test App")
     }
 
+    func testAapt2StderrIsDiscarded() async throws {
+        // A fake aapt2 that emits far more than a pipe buffer of stderr
+        // before its badging output. If stderr were connected to an
+        // undrained pipe, the process would block and hit the timeout.
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("ota-box-aapt2-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let script = directory.appendingPathComponent("aapt2")
+        try Data(
+            """
+            #!/bin/sh
+            head -c 200000 /dev/zero | tr '\\0' x >&2
+            printf "package: name='com.example.androidapp' versionCode='42' versionName='1.2.3'\\n"
+            """.utf8
+        ).write(to: script)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: script.path
+        )
+
+        let badging = try await AAPT2.dumpBadging(
+            fileURL: directory.appendingPathComponent("app.apk"),
+            aapt2Path: script.path,
+            timeout: 5
+        )
+        XCTAssertEqual(badging.packageName, "com.example.androidapp")
+        XCTAssertEqual(badging.versionCode, 42)
+        XCTAssertEqual(badging.versionName, "1.2.3")
+    }
+
     func testIPAExtraction() throws {
         let metadata = try IPAMetadataExtractor.extract(from: Fixtures.ipa())
         XCTAssertEqual(metadata.bundleID, "com.example.testapp")

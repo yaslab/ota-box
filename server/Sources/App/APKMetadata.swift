@@ -213,7 +213,9 @@ enum AAPT2 {
         process.arguments = ["dump", "badging", fileURL.path]
         let stdout = Pipe()
         process.standardOutput = stdout
-        process.standardError = Pipe()
+        // Stderr is not used. Sending it to an undrained pipe could fill
+        // the pipe buffer with warnings and block aapt2 until timeout.
+        process.standardError = FileHandle.nullDevice
         let collected = PipeCollector()
         stdout.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
