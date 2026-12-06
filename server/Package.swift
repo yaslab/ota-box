@@ -61,7 +61,10 @@ let package = Package(
                 // The 512x512 fallback image shown when a release has no
                 // extracted icon (docs/design/api/api.md). Generated for
                 // this repository; no third-party artwork.
-                .copy("Resources/fallback-icon.png")
+                .copy("Resources/fallback-icon.png"),
+                // The Web UI shell (step 6): one static HTML resource
+                // that renders every screen from the JSON APIs.
+                .copy("Resources/web-ui.html")
             ]
         ),
         .testTarget(

@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OTA Box</title><style>
+:root{color-scheme:light;--bg:#f4f6f8;--card:#fff;--ink:#17202a;--muted:#667085;--line:#d9dee6;--blue:#1769d2;--red:#b42318;--green:#087443;--amber:#b54708}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#102a43;color:#fff;padding:14px 20px;display:flex;gap:18px;align-items:center;flex-wrap:wrap}header b{font-size:20px}header nav{display:flex;gap:14px;flex-wrap:wrap}header a{color:#dbeafe;text-decoration:none}header button{background:none;color:#dbeafe;padding:0;font-weight:400}
+main{max-width:1120px;margin:0 auto;padding:24px 18px 48px}.narrow{max-width:560px;margin:0 auto}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin:16px 0;box-shadow:0 1px 3px #10182814}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.muted{color:var(--muted)}.small{font-size:13px}.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.between{justify-content:space-between}
+h1{font-size:28px;margin:8px 0 16px}h2{font-size:20px;margin:4px 0 14px}h3{font-size:16px;margin:18px 0 8px}label{display:block;font-weight:600;margin:14px 0 6px}
+input,select,textarea{width:100%;padding:10px 12px;border:1px solid #b8c0cc;border-radius:8px;background:#fff;color:var(--ink);font:inherit}textarea{min-height:96px}input[type=checkbox]{width:auto}
+button,.button{display:inline-block;border:0;border-radius:8px;background:var(--blue);color:#fff;padding:10px 16px;font-weight:700;text-decoration:none;cursor:pointer;font:inherit}button.secondary,.button.secondary{background:#e8eef6;color:#17365d}button.danger{background:var(--red)}button.small{padding:6px 10px;font-size:13px}button:disabled{opacity:.55;cursor:default}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-size:13px}.scroll{overflow-x:auto}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#e8eef6;color:#17365d;font-size:12px;font-weight:700}.ok{color:var(--green)}.warn{color:var(--amber)}.error{color:var(--red)}
+img.icon{width:72px;height:72px;border-radius:16px;object-fit:cover}img.icon.small{width:52px;height:52px;border-radius:12px}
+code{word-break:break-all;background:#eef2f6;padding:2px 5px;border-radius:5px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.notice{border-left:4px solid var(--blue);background:#eff6ff;padding:12px 14px;border-radius:8px;margin:14px 0}.danger-box{border-left-color:var(--red);background:#fef3f2}.warn-box{border-left-color:var(--amber);background:#fffaeb}
+.drop{border:2px dashed #98a2b3;border-radius:12px;padding:22px;text-align:center;background:#f9fafb}.drop.over{border-color:var(--blue);background:#eff6ff}
+canvas.qr{background:#fff;border:1px solid var(--line);max-width:100%;height:auto}
+@media(max-width:640px){main{padding:16px 12px 36px}table{font-size:14px}th,td{padding:8px 5px}}
+</style></head>
+<body><header><b>OTA Box</b><nav id="nav"></nav></header><main id="main"><p class="muted">読み込み中…</p></main>
+<script>
+"use strict";
+const main=document.getElementById("main"), nav=document.getElementById("nav");
+let csrfToken=null, currentUser=null;
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const val=id=>document.getElementById(id)?.value??"";
+const fmtDate=v=>v?new Date(v).toLocaleString("ja-JP"):"";
+const platformName=p=>({ios:"iOS",android:"Android",desktop:"Desktop"}[p]||p||"");
+function safeNext(){const n=new URLSearchParams(location.search).get("next");return n&&n.startsWith("/")&&!n.startsWith("//")?n:"/";}
+function loginRedirect(){location.href="/login?next="+encodeURIComponent(location.pathname+location.search);}
+async function api(path,options={}){
+  const headers={...(options.headers||{})};
+  let body=options.body;
+  if(body!==undefined&&!(body instanceof FormData)&&typeof body!=="string"){headers["Content-Type"]="application/json";body=JSON.stringify(body);}
+  if(options.method&&options.method!=="GET"&&csrfToken)headers["X-CSRF-Token"]=csrfToken;
+  const res=await fetch(path,{...options,headers,body,credentials:"same-origin"});
+  const text=await res.text();let data=null;try{data=text?JSON.parse(text):null;}catch(e){data=text;}
+  if(!res.ok){const err=new Error(data?.error?.message||("エラーが発生しました（"+res.status+"）"));err.status=res.status;err.data=data;throw err;}
+  return data;
+}
+function showError(e){const el=document.getElementById("error");if(el){el.textContent=e.message;el.hidden=false;}else{main.insertAdjacentHTML("afterbegin",'<p class="notice danger-box error">'+esc(e.message)+"</p>");}}
+function errorBox(){return '<p id="error" class="notice danger-box error" hidden></p>';}
+async function loadAccount(){
+  try{const a=await api("/account");currentUser=a;csrfToken=a.csrf_token;
+    nav.innerHTML='<a href="/">ホーム</a>'+(a.role==="admin"?'<a href="/admin">管理</a>':"")+'<a href="/account/settings">アカウント</a><button type="button" onclick="logout()">ログアウト</button><span class="small">'+esc(a.name)+"</span>";
+    return a;
+  }catch(e){currentUser=null;csrfToken=null;nav.innerHTML='<a href="/login">ログイン</a>';return null;}
+}
+async function logout(){try{await api("/auth/logout",{method:"POST",body:{}});}catch(e){}location.href="/login";}
+async function requireLogin(){const a=await loadAccount();if(!a){loginRedirect();throw new Error("ログインが必要です");}return a;}
+async function requireAdmin(){const a=await requireLogin();if(a.role!=="admin"){main.innerHTML='<div class="narrow"><h1>管理</h1><p class="notice danger-box">管理者権限が必要です。</p></div>';throw new Error("管理者権限が必要です");}return a;}
+function adminNav(active){
+  const items=[["apps","アプリ・リリース"],["pages","配布ページ"],["users","ユーザー"],["tokens","APIトークン"],["devices","端末"],["audit-logs","監査ログ"],["failed-mail","送信失敗メール"],["profile-expiry","プロファイル期限"]];
+  return '<div class="actions">'+items.map(([id,label])=>'<a class="button '+(id===active?"":"secondary")+'" href="/admin/'+id+'">'+label+"</a>").join("")+"</div>";
+}
+function recoveryCodesHTML(codes){return '<section class="card"><h2>リカバリーコード</h2><p class="notice warn-box">この画面で一度だけ表示します。安全な場所に保管してください。</p><div class="grid">'+codes.map(c=>"<code>"+esc(c)+"</code>").join("")+'</div><p><a class="button" href="/login">ログインへ</a></p></section>';}
+
+// QR code generation (byte mode, error-correction level M, versions
+// 1-10), implemented here so page tokens and TOTP secrets are never
+// sent to an external QR service.
+const QR_TABLE=[null,
+ {ec:10,blocks:[[1,16]]},{ec:16,blocks:[[1,28]]},{ec:26,blocks:[[1,44]]},
+ {ec:18,blocks:[[2,32]]},{ec:24,blocks:[[2,43]]},{ec:16,blocks:[[4,27]]},
+ {ec:18,blocks:[[4,31]]},{ec:22,blocks:[[2,38],[2,39]]},
+ {ec:22,blocks:[[3,36],[2,37]]},{ec:26,blocks:[[4,43],[1,44]]}];
+const QR_ALIGN=[[],[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50]];
+const QR_REMAINDER=[0,0,7,7,7,7,7,0,0,0,0];
+const GF_EXP=new Array(512),GF_LOG=new Array(256);
+{let x=1;for(let i=0;i<255;i++){GF_EXP[i]=x;GF_LOG[x]=i;x<<=1;if(x&0x100)x^=0x11d;}for(let i=255;i<512;i++)GF_EXP[i]=GF_EXP[i-255];}
+const gfMul=(a,b)=>a&&b?GF_EXP[GF_LOG[a]+GF_LOG[b]]:0;
+function qrEcc(data,degree){
+  let poly=[1];
+  for(let i=0;i<degree;i++){const next=new Array(poly.length+1).fill(0);
+    for(let j=0;j<poly.length;j++){next[j]^=poly[j];next[j+1]^=gfMul(poly[j],GF_EXP[i]);}poly=next;}
+  const gen=poly.slice(1),rem=new Array(degree).fill(0);
+  for(const b of data){const factor=b^rem.shift();rem.push(0);
+    for(let i=0;i<degree;i++)rem[i]^=gfMul(gen[i],factor);}
+  return rem;
+}
+function qrCodewords(bytes,version){
+  const spec=QR_TABLE[version];
+  const capacity=spec.blocks.reduce((sum,[count,size])=>sum+count*size,0);
+  const bits=[];const push=(value,length)=>{for(let i=length-1;i>=0;i--)bits.push((value>>>i)&1);};
+  push(0b0100,4);push(bytes.length,version<10?8:16);
+  for(const b of bytes)push(b,8);
+  if(bits.length>capacity*8)return null;
+  push(0,Math.min(4,capacity*8-bits.length));
+  while(bits.length%8)bits.push(0);
+  const data=[];for(let i=0;i<bits.length;i+=8){let b=0;for(let j=0;j<8;j++)b=(b<<1)|bits[i+j];data.push(b);}
+  for(let pad=0xec;data.length<capacity;pad^=0xec^0x11)data.push(pad);
+  const blocks=[];let offset=0;
+  for(const [count,size] of spec.blocks)for(let i=0;i<count;i++){const block=data.slice(offset,offset+size);offset+=size;blocks.push({data:block,ecc:qrEcc(block,spec.ec)});}
+  const out=[];const maxData=Math.max(...blocks.map(b=>b.data.length));
+  for(let i=0;i<maxData;i++)for(const b of blocks)if(i<b.data.length)out.push(b.data[i]);
+  for(let i=0;i<spec.ec;i++)for(const b of blocks)out.push(b.ecc[i]);
+  return out;
+}
+function qrMatrix(text){
+  const bytes=[...new TextEncoder().encode(text)];
+  let version=0,codewords=null;
+  for(let v=1;v<=10;v++){codewords=qrCodewords(bytes,v);if(codewords){version=v;break;}}
+  if(!version)return null;
+  const size=17+4*version;
+  const modules=Array.from({length:size},()=>new Array(size).fill(false));
+  const isFunction=Array.from({length:size},()=>new Array(size).fill(false));
+  const setF=(x,y,dark)=>{if(x>=0&&x<size&&y>=0&&y<size){modules[y][x]=!!dark;isFunction[y][x]=true;}};
+  for(let i=0;i<size;i++){setF(6,i,i%2===0);setF(i,6,i%2===0);}
+  const finder=(cx,cy)=>{for(let dy=-4;dy<=3;dy++)for(let dx=-4;dx<=3;dx++){
+    const dist=Math.max(Math.abs(dx),Math.abs(dy));
+    setF(cx+dx,cy+dy,dist!==2&&dist!==4);}};
+  finder(3,3);finder(size-4,3);finder(3,size-4);
+  const centers=QR_ALIGN[version];
+  for(const cy of centers)for(const cx of centers){
+    if((cx===centers[0]&&cy===centers[0])||(cx===centers[0]&&cy===centers[centers.length-1])||(cx===centers[centers.length-1]&&cy===centers[0]))continue;
+    for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)setF(cx+dx,cy+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1);
+  }
+  const formatBits=mask=>{const data=mask;let rem=data;
+    for(let i=0;i<10;i++)rem=(rem<<1)^(((rem>>>9)&1)*0x537);
+    return ((data<<10)|rem)^0x5412;};
+  const drawFormat=mask=>{const bits=formatBits(mask);const bit=i=>((bits>>>i)&1)!==0;
+    for(let i=0;i<=5;i++)setF(8,i,bit(i));
+    setF(8,7,bit(6));setF(8,8,bit(7));setF(7,8,bit(8));
+    for(let i=9;i<15;i++)setF(14-i,8,bit(i));
+    for(let i=0;i<8;i++)setF(size-1-i,8,bit(i));
+    for(let i=8;i<15;i++)setF(8,size-15+i,bit(i));
+    setF(8,size-8,true);};
+  drawFormat(0);
+  if(version>=7){let rem=version;
+    for(let i=0;i<12;i++)rem=(rem<<1)^(((rem>>>11)&1)*0x1f25);
+    const bits=(version<<12)|rem;
+    for(let i=0;i<18;i++){const dark=((bits>>>i)&1)!==0;
+      setF(size-11+(i%3),Math.floor(i/3),dark);
+      setF(Math.floor(i/3),size-11+(i%3),dark);}}
+  const dataBits=[];for(const b of codewords)for(let i=7;i>=0;i--)dataBits.push(((b>>>i)&1)!==0);
+  for(let i=0;i<QR_REMAINDER[version];i++)dataBits.push(false);
+  let bitIndex=0;
+  for(let right=size-1;right>=1;right-=2){
+    if(right===6)right=5;
+    for(let vert=0;vert<size;vert++){
+      for(let j=0;j<2;j++){
+        const x=right-j;
+        const upward=((right+1)&2)===0;
+        const y=upward?size-1-vert:vert;
+        if(!isFunction[y][x]&&bitIndex<dataBits.length)modules[y][x]=dataBits[bitIndex++];
+      }
+    }
+  }
+  const maskBit=(mask,x,y)=>{switch(mask){
+    case 0:return (x+y)%2===0;case 1:return y%2===0;case 2:return x%3===0;
+    case 3:return (x+y)%3===0;case 4:return (Math.floor(y/2)+Math.floor(x/3))%2===0;
+    case 5:return (x*y)%2+(x*y)%3===0;case 6:return ((x*y)%2+(x*y)%3)%2===0;
+    default:return ((x+y)%2+(x*y)%3)%2===0;}};
+  const penalty=m=>{
+    let score=0;
+    const lines=[...m,...m[0].map((_,x)=>m.map(row=>row[x]))];
+    for(const line of lines){let runColor=line[0],run=1;
+      for(let i=1;i<=line.length;i++){
+        if(i<line.length&&line[i]===runColor)run++;
+        else{if(run>=5)score+=3+(run-5);if(i<line.length){runColor=line[i];run=1;}}}
+      const s=line.map(v=>v?"1":"0").join("");
+      for(const pattern of ["10111010000","00001011101"]){
+        let at=s.indexOf(pattern);while(at>=0){score+=40;at=s.indexOf(pattern,at+1);}}}
+    for(let y=0;y<size-1;y++)for(let x=0;x<size-1;x++)
+      if(m[y][x]===m[y][x+1]&&m[y][x]===m[y+1][x]&&m[y][x]===m[y+1][x+1])score+=3;
+    const dark=m.flat().filter(Boolean).length,total=size*size;
+    score+=Math.floor(Math.abs(dark*100/total-50)/5)*10;
+    return score;
+  };
+  let best=null,bestScore=Infinity;
+  for(let mask=0;mask<8;mask++){
+    const candidate=modules.map(row=>[...row]);
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++)
+      if(!isFunction[y][x]&&maskBit(mask,x,y))candidate[y][x]=!candidate[y][x];
+    // Draw this mask's format bits into the candidate.
+    const saved=modules.map(row=>[...row]);
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++)modules[y][x]=candidate[y][x];
+    drawFormat(mask);
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++)candidate[y][x]=modules[y][x];
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++)modules[y][x]=saved[y][x];
+    const score=penalty(candidate);
+    if(score<bestScore){bestScore=score;best=candidate;}
+  }
+  return best;
+}
+function drawQR(canvas,text){
+  const matrix=qrMatrix(text);
+  if(!matrix){canvas.replaceWith(document.createTextNode("QRコードを生成できませんでした"));return;}
+  const scale=6,border=4,size=matrix.length;
+  canvas.width=canvas.height=(size+border*2)*scale;
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="#000";
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++)
+    if(matrix[y][x])ctx.fillRect((x+border)*scale,(y+border)*scale,scale,scale);
+}
+function qrHTML(id){return '<canvas class="qr" id="'+id+'" width="240" height="240"></canvas>';}
+
+// MARK: - Home / auth / account
+
+async function screenHome(){
+  await requireLogin();
+  const data=await api("/api/home");csrfToken=data.csrf_token;currentUser=data.user;
+  const cards=data.pages.map(item=>{
+    const release=item.release;
+    const version=release?esc(release.version)+" ("+esc(release.build_number)+")":"配布中のリリースはありません";
+    return '<section class="card"><div class="row"><img class="icon small" src="'+esc(item.icon_url)+'" alt="">'+
+      '<div><h2>'+esc(item.app.name)+'</h2><div class="muted">'+esc(item.page.name)+" · "+esc(platformName(item.app.platform))+" · "+version+"</div></div></div>"+
+      '<p><span class="badge">'+(item.page.release_mode==="pinned"?"特定リビジョン固定":"最新固定")+"</span></p>"+
+      '<a class="button" href="'+esc(item.distribution_url)+'">開く</a></section>';
+  }).join("");
+  main.innerHTML="<h1>配布ページ</h1>"+(cards?'<div class="grid">'+cards+"</div>":'<section class="card"><p>閲覧できる配布ページはありません。</p></section>')+
+    '<section class="card"><h2>端末登録</h2><p class="muted">iOS の Ad Hoc 配布では、端末がプロファイルに含まれている必要があります。</p><a class="button secondary" href="/device-registration">端末登録の案内</a></section>';
+}
+
+function screenLogin(){
+  loadAccount();
+  main.innerHTML='<div class="narrow"><h1>ログイン</h1><section class="card">'+errorBox()+
+    '<form onsubmit="return submitLogin(event)"><label>メールアドレス<input id="email" type="email" autocomplete="username" required></label>'+
+    '<label>パスワード<input id="password" type="password" autocomplete="current-password" required></label>'+
+    '<p><button>次へ</button></p></form><p><a href="/password-reset">パスワードを忘れた場合</a></p></section></div>';
+}
+async function submitLogin(event){event.preventDefault();
+  try{await api("/auth/login",{method:"POST",body:{email:val("email"),password:val("password")}});
+    location.href="/totp?next="+encodeURIComponent(safeNext());
+  }catch(e){showError(e);}return false;}
+
+function screenTOTP(){
+  loadAccount();
+  main.innerHTML='<div class="narrow"><h1>認証コード</h1><section class="card">'+errorBox()+
+    '<p>認証アプリの6桁コード、またはリカバリーコードを入力してください。</p>'+
+    '<form onsubmit="return submitTOTP(event)"><label>コード<input id="code" inputmode="numeric" autocomplete="one-time-code" required></label>'+
+    '<p><button>ログイン</button></p></form></section></div>';
+}
+async function submitTOTP(event){event.preventDefault();
+  try{const data=await api("/auth/totp",{method:"POST",body:{code:val("code")}});csrfToken=data.csrf_token;location.href=safeNext();}
+  catch(e){showError(e);}return false;}
+
+function screenPasswordResetRequest(){
+  loadAccount();
+  main.innerHTML='<div class="narrow"><h1>パスワード再設定</h1><section class="card">'+errorBox()+
+    '<p>登録メールアドレスへ再設定リンクを送ります。</p><form onsubmit="return submitPasswordResetRequest(event)">'+
+    '<label>メールアドレス<input id="email" type="email" autocomplete="username" required></label>'+
+    '<p><button>リンクを送る</button></p></form></section></div>';
+}
+async function submitPasswordResetRequest(event){event.preventDefault();
+  try{await api("/auth/password-reset",{method:"POST",body:{email:val("email")}});
+    main.innerHTML='<div class="narrow"><h1>パスワード再設定</h1><section class="card"><p>メールを送信しました。リンクから新しいパスワードを設定してください。</p></section></div>';
+  }catch(e){showError(e);}return false;}
+
+function screenPasswordReset(token){
+  loadAccount();
+  main.innerHTML='<div class="narrow"><h1>パスワード再設定</h1><section class="card">'+errorBox()+
+    '<form onsubmit="return submitPasswordReset(event,\''+esc(token)+'\')">'+
+    '<label>新しいパスワード<input id="password" type="password" autocomplete="new-password" required></label>'+
+    '<label>TOTP コード（またはリカバリーコード）<input id="code" inputmode="numeric" autocomplete="one-time-code" required></label>'+
+    '<p><button>設定する</button></p></form></section></div>';
+}
+async function submitPasswordReset(event,token){event.preventDefault();
+  try{await api("/auth/password-reset/"+encodeURIComponent(token),{method:"POST",body:{password:val("password"),code:val("code")}});
+    main.innerHTML='<div class="narrow"><h1>パスワード再設定</h1><section class="card"><p>パスワードを設定しました。</p><p><a class="button" href="/login">ログインへ</a></p></section></div>';
+  }catch(e){showError(e);}return false;}
+
+function setupStepHTML(kind,token,otpauthURL){
+  const secret=new URL(otpauthURL).searchParams.get("secret")||"";
+  return '<section class="card"><h2>TOTP登録</h2>'+errorBox()+
+    '<p>認証アプリで QRコードを読み取るか、シークレットを入力してください。</p>'+qrHTML("setup-qr")+
+    '<p>シークレット: <code>'+esc(secret)+'</code></p>'+
+    '<form onsubmit="return submitSetupConfirm(event,\''+kind+'\',\''+esc(token)+'\')">'+
+    '<label>確認コード<input id="code" inputmode="numeric" autocomplete="one-time-code" required></label>'+
+    '<p><button>登録する</button></p></form></section>';
+}
+function screenActivation(token){
+  loadAccount();
+  main.innerHTML='<div class="narrow"><h1>アカウントの有効化</h1><section class="card"><h2>1. パスワード設定</h2>'+errorBox()+
+    '<form onsubmit="return submitActivation(event,\''+esc(token)+'\')">'+
+    '<label>パスワード<input id="password" type="password" autocomplete="new-password" required></label>'+
+    '<p><button>次へ</button></p></form></section><div id="setup"></div></div>';
+}
+async function submitActivation(event,token){event.preventDefault();
+  try{const data=await api("/auth/activate/"+encodeURIComponent(token),{method:"POST",body:{password:val("password")}});
+    document.getElementById("setup").innerHTML=setupStepHTML("activate",token,data.otpauth_url);
+    drawQR(document.getElementById("setup-qr"),data.otpauth_url);
+  }catch(e){showError(e);}return false;}
+
+function screenTOTPReset(token){
+  loadAccount();
+  main.innerHTML='<div class="narrow"><h1>TOTPの再登録</h1><section class="card">'+errorBox()+
+    '<form onsubmit="return submitTOTPReset(event,\''+esc(token)+'\')">'+
+    '<label>現在のパスワード<input id="password" type="password" autocomplete="current-password" required></label>'+
+    '<p><button>次へ</button></p></form></section><div id="setup"></div></div>';
+}
+async function submitTOTPReset(event,token){event.preventDefault();
+  try{const data=await api("/auth/totp-reset/"+encodeURIComponent(token),{method:"POST",body:{password:val("password")}});
+    document.getElementById("setup").innerHTML=setupStepHTML("totp-reset",token,data.otpauth_url);
+    drawQR(document.getElementById("setup-qr"),data.otpauth_url);
+  }catch(e){showError(e);}return false;}
+
+async function submitSetupConfirm(event,kind,token){event.preventDefault();
+  try{const data=await api("/auth/"+kind+"/"+encodeURIComponent(token)+"/confirm",{method:"POST",body:{code:val("code")}});
+    main.innerHTML='<div class="narrow"><h1>登録完了</h1>'+recoveryCodesHTML(data.recovery_codes)+"</div>";
+  }catch(e){showError(e);}return false;}
+
+async function screenAccount(){
+  const account=await requireLogin();
+  const sessions=await api("/account/sessions");
+  const rows=sessions.map(s=>"<tr><td>"+esc(fmtDate(s.created_at))+"</td><td>"+esc(fmtDate(s.last_accessed_at))+"</td><td>"+esc(s.ip_address||"")+"</td><td>"+esc(s.user_agent||"")+"</td><td>"+(s.current?'<span class="badge">現在</span>':'<button class="small danger" onclick="revokeSession('+s.id+')">ログアウト</button>')+"</td></tr>").join("");
+  main.innerHTML="<h1>アカウント</h1>"+errorBox()+
+    '<section class="card"><p>'+esc(account.name)+"（"+esc(account.email)+"） · "+esc(account.role)+"</p></section>"+
+    '<section class="card"><h2>パスワード変更</h2><form onsubmit="return submitPasswordChange(event)">'+
+    '<label>現在のパスワード<input id="current-password" type="password" autocomplete="current-password" required></label>'+
+    '<label>新しいパスワード<input id="new-password" type="password" autocomplete="new-password" required></label>'+
+    '<label>TOTP コード<input id="password-code" inputmode="numeric" autocomplete="one-time-code" required></label>'+
+    '<p><button>変更する</button></p></form></section>'+
+    '<section class="card"><h2>リカバリーコード</h2><form onsubmit="return submitRecoveryCodes(event)">'+
+    '<label>TOTP コード<input id="recovery-code" inputmode="numeric" autocomplete="one-time-code" required></label>'+
+    '<p><button>再発行する</button></p></form><div id="recovery-result"></div></section>'+
+    '<section class="card"><h2>ログイン中のセッション</h2><div class="scroll"><table><tr><th>開始</th><th>最終アクセス</th><th>IP</th><th>端末・ブラウザ</th><th></th></tr>'+rows+"</table></div>"+
+    '<p><button class="secondary" onclick="revokeOtherSessions()">他のすべてのセッションをログアウト</button></p></section>';
+}
+async function submitPasswordChange(event){event.preventDefault();
+  try{await api("/account/password",{method:"POST",body:{current_password:val("current-password"),new_password:val("new-password"),code:val("password-code")}});
+    await loadAccount();alert("パスワードを変更しました");screenAccount();
+  }catch(e){showError(e);}return false;}
+async function submitRecoveryCodes(event){event.preventDefault();
+  try{const data=await api("/account/recovery-codes",{method:"POST",body:{code:val("recovery-code")}});
+    document.getElementById("recovery-result").innerHTML=recoveryCodesHTML(data.recovery_codes);
+  }catch(e){showError(e);}return false;}
+async function revokeSession(id){try{await api("/account/sessions/"+id,{method:"DELETE"});screenAccount();}catch(e){showError(e);}}
+async function revokeOtherSessions(){try{await api("/account/sessions/revoke-others",{method:"POST",body:{}});screenAccount();}catch(e){showError(e);}}
+
+async function screenDeviceRegistration(){
+  await loadAccount();
+  main.innerHTML='<div class="narrow"><h1>端末登録</h1><section class="card">'+
+    '<p>iOS の Ad Hoc 配布では、インストールする端末の UDID がプロファイルに含まれている必要があります。</p>'+
+    '<p>現在は管理者が端末を登録します。UDID と利用者名を管理者へ伝えてください。登録後に新しいビルドが配布されると、配布ページで対応状況を確認できます。</p>'+
+    '<a class="button secondary" href="/">ホームへ戻る</a></section></div>';
+}
+
+// MARK: - Distribution page
+
+function artifactButtons(app,release){
+  if(!release||!release.download_available)return "";
+  return release.artifacts.map(a=>{
+    if(app.platform==="ios"&&a.install_url)
+      return '<a class="button" href="'+esc(a.install_url)+'">インストール</a>';
+    if(a.download_url)
+      return '<a class="button" href="'+esc(a.download_url)+'">'+esc(a.file_name)+" をダウンロード</a>";
+    return "";
+  }).join(" ");
+}
+function compatibilityHTML(app,data){
+  if(app.platform!=="ios")return "";
+  const c=data.device_compatibility;
+  let body="";
+  if(c.status==="unlimited")body='<p class="ok"><strong>このビルドは端末を限定しません。</strong></p>';
+  else if(c.status==="no_devices")body='<p class="warn"><strong>登録済みの端末がありません。</strong></p><p><a href="/device-registration">端末登録の案内</a></p>';
+  else if(c.status==="included"||c.status==="not_included"){
+    body="<div class=\"scroll\"><table><tr><th>端末</th><th>OS</th><th>対応状況</th></tr>"+
+      c.devices.map(d=>"<tr><td>"+esc(d.product||"端末")+"</td><td>"+esc(d.os_version||"")+"</td><td>"+(d.included?'<span class="ok">この端末にインストールできます</span>':'<span class="warn">このビルドには含まれていません。管理者に再ビルドを依頼してください</span>')+"</td></tr>").join("")+"</table></div>";
+  }
+  return body?'<section class="card"><h2>端末の対応状況</h2>'+body+"</section>":"";
+}
+function platformGuidance(app){
+  const ua=navigator.userAgent;
+  const isIOS=/iPhone|iPad|iPod/.test(ua), isAndroid=/Android/.test(ua);
+  let messages=[];
+  if(app.platform==="ios"){
+    messages.push("iOS では Safari で開いてください。");
+    messages.push("インストールできない場合は端末登録が必要です。");
+    if(!isIOS)messages.push("このビルドは iOS 用です。iPhone / iPad で開いてください。");
+  }else if(app.platform==="android"){
+    if(!isAndroid)messages.push("このビルドは Android 用です。Android 端末で開いてください。");
+  }else if(app.platform==="desktop"){
+    messages.push("お使いの OS 向けのファイルをダウンロードしてください。");
+  }
+  return '<p class="notice">'+messages.map(esc).join("<br>")+'<br><a href="/device-registration">端末登録の案内</a></p>';
+}
+async function screenDistribution(apiPath){
+  await loadAccount();
+  let data;
+  try{data=await api(apiPath);}
+  catch(e){
+    if(e.status===401){loginRedirect();return;}
+    main.innerHTML='<div class="narrow"><h1>配布ページ</h1><p class="notice danger-box">'+esc(e.message)+'</p><p><a class="button secondary" href="/">ホームへ戻る</a></p></div>';
+    return;
+  }
+  const app=data.app,release=data.release;
+  const version=release?esc(release.version)+"（"+esc(release.build_number)+"） · "+esc(fmtDate(release.created_at))+" 更新":"配布中のリリースはありません";
+  const history=data.history.map(r=>"<tr><td>"+esc(r.version)+" ("+esc(r.build_number)+")</td><td>"+esc(fmtDate(r.created_at))+"</td><td>"+
+    (release&&r.id===release.id?'<span class="badge">表示中</span>':artifactButtons(app,r))+"</td></tr>").join("");
+  main.innerHTML='<section class="card"><div class="row"><img class="icon" src="'+esc(data.icon_url)+'" alt="">'+
+    "<div><h1>"+esc(app.name)+'</h1><div class="muted">'+esc(data.page.name)+" · "+esc(platformName(app.platform))+" · "+version+"</div></div></div>"+
+    (release?.release_notes?'<p style="white-space:pre-wrap">'+esc(release.release_notes)+"</p>":"")+
+    (release&&!release.download_available?'<p class="notice warn-box">このリリースは現在配布されていません。</p>':"")+
+    '<p class="actions">'+artifactButtons(app,release)+"</p>"+platformGuidance(app)+"</section>"+
+    compatibilityHTML(app,data)+
+    '<section class="card"><h2>QRコード</h2>'+qrHTML("page-qr")+'<p class="muted">スマートフォンで読み取って開けます。</p></section>'+
+    '<section class="card"><h2>バージョン履歴</h2><div class="scroll"><table><tr><th>バージョン</th><th>更新日時</th><th></th></tr>'+history+"</table></div></section>";
+  drawQR(document.getElementById("page-qr"),location.href);
+}
+
+
+// MARK: - Admin screens
+
+function screenAdminHome(){
+  main.innerHTML="<h1>管理</h1>"+adminNav("")+
+    '<section class="card"><p>アプリ、配布ページ、ユーザー、端末などを管理します。</p></section>';
+}
+
+let adminApps=[], adminSelectedAppID=null, uploadFiles=[];
+async function screenAdminApps(){
+  await requireAdmin();
+  adminApps=await api("/api/apps");
+  if(!adminSelectedAppID&&adminApps.length)adminSelectedAppID=adminApps[0].id;
+  const app=adminApps.find(a=>a.id===adminSelectedAppID);
+  let releases=[];
+  if(app)releases=await api("/api/apps/"+app.id+"/releases");
+  const appOptions=adminApps.map(a=>'<option value="'+a.id+'"'+(a.id===adminSelectedAppID?" selected":"")+">"+esc(a.name)+"（"+esc(platformName(a.platform))+"）</option>").join("");
+  const releaseRows=releases.map(r=>"<tr><td>"+esc(r.version)+" ("+esc(r.build_number)+")</td><td>"+esc(r.status)+"</td><td>"+esc(fmtDate(r.created_at))+"</td>"+
+    '<td><textarea id="notes-'+r.id+'" rows="2">'+esc(r.release_notes||"")+"</textarea></td>"+
+    '<td><label class="small"><input type="checkbox" id="protected-'+r.id+'"'+(r.is_protected?" checked":"")+"> 保護</label>"+
+    '<div class="actions"><button class="small" onclick="saveRelease('+r.id+')">保存</button>'+
+    (r.status==="active"?'<button class="small secondary" onclick="setReleaseStatus('+r.id+',\'disabled\')">無効化</button>':"")+
+    (r.status==="disabled"?'<button class="small secondary" onclick="setReleaseStatus('+r.id+',\'active\')">有効化</button>':"")+
+    "</div></td></tr>").join("");
+  main.innerHTML="<h1>アプリ・リリース</h1>"+adminNav("apps")+errorBox()+
+    '<section class="card"><h2>アプリ登録</h2><form onsubmit="return createApp(event)"><div class="grid">'+
+    '<label>名前<input id="app-name" required></label>'+
+    '<label>プラットフォーム<select id="app-platform"><option value="ios">iOS</option><option value="android">Android</option><option value="desktop">Desktop</option></select></label>'+
+    '<label>bundle_id / パッケージ名<input id="app-bundle"></label></div><p><button>登録する</button></p></form></section>'+
+    '<section class="card"><h2>アップロード</h2>'+
+    (adminApps.length?'<label>アプリ<select id="upload-app" onchange="selectAdminApp(this.value)">'+appOptions+"</select></label>":"<p>アプリがありません。</p>")+
+    (app?'<div class="drop" id="drop-zone">ここにファイルをドラッグ＆ドロップ<br><input id="upload-files" type="file" multiple onchange="setUploadFiles(this.files)"></div>'+
+      '<div id="upload-file-list"></div>'+
+      (app.platform==="desktop"?'<div class="grid"><label>バージョン<input id="upload-version" required></label><label>ビルド番号<input id="upload-build" required></label></div>':"")+
+      '<label>リリースノート<textarea id="upload-notes"></textarea></label>'+
+      '<p><button onclick="submitUpload()">アップロード</button></p>':"")+
+    "</section>"+
+    '<section class="card"><h2>リリース</h2><div class="scroll"><table><tr><th>バージョン</th><th>状態</th><th>作成日時</th><th>リリースノート</th><th></th></tr>'+releaseRows+"</table></div></section>";
+  const drop=document.getElementById("drop-zone");
+  if(drop){
+    drop.addEventListener("dragover",e=>{e.preventDefault();drop.classList.add("over");});
+    drop.addEventListener("dragleave",()=>drop.classList.remove("over"));
+    drop.addEventListener("drop",e=>{e.preventDefault();drop.classList.remove("over");setUploadFiles(e.dataTransfer.files);});
+  }
+  renderUploadFiles();
+}
+async function createApp(event){event.preventDefault();
+  try{const app=await api("/api/apps",{method:"POST",body:{name:val("app-name"),platform:val("app-platform"),bundle_id:val("app-bundle")||null}});
+    adminSelectedAppID=app.id;screenAdminApps();
+  }catch(e){showError(e);}return false;}
+function selectAdminApp(id){adminSelectedAppID=Number(id);uploadFiles=[];screenAdminApps();}
+function setUploadFiles(files){uploadFiles=[...files];renderUploadFiles();}
+function partNameOptions(app){
+  if(app.platform==="ios")return [["file","file（IPA）"]];
+  if(app.platform==="android")return [["file","file（universal APK）"],["file_arm64-v8a","file_arm64-v8a"],["file_armeabi-v7a","file_armeabi-v7a"],["file_x86_64","file_x86_64"],["file_x86","file_x86"]];
+  return [["file_macos","file_macos"],["file_windows","file_windows"],["file_linux","file_linux"]];
+}
+function renderUploadFiles(){
+  const el=document.getElementById("upload-file-list");if(!el)return;
+  const app=adminApps.find(a=>a.id===adminSelectedAppID);if(!app)return;
+  const options=partNameOptions(app);
+  el.innerHTML=uploadFiles.map((f,i)=>'<div class="row"><span>'+esc(f.name)+'</span><select id="part-'+i+'">'+
+    options.map(([v,label])=>'<option value="'+v+'">'+label+"</option>").join("")+"</select></div>").join("");
+}
+async function submitUpload(){
+  try{
+    if(!uploadFiles.length)throw new Error("ファイルを選んでください");
+    const form=new FormData();
+    uploadFiles.forEach((f,i)=>form.append(val("part-"+i)||"file",f,f.name));
+    if(document.getElementById("upload-version"))form.append("version",val("upload-version"));
+    if(document.getElementById("upload-build"))form.append("build_number",val("upload-build"));
+    if(val("upload-notes"))form.append("release_notes",val("upload-notes"));
+    await api("/api/apps/"+adminSelectedAppID+"/releases",{method:"POST",body:form});
+    uploadFiles=[];screenAdminApps();
+  }catch(e){showError(e);}
+}
+async function saveRelease(id){
+  try{await api("/api/releases/"+id,{method:"PATCH",body:{release_notes:val("notes-"+id)||null,is_protected:document.getElementById("protected-"+id).checked}});
+    screenAdminApps();
+  }catch(e){showError(e);}
+}
+async function setReleaseStatus(id,status){
+  try{await api("/api/releases/"+id,{method:"PATCH",body:{status}});screenAdminApps();}
+  catch(e){showError(e);}
+}
+
+let adminPages=[], adminUsers=[], adminPageApps=[];
+async function screenAdminPages(){
+  await requireAdmin();
+  [adminPageApps,adminUsers,adminPages]=await Promise.all([api("/api/apps"),api("/api/users"),api("/api/pages")]);
+  const appName=id=>adminPageApps.find(a=>a.id===id)?.name||id;
+  const userOptions=selected=>adminUsers.map(u=>'<option value="'+u.id+'"'+(selected.includes(u.id)?" selected":"")+">"+esc(u.name)+"（"+esc(u.email)+"）</option>").join("");
+  const rows=adminPages.map(page=>'<tr><td><input id="page-name-'+page.id+'" value="'+esc(page.name)+'"></td><td>'+esc(appName(page.app_id))+"</td><td>"+esc(page.status)+"</td>"+
+    '<td><select id="page-mode-'+page.id+'"><option value="latest"'+(page.release_mode==="latest"?" selected":"")+'>最新固定</option><option value="pinned"'+(page.release_mode==="pinned"?" selected":"")+'>特定リビジョン固定</option></select>'+
+    '<select id="page-pinned-'+page.id+'"></select></td>'+
+    '<td><input id="page-expires-'+page.id+'" type="datetime-local" value="'+localInputValue(page.expires_at)+'"></td>'+
+    '<td><label class="small">閲覧ユーザー<select id="page-users-'+page.id+'" multiple size="4">'+userOptions(page.user_ids)+"</select></label>"+
+    '<div class="actions"><button class="small" onclick="savePage('+page.id+')">保存</button>'+
+    (page.status==="active"?'<button class="small secondary" onclick="rotatePageToken('+page.id+')">トークン再発行</button><button class="small danger" onclick="revokePage('+page.id+')">失効</button>':"")+
+    "</div></td></tr>").join("");
+  main.innerHTML="<h1>配布ページ</h1>"+adminNav("pages")+errorBox()+'<div id="issued-page"></div>'+
+    '<section class="card"><h2>新規作成</h2><form onsubmit="return createPage(event)"><div class="grid">'+
+    '<label>アプリ<select id="page-app" onchange="loadPinnedReleases()">'+adminPageApps.map(a=>'<option value="'+a.id+'">'+esc(a.name)+"</option>").join("")+"</select></label>"+
+    '<label>名前<input id="page-name" required placeholder="社内用"></label>'+
+    '<label>対象<select id="page-mode" onchange="togglePinned()"><option value="latest">最新固定</option><option value="pinned">特定リビジョン固定</option></select></label>'+
+    '<label id="pinned-field" hidden>対象リリース<select id="page-pinned"></select></label>'+
+    '<label>有効期限<input id="page-expires" type="datetime-local"></label></div>'+
+    '<label>閲覧を許可するユーザー<select id="page-users" multiple size="5">'+userOptions([])+"</select></label>"+
+    '<p><button>作成する</button></p><p class="notice">ページ URL は作成時とトークン再発行時にだけ表示します。</p></form></section>'+
+    '<section class="card"><div class="scroll"><table><tr><th>名前</th><th>アプリ</th><th>状態</th><th>対象</th><th>期限</th><th>閲覧ユーザー・操作</th></tr>'+rows+"</table></div></section>";
+  loadPinnedReleases();
+  for(const page of adminPages)loadPagePinnedReleases(page);
+}
+function localInputValue(iso){
+  if(!iso)return "";
+  const d=new Date(iso);if(isNaN(d))return "";
+  const pad=n=>String(n).padStart(2,"0");
+  return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())+"T"+pad(d.getHours())+":"+pad(d.getMinutes());
+}
+async function loadPagePinnedReleases(page){
+  const select=document.getElementById("page-pinned-"+page.id);if(!select)return;
+  try{const releases=await api("/api/apps/"+page.app_id+"/releases");
+    select.innerHTML=releases.map(r=>'<option value="'+r.id+'">'+esc(r.version)+" ("+esc(r.build_number)+")"+(r.status!=="active"?" ["+esc(r.status)+"]":"")+"</option>").join("");
+    if(page.pinned_release_id)select.value=String(page.pinned_release_id);
+  }catch(e){showError(e);}
+}
+function selectedIDs(id){return [...document.getElementById(id).selectedOptions].map(o=>Number(o.value));}
+function togglePinned(){document.getElementById("pinned-field").hidden=val("page-mode")!=="pinned";}
+async function loadPinnedReleases(){
+  const appID=val("page-app");if(!appID)return;
+  try{const releases=await api("/api/apps/"+appID+"/releases");
+    document.getElementById("page-pinned").innerHTML=releases.filter(r=>r.status==="active")
+      .map(r=>'<option value="'+r.id+'">'+esc(r.version)+" ("+esc(r.build_number)+")</option>").join("");
+  }catch(e){showError(e);}
+}
+function showIssuedPage(page){
+  document.getElementById("issued-page").innerHTML='<section class="card"><h2>配布ページ URL</h2><p class="notice warn-box">この URL は今だけ表示します。</p><p><code>'+esc(page.page_url)+"</code></p>"+qrHTML("issued-qr")+"</section>";
+  drawQR(document.getElementById("issued-qr"),page.page_url);
+}
+async function createPage(event){event.preventDefault();
+  try{const mode=val("page-mode");
+    const body={app_id:Number(val("page-app")),name:val("page-name"),release_mode:mode,user_ids:selectedIDs("page-users")};
+    if(mode==="pinned")body.pinned_release_id=Number(val("page-pinned"));
+    if(val("page-expires"))body.expires_at=new Date(val("page-expires")).toISOString();
+    const page=await api("/api/pages",{method:"POST",body});
+    await screenAdminPages();showIssuedPage(page);
+  }catch(e){showError(e);}return false;}
+async function savePage(id){
+  try{const mode=val("page-mode-"+id);
+    const body={name:val("page-name-"+id),release_mode:mode,
+      pinned_release_id:mode==="pinned"?Number(val("page-pinned-"+id)):null,
+      expires_at:val("page-expires-"+id)?new Date(val("page-expires-"+id)).toISOString():null,
+      user_ids:selectedIDs("page-users-"+id)};
+    await api("/api/pages/"+id,{method:"PATCH",body});screenAdminPages();}
+  catch(e){showError(e);}
+}
+async function rotatePageToken(id){
+  if(!confirm("旧 URL は使えなくなります。トークンを再発行しますか？"))return;
+  try{const page=await api("/api/pages/"+id+"/rotate-token",{method:"POST",body:{}});
+    await screenAdminPages();showIssuedPage(page);
+  }catch(e){showError(e);}
+}
+async function revokePage(id){
+  if(!confirm("この配布ページを失効しますか？"))return;
+  try{await api("/api/pages/"+id+"/revoke",{method:"POST",body:{}});screenAdminPages();}
+  catch(e){showError(e);}
+}
+
+async function screenAdminUsers(){
+  await requireAdmin();
+  const users=await api("/api/users");
+  const rows=users.map(u=>"<tr><td>"+u.id+"</td>"+
+    '<td><input id="user-name-'+u.id+'" value="'+esc(u.name)+'"></td>'+
+    '<td><input id="user-email-'+u.id+'" value="'+esc(u.email)+'"></td>'+
+    '<td><select id="user-role-'+u.id+'"><option value="tester"'+(u.role==="tester"?" selected":"")+'>tester</option><option value="admin"'+(u.role==="admin"?" selected":"")+">admin</option></select></td>"+
+    '<td><select id="user-status-'+u.id+'"><option value="active"'+(u.status==="active"?" selected":"")+'>active</option><option value="disabled"'+(u.status==="disabled"?" selected":"")+">disabled</option></select><div class=\"small muted\">"+esc(u.status)+"</div></td>"+
+    '<td><div class="actions"><button class="small" onclick="saveUser('+u.id+')">保存</button>'+
+    '<button class="small secondary" onclick="resendInvitation('+u.id+')">招待再送</button>'+
+    '<button class="small secondary" onclick="resetUserTOTP('+u.id+')">TOTPリセット</button></div></td></tr>').join("");
+  main.innerHTML="<h1>ユーザー</h1>"+adminNav("users")+errorBox()+
+    '<section class="card"><h2>ユーザー追加</h2><form onsubmit="return createUser(event)"><div class="grid">'+
+    '<label>名前<input id="new-user-name" required></label><label>メールアドレス<input id="new-user-email" type="email" required></label>'+
+    '<label>ロール<select id="new-user-role"><option value="tester">tester</option><option value="admin">admin</option></select></label></div>'+
+    '<p><button>招待する</button></p></form></section>'+
+    '<section class="card"><div class="scroll"><table><tr><th>ID</th><th>名前</th><th>メール</th><th>ロール</th><th>状態</th><th></th></tr>'+rows+"</table></div></section>";
+}
+async function createUser(event){event.preventDefault();
+  try{await api("/api/users",{method:"POST",body:{name:val("new-user-name"),email:val("new-user-email"),role:val("new-user-role")}});
+    screenAdminUsers();
+  }catch(e){showError(e);}return false;}
+async function saveUser(id){
+  try{await api("/api/users/"+id,{method:"PATCH",body:{name:val("user-name-"+id),email:val("user-email-"+id),role:val("user-role-"+id),status:val("user-status-"+id)}});
+    screenAdminUsers();
+  }catch(e){showError(e);}
+}
+async function resendInvitation(id){try{await api("/api/users/"+id+"/resend-invitation",{method:"POST",body:{}});alert("招待メールを再送しました");}catch(e){showError(e);}}
+async function resetUserTOTP(id){if(!confirm("TOTPをリセットしますか？"))return;
+  try{await api("/api/users/"+id+"/reset-totp",{method:"POST",body:{}});alert("TOTP再登録リンクを送りました");}catch(e){showError(e);}}
+
+async function screenAdminTokens(){
+  await requireAdmin();
+  const [apps,tokens]=await Promise.all([api("/api/apps"),api("/api/tokens")]);
+  const appName=id=>apps.find(a=>a.id===id)?.name||id;
+  const now=Date.now();
+  const rows=tokens.map(t=>{
+    const expires=t.expires_at?new Date(t.expires_at).getTime():null;
+    const warning=!t.revoked_at&&expires!==null&&expires-now<30*24*3600*1000;
+    return "<tr><td>"+esc(t.name)+"</td><td>"+esc(t.kind)+"</td><td>"+esc(appName(t.app_id))+"</td><td>"+esc(fmtDate(t.expires_at))+(warning?' <span class="warn"><strong>期限が近づいています</strong></span>':"")+"</td><td>"+esc(fmtDate(t.last_used_at))+"</td><td>"+(t.revoked_at?"失効済み":"有効")+"</td>"+
+      '<td>'+(t.revoked_at?"":'<button class="small danger" onclick="revokeToken('+t.id+')">失効</button>')+"</td></tr>";
+  }).join("");
+  main.innerHTML="<h1>APIトークン</h1>"+adminNav("tokens")+errorBox()+'<div id="issued-token"></div>'+
+    '<section class="card"><h2>発行</h2><form onsubmit="return createToken(event)"><div class="grid">'+
+    '<label>名前<input id="token-name" required></label>'+
+    '<label>種別<select id="token-kind"><option value="upload">アップロード</option><option value="version_check">バージョンチェック</option></select></label>'+
+    '<label>アプリ<select id="token-app">'+apps.map(a=>'<option value="'+a.id+'">'+esc(a.name)+"</option>").join("")+"</select></label>"+
+    '<label>有効期限<input id="token-expires" type="datetime-local"></label></div>'+
+    '<p><button>発行する</button></p><p class="notice">トークンの値は発行時に一度だけ表示します。アップロード用は有効期限が必須です。</p></form></section>'+
+    '<section class="card"><div class="scroll"><table><tr><th>名前</th><th>種別</th><th>アプリ</th><th>期限</th><th>最終使用</th><th>状態</th><th></th></tr>'+rows+"</table></div></section>";
+}
+async function createToken(event){event.preventDefault();
+  try{const body={name:val("token-name"),kind:val("token-kind"),app_id:Number(val("token-app"))};
+    if(val("token-expires"))body.expires_at=new Date(val("token-expires")).toISOString();
+    const created=await api("/api/tokens",{method:"POST",body});
+    await screenAdminTokens();
+    document.getElementById("issued-token").innerHTML='<section class="card"><h2>発行したトークン</h2><p class="notice warn-box">この値は今だけ表示します。</p><p><code>'+esc(created.token)+"</code></p></section>";
+  }catch(e){showError(e);}return false;}
+async function revokeToken(id){if(!confirm("このトークンを失効しますか？"))return;
+  try{await api("/api/tokens/"+id,{method:"DELETE"});screenAdminTokens();}catch(e){showError(e);}}
+
+async function screenAdminDevices(){
+  await requireAdmin();
+  const [users,devices]=await Promise.all([api("/api/users"),api("/api/devices")]);
+  const userName=id=>users.find(u=>u.id===id)?.name||(id??"");
+  const rows=devices.map(d=>"<tr><td><code>"+esc(d.udid)+"</code></td><td>"+esc(userName(d.user_id))+"</td><td>"+esc(d.product||"")+"</td><td>"+esc(d.os_version||"")+"</td><td>"+esc(d.status)+"</td>"+
+    '<td><select id="apple-status-'+d.id+'"><option value="unregistered"'+(d.apple_registration_status==="unregistered"?" selected":"")+'>未登録</option><option value="registered"'+(d.apple_registration_status==="registered"?" selected":"")+">登録済み</option></select></td>"+
+    '<td><div class="actions"><button class="small" onclick="saveDevice('+d.id+')">保存</button>'+
+    (d.status==="pending"?'<button class="small" onclick="deviceAction('+d.id+',\'approve\')">承認</button><button class="small danger" onclick="deviceAction('+d.id+',\'reject\')">却下</button>':"")+
+    "</div></td></tr>").join("");
+  main.innerHTML="<h1>端末</h1>"+adminNav("devices")+errorBox()+'<div id="csv-result"></div>'+
+    '<section class="card"><h2>手入力登録</h2><form onsubmit="return createDevice(event)"><div class="grid">'+
+    '<label>所有者<select id="device-user">'+users.map(u=>'<option value="'+u.id+'">'+esc(u.name)+"（"+esc(u.email)+"）</option>").join("")+"</select></label>"+
+    '<label>UDID<input id="device-udid" required></label><label>製品名<input id="device-product"></label><label>OSバージョン<input id="device-os"></label></div>'+
+    '<p><button>登録する</button></p></form></section>'+
+    '<section class="card"><h2>CSV取り込み</h2><p class="muted">列: <code>udid,user_id,product,os_version</code></p>'+
+    '<label>CSV<textarea id="device-csv"></textarea></label><p><button onclick="importDevices()">取り込む</button> '+
+    '<a class="button secondary" href="/api/devices/export.csv">CSVエクスポート</a></p></section>'+
+    '<section class="card"><div class="scroll"><table><tr><th>UDID</th><th>所有者</th><th>製品</th><th>OS</th><th>状態</th><th>Apple登録</th><th></th></tr>'+rows+"</table></div></section>";
+}
+async function createDevice(event){event.preventDefault();
+  try{await api("/api/devices",{method:"POST",body:{user_id:Number(val("device-user")),udid:val("device-udid"),product:val("device-product")||null,os_version:val("device-os")||null}});
+    screenAdminDevices();
+  }catch(e){showError(e);}return false;}
+async function importDevices(){
+  try{const data=await api("/api/devices",{method:"POST",headers:{"Content-Type":"text/csv"},body:val("device-csv")});
+    await screenAdminDevices();
+    document.getElementById("csv-result").innerHTML='<section class="card"><h2>取り込み結果</h2><div class="scroll"><table><tr><th>行</th><th>UDID</th><th>結果</th><th>メッセージ</th></tr>'+
+      data.results.map(r=>"<tr><td>"+r.line+"</td><td><code>"+esc(r.udid)+"</code></td><td>"+esc(r.outcome)+"</td><td>"+esc(r.message||"")+"</td></tr>").join("")+"</table></div></section>";
+  }catch(e){showError(e);}
+}
+async function saveDevice(id){
+  try{await api("/api/devices/"+id,{method:"PATCH",body:{apple_registration_status:val("apple-status-"+id)}});screenAdminDevices();}
+  catch(e){showError(e);}
+}
+async function deviceAction(id,action){
+  try{await api("/api/devices/"+id,{method:"PATCH",body:{action}});screenAdminDevices();}
+  catch(e){showError(e);}
+}
+
+let auditOffset=0;
+async function screenAdminAuditLogs(){
+  await requireAdmin();
+  const params=new URLSearchParams(location.search);
+  auditOffset=Number(params.get("offset")||0);
+  const data=await api("/api/audit-logs?"+params.toString());
+  const rows=data.items.map(item=>"<tr><td>"+esc(fmtDate(item.created_at))+"</td><td>"+esc(item.action)+"</td><td>"+esc(item.actor_type)+(item.actor_id?" #"+item.actor_id:"")+"</td><td>"+esc(item.target_type||"")+(item.target_id?" #"+item.target_id:"")+"</td><td>"+esc(item.ip_address||"")+"</td><td><code>"+esc(item.details||"")+"</code></td></tr>").join("");
+  main.innerHTML="<h1>監査ログ</h1>"+adminNav("audit-logs")+errorBox()+
+    '<section class="card"><form onsubmit="return filterAuditLogs(event)"><div class="grid">'+
+    '<label>操作種別<input id="audit-action" value="'+esc(params.get("action")||"")+'" placeholder="distribution_page.created"></label>'+
+    '<label>操作者種別<select id="audit-actor-type"><option value="">すべて</option>'+["user","api_token","system","admin_command"].map(v=>'<option value="'+v+'"'+(params.get("actor_type")===v?" selected":"")+">"+v+"</option>").join("")+"</select></label>"+
+    '<label>開始<input id="audit-from" type="datetime-local"></label><label>終了<input id="audit-to" type="datetime-local"></label></div>'+
+    '<p><button>絞り込む</button></p></form></section>'+
+    '<section class="card"><div class="scroll"><table><tr><th>日時</th><th>操作</th><th>操作者</th><th>対象</th><th>IP</th><th>詳細</th></tr>'+rows+"</table></div>"+
+    '<div class="actions">'+(auditOffset>0?'<button class="secondary" onclick="auditPage(-100)">前へ</button>':"")+
+    (data.items.length>=data.limit?'<button class="secondary" onclick="auditPage(100)">次へ</button>':"")+"</div></section>";
+}
+function filterAuditLogs(event){event.preventDefault();
+  const params=new URLSearchParams();
+  if(val("audit-action"))params.set("action",val("audit-action"));
+  if(val("audit-actor-type"))params.set("actor_type",val("audit-actor-type"));
+  if(val("audit-from"))params.set("from",new Date(val("audit-from")).toISOString());
+  if(val("audit-to"))params.set("to",new Date(val("audit-to")).toISOString());
+  location.href="/admin/audit-logs?"+params.toString();return false;}
+function auditPage(delta){
+  const params=new URLSearchParams(location.search);
+  params.set("offset",String(Math.max(0,auditOffset+delta)));
+  location.href="/admin/audit-logs?"+params.toString();
+}
+
+async function screenAdminFailedMail(){
+  await requireAdmin();
+  const items=await api("/api/failed-mail");
+  const rows=items.map(item=>"<tr><td>"+esc(fmtDate(item.created_at))+"</td><td>"+esc(item.recipient)+"</td><td>"+esc(item.subject)+"</td><td>"+esc(item.kind)+"</td><td>"+item.attempts+"</td><td>"+esc(item.last_error||"")+"</td></tr>").join("");
+  main.innerHTML="<h1>送信に失敗したメール</h1>"+adminNav("failed-mail")+
+    '<section class="card"><div class="scroll"><table><tr><th>日時</th><th>宛先</th><th>件名</th><th>種別</th><th>試行</th><th>エラー</th></tr>'+rows+"</table></div>"+
+    '<p class="muted">本文は表示しません（送信完了・最終失敗時に消去されます）。</p></section>';
+}
+
+async function screenAdminProfileExpiry(){
+  await requireAdmin();
+  const items=await api("/api/profile-expiry");
+  const rows=items.map(item=>"<tr><td>"+esc(item.app_name)+"</td><td>"+esc(item.version)+" ("+esc(item.build_number)+")</td><td>"+(item.kind==="profile"?"プロファイル":"署名証明書")+'</td><td class="warn">'+esc(fmtDate(item.expires_at))+"</td></tr>").join("");
+  main.innerHTML="<h1>プロファイル・証明書の期限</h1>"+adminNav("profile-expiry")+
+    '<section class="card"><p class="muted">配布中の iOS リリースで、期限が30日以内に切れるものを表示します。</p>'+
+    '<div class="scroll"><table><tr><th>アプリ</th><th>バージョン</th><th>種別</th><th>期限</th></tr>'+rows+"</table></div></section>";
+}
+
+// MARK: - Router
+
+(async()=>{
+  const path=location.pathname;
+  try{
+    if(path==="/")await screenHome();
+    else if(path==="/login")screenLogin();
+    else if(path==="/totp")screenTOTP();
+    else if(path==="/password-reset")screenPasswordResetRequest();
+    else if(path.startsWith("/password-reset/"))screenPasswordReset(decodeURIComponent(path.slice("/password-reset/".length)));
+    else if(path.startsWith("/activate/"))screenActivation(decodeURIComponent(path.slice("/activate/".length)));
+    else if(path.startsWith("/totp-reset/"))screenTOTPReset(decodeURIComponent(path.slice("/totp-reset/".length)));
+    else if(path==="/account/settings")await screenAccount();
+    else if(path==="/device-registration")await screenDeviceRegistration();
+    else if(path.startsWith("/d/"))await screenDistribution("/api/distribution-pages/"+encodeURIComponent(decodeURIComponent(path.slice(3))));
+    else if(path.startsWith("/distribution/"))await screenDistribution("/api/distribution/"+encodeURIComponent(path.slice("/distribution/".length)));
+    else if(path==="/admin"){await requireAdmin();screenAdminHome();}
+    else if(path==="/admin/apps")await screenAdminApps();
+    else if(path==="/admin/pages")await screenAdminPages();
+    else if(path==="/admin/users")await screenAdminUsers();
+    else if(path==="/admin/tokens")await screenAdminTokens();
+    else if(path==="/admin/devices")await screenAdminDevices();
+    else if(path==="/admin/audit-logs")await screenAdminAuditLogs();
+    else if(path==="/admin/failed-mail")await screenAdminFailedMail();
+    else if(path==="/admin/profile-expiry")await screenAdminProfileExpiry();
+    else main.innerHTML='<div class="narrow"><h1>見つかりません</h1><p><a href="/">ホームへ戻る</a></p></div>';
+  }catch(e){
+    if(!main.querySelector("#error"))main.innerHTML='<div class="narrow"><h1>エラー</h1><p class="notice danger-box">'+esc(e.message)+"</p></div>";
+  }
+})();
+
+</script>
+</body></html>

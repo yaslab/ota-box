@@ -193,6 +193,29 @@ struct ReceivedUploadFile: Sendable {
 /// directory on the builds filesystem, verifies sizes while writing,
 /// extracts and validates metadata, then moves the files into place
 /// (fsync + atomic rename) and registers the release in one transaction.
+/// Who is uploading: CI with an app-scoped API token, or an admin
+/// from the Web UI with a session (docs/spec.md §6.1, §7). The audit
+/// actor and the release's uploaded_by_* columns follow this.
+enum UploadActor: Sendable {
+    case apiToken(APITokenRecord)
+    case user(UserRecord)
+
+    var auditActor: AuditActor {
+        switch self {
+        case .apiToken(let token): return .apiToken(token.id)
+        case .user(let user): return .user(user.id)
+        }
+    }
+    var uploadedByUserID: Int? {
+        if case .user(let user) = self { return user.id }
+        return nil
+    }
+    var uploadedByTokenID: Int? {
+        if case .apiToken(let token) = self { return token.id }
+        return nil
+    }
+}
+
 struct UploadService: Sendable {
     /// Android ABIs accepted in split-APK part names (`file_<abi>`).
     /// These are the ABIs supported by the current Android NDK.
@@ -207,7 +230,7 @@ struct UploadService: Sendable {
         context.config.buildsDir
     }
 
-    func handleUpload(request: Request, app: AppRecord, token: APITokenRecord, clientIP: String) async throws -> (ReleaseRecord, [ArtifactRecord]) {
+    func handleUpload(request: Request, app: AppRecord, actor: UploadActor, clientIP: String) async throws -> (ReleaseRecord, [ArtifactRecord]) {
         guard let contentType = request.headers[.contentType],
               let boundary = Self.boundary(fromContentType: contentType)
         else {
@@ -238,7 +261,7 @@ struct UploadService: Sendable {
         }
 
         return try await register(
-            app: app, token: token, clientIP: clientIP,
+            app: app, actor: actor, clientIP: clientIP,
             files: sink.files, fields: sink.fields
         )
     }
@@ -247,7 +270,7 @@ struct UploadService: Sendable {
 
     private func register(
         app: AppRecord,
-        token: APITokenRecord,
+        actor: UploadActor,
         clientIP: String,
         files: [ReceivedUploadFile],
         fields: [String: String]
@@ -444,12 +467,12 @@ struct UploadService: Sendable {
                 version: version,
                 buildNumber: buildNumber,
                 releaseNotes: fields["release_notes"],
-                uploadedByUserID: nil,
-                uploadedByTokenID: token.id,
+                uploadedByUserID: actor.uploadedByUserID,
+                uploadedByTokenID: actor.uploadedByTokenID,
                 iconPath: iconPath,
                 artifacts: newArtifacts,
                 auditRecord: (
-                    actor: .apiToken(token.id),
+                    actor: actor.auditActor,
                     action: "release.uploaded",
                     ipAddress: clientIP,
                     detailsJSON: AuditDetails.json(["version": version, "build_number": buildNumber])

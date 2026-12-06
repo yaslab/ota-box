@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>アプリ・リリース管理 | OTA Box UI設計</title><style>
+:root{color-scheme:light;--bg:#f4f6f8;--card:#fff;--ink:#17202a;--muted:#667085;--line:#d9dee6;--blue:#1769d2;--blue2:#0f4f9f;--red:#b42318;--green:#087443;--amber:#b54708}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#102a43;color:#fff;padding:14px 20px;display:flex;gap:18px;align-items:center}header b{font-size:20px}header nav{display:flex;gap:14px;flex-wrap:wrap}header a{color:#dbeafe;text-decoration:none}
+main{max-width:1120px;margin:0 auto;padding:24px 18px 48px}.narrow{max-width:560px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin:16px 0;box-shadow:0 1px 3px #10182814}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.muted{color:var(--muted)}.small{font-size:13px}.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.between{justify-content:space-between}
+h1{font-size:28px;margin:8px 0 16px}h2{font-size:20px;margin:4px 0 14px}label{display:block;font-weight:600;margin:14px 0 6px}
+input,select,textarea{width:100%;padding:10px 12px;border:1px solid #b8c0cc;border-radius:8px;background:#fff;color:var(--ink)}textarea{min-height:96px}
+button,.button{display:inline-block;border:0;border-radius:8px;background:var(--blue);color:#fff;padding:10px 16px;font-weight:700;text-decoration:none;cursor:pointer}button.secondary,.button.secondary{background:#e8eef6;color:#17365d}button.danger{background:var(--red)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-size:13px}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#e8eef6;color:#17365d;font-size:12px;font-weight:700}.ok{color:var(--green)}.warn{color:var(--amber)}.error{color:var(--red)}
+.icon{width:72px;height:72px;border-radius:16px;background:linear-gradient(145deg,#2f80ed,#17365d);display:grid;place-items:center;color:#fff;font-size:30px;font-weight:800}.icon.small{width:52px;height:52px;border-radius:12px;font-size:22px}
+.qr{width:168px;height:168px;background:repeating-conic-gradient(#111 0 25%,#fff 0 50%) 0 0/24px 24px;border:12px solid #fff;outline:1px solid var(--line)}
+code{word-break:break-all;background:#eef2f6;padding:2px 5px;border-radius:5px}.actions{display:flex;gap:8px;flex-wrap:wrap}.notice{border-left:4px solid var(--blue);background:#eff6ff;padding:12px 14px;border-radius:8px}.danger-box{border-left-color:var(--red);background:#fef3f2}
+@media(max-width:640px){main{padding:16px 12px 36px}header{align-items:flex-start;flex-direction:column}table{font-size:14px}th,td{padding:8px 5px}}
+</style></head>
+<body><header><b>OTA Box</b><nav><a href="#">ホーム</a><a href="#">アカウント</a><a href="#">管理</a><a href="#">ログアウト</a></nav></header><main><h1>アプリ・リリース</h1><section class="card"><h2>アプリ登録</h2><div class="grid"><label>名前<input></label><label>プラットフォーム<select><option>iOS</option><option>Android</option><option>Desktop</option></select></label><label>bundle_id / パッケージ名<input></label></div><p><button>登録する</button></p></section>
+<section class="card"><h2>Example App <span class="badge">iOS</span></h2><p class="muted">com.example.testapp</p><label>ビルドファイル<input type="file"></label><label>リリースノート<textarea></textarea></label><p><button>アップロード</button></p>
+<table><tr><th>バージョン</th><th>状態</th><th>保護</th><th>操作</th></tr><tr><td>2.0 (77)</td><td>有効</td><td>いいえ</td><td><button class="secondary">編集</button></td></tr></table></section></main></body></html>
