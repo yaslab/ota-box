@@ -34,3 +34,4 @@
 - [github-fine-grained-pat.md](github-fine-grained-pat.md): fine-grained PAT の権限（Checks は存在しない）と、ジョブサマリーが API で読めないこと
 - [github-stacked-pr-merge.md](github-stacked-pr-merge.md): スタックした PR のマージ方法（非同期マージの API）と、マージ後の自動リベース
 - [argon2-reference-implementation.md](argon2-reference-implementation.md): 同梱している Argon2 のリファレンス実装の出典、公式からの変更点、脆弱性とライセンスの確認
+- [github-actions-runner-performance.md](github-actions-runner-performance.md): 標準ランナーの速さのばらつき（同じビルドで約1.8倍の差）と、CI のジョブを1つにまとめた理由
