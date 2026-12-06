@@ -550,8 +550,8 @@ final class Step4HTTPTests: XCTestCase {
         let releases = try await ReleaseRepository(db: env.db).list(appID: appRecord.id)
         XCTAssertEqual(releases.count, 1)
         let artifacts = try await ReleaseRepository(db: env.db).artifacts(releaseID: releases[0].id)
-        let storedPath = (env.dataDir as NSString)
-            .appendingPathComponent("builds/\(artifacts[0].storagePath)")
+        let storedPath = (env.config.buildsDir as NSString)
+            .appendingPathComponent(artifacts[0].storagePath)
         XCTAssertTrue(FileManager.default.fileExists(atPath: storedPath))
         let stored = try Data(contentsOf: URL(fileURLWithPath: storedPath))
         XCTAssertEqual(stored, ipa)
@@ -1512,7 +1512,7 @@ final class Step4MaintenanceTests: XCTestCase {
     ) async throws -> (release: ReleaseRecord, artifact: ArtifactRecord) {
         let repo = ReleaseRepository(db: env.db)
         let storagePath = "\(appID)/fixture-\(version).ipa"
-        let filePath = (env.dataDir as NSString).appendingPathComponent("builds/\(storagePath)")
+        let filePath = (env.config.buildsDir as NSString).appendingPathComponent(storagePath)
         try FileManager.default.createDirectory(
             at: URL(fileURLWithPath: filePath).deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -1541,7 +1541,7 @@ final class Step4MaintenanceTests: XCTestCase {
         _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
-        let buildsDir = (env.dataDir as NSString).appendingPathComponent("builds")
+        let buildsDir = env.config.buildsDir
         let old = "2026-01-01T00:00:00Z"
         let recent = Timestamp.format(Date())
 
@@ -1585,7 +1585,7 @@ final class Step4MaintenanceTests: XCTestCase {
         let env = try await makeStep4Env()
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
-        let buildsDir = (env.dataDir as NSString).appendingPathComponent("builds")
+        let buildsDir = env.config.buildsDir
         let old = "2026-01-01T00:00:00Z"
         let r1 = try await insertRelease(env: env, appID: app.id, version: "1.0", createdAt: old)
         _ = try await insertRelease(env: env, appID: app.id, version: "1.1", createdAt: Timestamp.format(Date()))
@@ -1616,13 +1616,12 @@ final class Step4MaintenanceTests: XCTestCase {
 
     func testUploadTempCleanup() async throws {
         let env = try await makeStep4Env()
-        let buildsDir = (env.dataDir as NSString).appendingPathComponent("builds")
-        let tempDir = (buildsDir as NSString).appendingPathComponent(".tmp/stale")
+        let tempDir = (env.config.uploadTempDir as NSString).appendingPathComponent("stale")
         try FileManager.default.createDirectory(atPath: tempDir, withIntermediateDirectories: true)
         let file = (tempDir as NSString).appendingPathComponent("leftover.bin")
         try Data("x".utf8).write(to: URL(fileURLWithPath: file))
         let removed = ReleaseMaintenance.cleanupUploadTemp(
-            buildsDir: buildsDir, olderThan: 0, logger: env.logger
+            uploadTempDir: env.config.uploadTempDir, olderThan: 0, logger: env.logger
         )
         XCTAssertEqual(removed, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file))

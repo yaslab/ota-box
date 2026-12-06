@@ -212,13 +212,12 @@ enum ReleaseMaintenance {
     /// startup (everything there is stale: no upload can be in flight yet)
     /// and from the daily job (only files older than the threshold).
     @discardableResult
-    static func cleanupUploadTemp(buildsDir: String, olderThan: TimeInterval, now: Date = Date(), logger: Logger) -> Int {
-        let tempDir = (buildsDir as NSString).appendingPathComponent(".tmp")
+    static func cleanupUploadTemp(uploadTempDir: String, olderThan: TimeInterval, now: Date = Date(), logger: Logger) -> Int {
         let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(atPath: tempDir) else { return 0 }
+        guard let entries = try? fm.contentsOfDirectory(atPath: uploadTempDir) else { return 0 }
         var removed = 0
         for entry in entries {
-            let path = (tempDir as NSString).appendingPathComponent(entry)
+            let path = (uploadTempDir as NSString).appendingPathComponent(entry)
             let attributes = try? fm.attributesOfItem(atPath: path)
             let modified = attributes?[.modificationDate] as? Date ?? now
             if now.timeIntervalSince(modified) >= olderThan {

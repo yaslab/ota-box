@@ -36,8 +36,11 @@ struct ArtifactRecord: Sendable {
 struct NewArtifact: Sendable {
     let kind: String
     let abi: String?
-    let fileName: String
-    let storagePath: String
+    // Filled in when the uploaded file is moved into place. The initial
+    // empty storagePath is a placeholder and is always overwritten by
+    // the move step before registration.
+    var fileName: String
+    var storagePath: String
     let size: Int
     let sha256: String
     let contentType: String

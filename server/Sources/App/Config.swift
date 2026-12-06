@@ -57,6 +57,19 @@ struct AppConfig: Sendable {
         (dataDir as NSString).appendingPathComponent("db/ota-box.sqlite")
     }
 
+    /// Directory holding uploaded build files. Artifact `storage_path`
+    /// values are relative to this directory.
+    var buildsDir: String {
+        (dataDir as NSString).appendingPathComponent("builds")
+    }
+
+    /// Directory holding in-flight uploads. It lives inside `buildsDir`
+    /// so moving a finished upload into place is a rename on the same
+    /// filesystem.
+    var uploadTempDir: String {
+        (buildsDir as NSString).appendingPathComponent(".tmp")
+    }
+
     var timeZone: TimeZone {
         // The identifier is validated in load(); direct construction in
         // tests passes a valid one as well.

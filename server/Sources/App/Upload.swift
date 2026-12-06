@@ -204,7 +204,7 @@ struct UploadService: Sendable {
     let logger: Logger
 
     var buildsDir: String {
-        (context.config.dataDir as NSString).appendingPathComponent("builds")
+        context.config.buildsDir
     }
 
     func handleUpload(request: Request, app: AppRecord, token: APITokenRecord, clientIP: String) async throws -> (ReleaseRecord, [ArtifactRecord]) {
@@ -218,8 +218,7 @@ struct UploadService: Sendable {
             throw HTTPError(.contentTooLarge, message: "リクエスト全体のサイズ上限を超えています")
         }
 
-        let tempRoot = (buildsDir as NSString).appendingPathComponent(".tmp")
-        let tempDir = (tempRoot as NSString).appendingPathComponent(UUID().uuidString)
+        let tempDir = (context.config.uploadTempDir as NSString).appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(atPath: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: tempDir) }
 
@@ -264,7 +263,7 @@ struct UploadService: Sendable {
 
         var version: String
         var buildNumber: String
-        var newArtifacts: [NewArtifact] = []
+        var pendingArtifacts: [(file: ReceivedUploadFile, artifact: NewArtifact)] = []
         var iconPNG: Data?
 
         // iOS/Android uploads are checked against the app's bundle ID; an
@@ -298,14 +297,14 @@ struct UploadService: Sendable {
             version = metadata.version
             buildNumber = metadata.buildNumber
             iconPNG = metadata.iconPNG
-            newArtifacts.append(NewArtifact(
+            pendingArtifacts.append((file: file, artifact: NewArtifact(
                 kind: "ios-ipa", abi: nil, fileName: file.filename, storagePath: "",
                 size: file.size, sha256: file.sha256, contentType: "application/octet-stream",
                 profileType: metadata.profile.type,
                 profileExpiresAt: Timestamp.format(metadata.profile.expiresAt),
                 signingCertExpiresAt: metadata.profile.signingCertExpiresAt.map(Timestamp.format),
                 provisionedDevices: metadata.profile.provisionedDevices
-            ))
+            )))
         case "android":
             if files.contains(where: { $0.partName == "file" }),
                files.contains(where: { $0.partName.hasPrefix("file_") }) {
@@ -362,13 +361,13 @@ struct UploadService: Sendable {
             iconPNG = extracted.first { $0.file.partName == "file" }?.metadata.iconPNG ?? extracted[0].metadata.iconPNG
             for item in extracted {
                 let partABI: String? = item.partABI ?? item.metadata.abi
-                newArtifacts.append(NewArtifact(
+                pendingArtifacts.append((file: item.file, artifact: NewArtifact(
                     kind: "android-apk", abi: partABI, fileName: item.file.filename, storagePath: "",
                     size: item.file.size, sha256: item.file.sha256,
                     contentType: "application/vnd.android.package-archive",
                     profileType: nil, profileExpiresAt: nil, signingCertExpiresAt: nil,
                     provisionedDevices: []
-                ))
+                )))
             }
         case "desktop":
             guard let v = fields["version"], !v.isEmpty, let b = fields["build_number"], !b.isEmpty else {
@@ -381,12 +380,12 @@ struct UploadService: Sendable {
                 guard let kind = kinds[file.partName] else {
                     throw HTTPError(.badRequest, message: "デスクトップのファイルパートは file_macos / file_windows / file_linux のいずれかです")
                 }
-                newArtifacts.append(NewArtifact(
+                pendingArtifacts.append((file: file, artifact: NewArtifact(
                     kind: kind, abi: nil, fileName: file.filename, storagePath: "",
                     size: file.size, sha256: file.sha256, contentType: "application/octet-stream",
                     profileType: nil, profileExpiresAt: nil, signingCertExpiresAt: nil,
                     provisionedDevices: []
-                ))
+                )))
             }
         default:
             throw HTTPError(.badRequest, message: "プラットフォームが正しくありません")
@@ -400,9 +399,11 @@ struct UploadService: Sendable {
         try FileManager.default.createDirectory(atPath: absoluteReleaseDir, withIntermediateDirectories: true)
         var movedPaths: [String] = []
         var usedNames: Set<String> = []
+        var newArtifacts: [NewArtifact] = []
         do {
-            for index in newArtifacts.indices {
-                let file = files[index]
+            for pending in pendingArtifacts {
+                let file = pending.file
+                var artifact = pending.artifact
                 // The original name (without any path) is what downloads
                 // are offered as; the storage name only has to be unique
                 // inside the release directory (docs/design/data-model.md).
@@ -413,16 +414,9 @@ struct UploadService: Sendable {
                 try Self.fsyncFile(atPath: file.tempPath)
                 try FileManager.default.moveItem(atPath: file.tempPath, toPath: destination)
                 movedPaths.append(destination)
-                newArtifacts[index] = NewArtifact(
-                    kind: newArtifacts[index].kind, abi: newArtifacts[index].abi,
-                    fileName: originalName, storagePath: "\(releaseDir)/\(storageName)",
-                    size: newArtifacts[index].size, sha256: newArtifacts[index].sha256,
-                    contentType: newArtifacts[index].contentType,
-                    profileType: newArtifacts[index].profileType,
-                    profileExpiresAt: newArtifacts[index].profileExpiresAt,
-                    signingCertExpiresAt: newArtifacts[index].signingCertExpiresAt,
-                    provisionedDevices: newArtifacts[index].provisionedDevices
-                )
+                artifact.fileName = originalName
+                artifact.storagePath = "\(releaseDir)/\(storageName)"
+                newArtifacts.append(artifact)
             }
             Self.fsyncDirectory(atPath: absoluteReleaseDir)
 

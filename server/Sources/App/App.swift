@@ -25,7 +25,7 @@ func buildApplication(config: AppConfig) async throws -> some ApplicationProtoco
     let logger = Logger(label: "ota-box")
 
     try FileManager.default.createDirectory(
-        atPath: (config.dataDir as NSString).appendingPathComponent("builds"),
+        atPath: config.buildsDir,
         withIntermediateDirectories: true
     )
     let db = try await Database.open(path: config.databasePath, logger: logger)
@@ -36,17 +36,16 @@ func buildApplication(config: AppConfig) async throws -> some ApplicationProtoco
     await jobs.register(name: "audit-log-retention") {
         try await audit.deleteOlderThanOneYear()
     }
-    let buildsDir = (config.dataDir as NSString).appendingPathComponent("builds")
     // Leftover upload temp files: at startup nothing can be in flight, so
     // everything in the temp directory is stale (docs/design/api/api.md).
-    ReleaseMaintenance.cleanupUploadTemp(buildsDir: buildsDir, olderThan: 0, logger: logger)
+    ReleaseMaintenance.cleanupUploadTemp(uploadTempDir: config.uploadTempDir, olderThan: 0, logger: logger)
     await jobs.register(name: "release-retention") {
         _ = try await ReleaseMaintenance.applyRetention(
-            db: db, buildsDir: buildsDir, audit: audit, logger: logger
+            db: db, buildsDir: config.buildsDir, audit: audit, logger: logger
         )
     }
     await jobs.register(name: "upload-temp-cleanup") {
-        ReleaseMaintenance.cleanupUploadTemp(buildsDir: buildsDir, olderThan: 24 * 3600, logger: logger)
+        ReleaseMaintenance.cleanupUploadTemp(uploadTempDir: config.uploadTempDir, olderThan: 24 * 3600, logger: logger)
     }
 
     var outbox: EmailOutboxRepository?
