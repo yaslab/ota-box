@@ -1296,10 +1296,11 @@ paths:
                   type: string
                   description: デスクトップのみ必須
               patternProperties:
-                '^file_(?!macos$|windows$|linux$).+':
+                '^file_(armeabi-v7a|arm64-v8a|x86|x86_64)$':
                   type: string
                   format: binary
                   description: Android の split APK（file_<abi>）
+              additionalProperties: false
       responses:
         "201":
           description: 登録したリリース
