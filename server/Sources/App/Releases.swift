@@ -144,7 +144,7 @@ struct ReleaseRepository: Sendable {
         uploadedByUserID: Int?,
         uploadedByTokenID: Int?,
         artifacts: [NewArtifact],
-        auditRecord: (actor: AuditActor, action: String, detailsJSON: String?)? = nil
+        auditRecord: (actor: AuditActor, action: String, ipAddress: String?, detailsJSON: String?)? = nil
     ) async throws -> (release: ReleaseRecord, artifacts: [ArtifactRecord]) {
         try await db.transaction {
             let now = nowISO8601()
@@ -208,6 +208,7 @@ struct ReleaseRepository: Sendable {
                 try await AuditLogRepository(db: db).record(
                     actor: auditRecord.actor, action: auditRecord.action,
                     targetType: "release", targetId: releaseID,
+                    ipAddress: auditRecord.ipAddress,
                     detailsJSON: auditRecord.detailsJSON
                 )
             }
