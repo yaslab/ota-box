@@ -158,7 +158,11 @@ private final class Step4EnvStore: @unchecked Sendable {
 
 private let step4EnvStore = Step4EnvStore()
 
-private func makeStep4Env(uploadMaxFileBytes: Int = 2_000_000_000, uploadMaxTotalBytes: Int = 4_000_000_000) async throws -> Step4Env {
+private func makeStep4Env(
+    uploadMaxFileBytes: Int = 2_000_000_000,
+    uploadMaxTotalBytes: Int = 4_000_000_000,
+    aapt2Path: String? = nil
+) async throws -> Step4Env {
     let logger = Logger(label: "test-step4")
     let db = try await Database.openInMemory(logger: logger)
     try await db.migrate(logger: logger)
@@ -174,7 +178,7 @@ private func makeStep4Env(uploadMaxFileBytes: Int = 2_000_000_000, uploadMaxTota
         smtpHost: nil, smtpPort: 587, smtpUsername: nil, smtpPassword: nil,
         smtpFrom: "ota-box@example.com", smtpSecurity: "none",
         uploadMaxFileBytes: uploadMaxFileBytes, uploadMaxTotalBytes: uploadMaxTotalBytes,
-        aapt2Path: nil
+        aapt2Path: aapt2Path
     )
     let audit = AuditLogRepository(db: db)
     let outbox = EmailOutboxRepository(db: db, keys: keys)
@@ -970,6 +974,18 @@ final class Step4HTTPTests: XCTestCase {
             )
             XCTAssertEqual(duplicate.status, .badRequest)
 
+            // Empty and unknown ABIs in split-APK part names are rejected.
+            for partName in ["file_", "file_mips64"] {
+                let (invalidBody, invalidCT) = multipartBody(parts: [
+                    (name: partName, filename: "app.apk", contentType: nil, data: Fixtures.apk),
+                ])
+                let invalid = try await step4Call(
+                    client, .post, "/api/apps/\(androidApp.id)/releases",
+                    rawBody: invalidBody, contentType: invalidCT, authorization: "Bearer \(token.value)"
+                )
+                XCTAssertEqual(invalid.status, .badRequest, "\(partName): \(invalid.json)")
+            }
+
             // No token against a nonexistent app: authentication comes
             // first, so this is 401, not 404.
             let probe = try await step4Call(
@@ -977,6 +993,57 @@ final class Step4HTTPTests: XCTestCase {
                 rawBody: splitBody, contentType: splitCT
             )
             XCTAssertEqual(probe.status, .unauthorized)
+        }
+    }
+
+    func testAndroidPartABIMustMatchNativeCode() async throws {
+        // A fake aapt2 reporting an arm64-v8a APK. Uploading it under a
+        // different split-APK part name must be rejected; the matching
+        // part name is accepted.
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("ota-box-aapt2-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let script = directory.appendingPathComponent("aapt2")
+        try Data(
+            """
+            #!/bin/sh
+            printf "package: name='com.example.androidapp' versionCode='42' versionName='1.2.3'\\n"
+            printf "native-code: 'arm64-v8a'\\n"
+            """.utf8
+        ).write(to: script)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: script.path
+        )
+
+        let env = try await makeStep4Env(aapt2Path: script.path)
+        let app = makeStep4App(env)
+        let admin = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let androidApp = try await AppRepository(db: env.db).create(name: "Android", platform: "android", bundleID: nil)
+        let token = try await APITokenRepository(db: env.db).create(
+            name: "CI", kind: "upload", appID: androidApp.id, createdByUserID: admin.id,
+            expiresAt: Date().addingTimeInterval(3600)
+        )
+        try await app.test(.router) { client in
+            let (mismatchBody, mismatchCT) = multipartBody(parts: [
+                (name: "file_armeabi-v7a", filename: "app.apk", contentType: nil, data: Fixtures.apk),
+            ])
+            let mismatch = try await step4Call(
+                client, .post, "/api/apps/\(androidApp.id)/releases",
+                rawBody: mismatchBody, contentType: mismatchCT, authorization: "Bearer \(token.value)"
+            )
+            XCTAssertEqual(mismatch.status, .badRequest, "mismatched ABI: \(mismatch.json)")
+
+            let (matchBody, matchCT) = multipartBody(parts: [
+                (name: "file_arm64-v8a", filename: "app.apk", contentType: nil, data: Fixtures.apk),
+            ])
+            let match = try await step4Call(
+                client, .post, "/api/apps/\(androidApp.id)/releases",
+                rawBody: matchBody, contentType: matchCT, authorization: "Bearer \(token.value)"
+            )
+            XCTAssertEqual(match.status, .created, "matching ABI: \(match.json)")
+            let artifacts = match.json["artifacts"] as? [[String: Any]]
+            XCTAssertEqual(artifacts?.first?["abi"] as? String, "arm64-v8a")
         }
     }
 
