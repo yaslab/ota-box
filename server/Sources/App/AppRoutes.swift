@@ -8,9 +8,8 @@ import NIOCore
 // docs/spec.md §6.1). App/release/device management requires an admin
 // session; uploads require an API token (Bearer) scoped to the app.
 
-private let csrfTokenFieldName = HTTPField.Name("X-CSRF-Token")!
-private let secFetchSiteFieldName = HTTPField.Name("Sec-Fetch-Site")!
-private let forwardedForFieldName = HTTPField.Name("X-Forwarded-For")!
+/// JSON bodies here are small, but release notes may be long.
+private let jsonBodyLimit = 1024 * 1024
 
 // MARK: - Request/response shapes
 
@@ -82,10 +81,6 @@ private struct UpdateDeviceRequest: Decodable {
     let action: String?
     let apple_registration_status: String?
     let user_id: Int?
-}
-
-private struct StatusResponse: Encodable {
-    let status: String
 }
 
 private struct AppResponse: Encodable {
@@ -190,98 +185,15 @@ private struct CSVImportResponse: Encodable {
     let results: [Line]
 }
 
-// MARK: - Helpers (session auth; the auth routes keep their own copies)
-
-private func jsonResponse<T: Encodable>(_ value: T, status: HTTPResponse.Status = .ok) -> Response {
-    let data = (try? JSONEncoder().encode(value)) ?? Data()
-    return Response(status: status, headers: [.contentType: "application/json"], body: .init(byteBuffer: ByteBuffer(bytes: data)))
-}
-
-private func jsonError(_ status: HTTPResponse.Status, _ code: String, _ message: String) -> Response {
-    jsonResponse(ErrorBody(error: .init(code: code, message: message)), status: status)
-}
-
-private func decodeBody<T: Decodable>(_ request: Request, as type: T.Type = T.self) async throws -> T {
-    let buffer = try await request.body.collect(upTo: 1024 * 1024)
-    do {
-        return try JSONDecoder().decode(T.self, from: Data(buffer.readableBytesView))
-    } catch {
-        throw HTTPError(.badRequest, message: "リクエストの形式が正しくありません")
+/// Why `bundleID` cannot be used for an app on `platform`, or nil. iOS
+/// and Android apps need a bundle ID / package name: the upload compares
+/// the extracted one against it (docs/spec.md §6.1).
+private func bundleIDProblem(platform: String, bundleID: String?) -> String? {
+    guard platform == "ios" || platform == "android" else { return nil }
+    guard let bundleID, !bundleID.trimmingCharacters(in: .whitespaces).isEmpty else {
+        return "iOS / Android のアプリには bundle_id（パッケージ名）が必要です"
     }
-}
-
-private func requestCookies(_ request: Request) -> [String: String] {
-    guard let header = request.headers[.cookie] else { return [:] }
-    var result: [String: String] = [:]
-    for part in header.split(separator: ";") {
-        let pair = part.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1)
-        if pair.count == 2 {
-            result[String(pair[0])] = String(pair[1])
-        }
-    }
-    return result
-}
-
-/// The client IP for this request (docs/spec.md §4): X-Forwarded-For is
-/// adopted only when the direct peer is Caddy's container. See
-/// `ClientAddress.resolve`.
-private func clientIP(_ request: Request, context: AppRequestContext) -> String {
-    ClientAddress.resolve(
-        peerAddress: context.peerAddress,
-        forwardedFor: request.headers[forwardedForFieldName]
-    )
-}
-
-private struct AuthedAdmin {
-    let user: UserRecord
-    let session: SessionRecord
-}
-
-private func requireAdmin(_ request: Request, context: AppContext) async throws -> AuthedAdmin {
-    guard let auth = context.auth else {
-        throw HTTPError(.serviceUnavailable, message: "認証が設定されていません")
-    }
-    let cookies = requestCookies(request)
-    guard let raw = cookies[SessionRepository.sessionCookieName],
-          let (user, session) = try await auth.authenticateSession(rawID: raw)
-    else {
-        throw HTTPError(.unauthorized, message: "ログインが必要です")
-    }
-    guard user.isAdmin else {
-        throw HTTPError(.forbidden, message: "管理者権限が必要です")
-    }
-    return AuthedAdmin(user: user, session: session)
-}
-
-private func checkCSRF(_ request: Request, session: SessionRecord, config: AppConfig) throws {
-    if let origin = request.headers[.origin] {
-        guard let originURL = URL(string: origin),
-              let expectedURL = URL(string: config.publicBaseURL),
-              originURL.scheme == expectedURL.scheme,
-              originURL.host == expectedURL.host,
-              effectivePort(originURL) == effectivePort(expectedURL)
-        else {
-            throw HTTPError(.forbidden, message: "CSRF検証に失敗しました")
-        }
-    } else if let fetchSite = request.headers[secFetchSiteFieldName] {
-        guard fetchSite == "same-origin" || fetchSite == "none" else {
-            throw HTTPError(.forbidden, message: "CSRF検証に失敗しました")
-        }
-    }
-    guard let token = request.headers[csrfTokenFieldName],
-          CryptoHelpers.constantTimeEqual(token, session.csrfToken)
-    else {
-        throw HTTPError(.forbidden, message: "CSRF検証に失敗しました")
-    }
-}
-
-private func effectivePort(_ url: URL) -> Int? {
-    if let port = url.port { return port }
-    switch url.scheme {
-    case "https": return 443
-    case "http": return 80
-    default: return nil
-    }
+    return nil
 }
 
 // MARK: - Routes
@@ -301,9 +213,12 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
     router.post("api/apps") { request, ctx -> Response in
         let admin = try await requireAdmin(request, context: context)
         try checkCSRF(request, session: admin.session, config: context.config)
-        let body: CreateAppRequest = try await decodeBody(request)
+        let body: CreateAppRequest = try await decodeBody(request, limit: jsonBodyLimit)
         guard !body.name.isEmpty, ["ios", "android", "desktop"].contains(body.platform) else {
             return jsonError(.badRequest, "bad_request", "入力内容が正しくありません")
+        }
+        if let message = bundleIDProblem(platform: body.platform, bundleID: body.bundle_id) {
+            return jsonError(.badRequest, "bad_request", message)
         }
         let app = try await apps.create(name: body.name, platform: body.platform, bundleID: body.bundle_id)
         try await context.audit.record(
@@ -327,16 +242,24 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         let admin = try await requireAdmin(request, context: context)
         try checkCSRF(request, session: admin.session, config: context.config)
         guard let id = ctx.parameters.get("id", as: Int.self),
-              try await apps.findByID(id) != nil
+              let current = try await apps.findByID(id)
         else {
             return jsonError(.notFound, "not_found", "アプリが見つかりません")
         }
-        let body: UpdateAppRequest = try await decodeBody(request)
+        let body: UpdateAppRequest = try await decodeBody(request, limit: jsonBodyLimit)
         if let platform = body.platform, !["ios", "android", "desktop"].contains(platform) {
             return jsonError(.badRequest, "bad_request", "プラットフォームが正しくありません")
         }
         if let name = body.name, name.isEmpty {
             return jsonError(.badRequest, "bad_request", "名前が空です")
+        }
+        // Validate the app as it will be after the change: switching an
+        // app to iOS/Android needs a bundle ID too, not only clearing one.
+        if let message = bundleIDProblem(
+            platform: body.platform ?? current.platform,
+            bundleID: body.bundle_id ?? current.bundleID
+        ) {
+            return jsonError(.badRequest, "bad_request", message)
         }
         let app = try await apps.update(id: id, name: body.name, platform: body.platform, bundleID: body.bundle_id)
         var appChanges: [String: String] = [:]
@@ -404,17 +327,30 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         let admin = try await requireAdmin(request, context: context)
         try checkCSRF(request, session: admin.session, config: context.config)
         guard let id = ctx.parameters.get("id", as: Int.self),
-              try await releases.findByID(id) != nil
+              let current = try await releases.findByID(id)
         else {
             return jsonError(.notFound, "not_found", "リリースが見つかりません")
         }
-        let body: UpdateReleaseRequest = try await decodeBody(request)
+        let body: UpdateReleaseRequest = try await decodeBody(request, limit: jsonBodyLimit)
         if let status = body.status, status != "active", status != "disabled" {
             return jsonError(.badRequest, "bad_request", "ステータスが正しくありません")
         }
-        let release = try await releases.update(
+        // A deleted release has no files left (docs/spec.md §6.1, §10):
+        // making it active again would publish a release that cannot be
+        // downloaded. The repository re-checks this in the UPDATE itself,
+        // in case the retention job deletes the release meanwhile.
+        let deletedMessage = "削除済みのリリースは有効/無効を切り替えられません"
+        if body.status != nil, current.status == "deleted" {
+            return jsonError(.conflict, "conflict", deletedMessage)
+        }
+        guard let release = try await releases.update(
             id: id, releaseNotes: body.release_notes, status: body.status, isProtected: body.is_protected
-        )
+        ) else {
+            return jsonError(.notFound, "not_found", "リリースが見つかりません")
+        }
+        if let status = body.status, release.status != status {
+            return jsonError(.conflict, "conflict", deletedMessage)
+        }
         var releaseChanges: [String: String] = [:]
         if let status = body.status { releaseChanges["status"] = status }
         if let notes = body.release_notes {
@@ -426,7 +362,7 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
             targetType: "release", targetId: id, ipAddress: clientIP(request, context: ctx),
             detailsJSON: AuditDetails.json(releaseChanges)
         )
-        return jsonResponse(ReleaseResponse(release!, artifacts: try await releases.artifacts(releaseID: id)))
+        return jsonResponse(ReleaseResponse(release, artifacts: try await releases.artifacts(releaseID: id)))
     }
 
     // MARK: Devices (admin session)
@@ -477,7 +413,7 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
             return jsonResponse(CSVImportResponse(results: results))
         }
 
-        let body: CreateDeviceRequest = try await decodeBody(request)
+        let body: CreateDeviceRequest = try await decodeBody(request, limit: jsonBodyLimit)
         guard DeviceRepository.isValidUDID(body.udid) else {
             return jsonError(.badRequest, "bad_request", "UDID の形式が正しくありません")
         }
@@ -508,7 +444,7 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         else {
             return jsonError(.notFound, "not_found", "端末が見つかりません")
         }
-        let body: UpdateDeviceRequest = try await decodeBody(request)
+        let body: UpdateDeviceRequest = try await decodeBody(request, limit: jsonBodyLimit)
 
         if let action = body.action {
             guard device.status == "pending" else {

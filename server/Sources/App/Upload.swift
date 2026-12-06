@@ -267,6 +267,15 @@ struct UploadService: Sendable {
         var newArtifacts: [NewArtifact] = []
         var iconPNG: Data?
 
+        // iOS/Android uploads are checked against the app's bundle ID; an
+        // app without one would let any build through (docs/spec.md §6.1).
+        // The app routes require it, but older rows may still lack it.
+        let expectedBundleID = app.bundleID ?? ""
+        if app.platform == "ios" || app.platform == "android",
+           expectedBundleID.trimmingCharacters(in: .whitespaces).isEmpty {
+            throw HTTPError(.badRequest, message: "アプリに bundle_id（パッケージ名）が登録されていません。先にアプリの設定で登録してください")
+        }
+
         switch app.platform {
         case "ios":
             guard files.count == 1, files[0].partName == "file" else {
@@ -280,8 +289,8 @@ struct UploadService: Sendable {
             } catch let error as IPAMetadataExtractor.ExtractError {
                 throw HTTPError(.badRequest, message: Self.describe(error))
             }
-            if let expected = app.bundleID, expected != metadata.bundleID {
-                throw HTTPError(.badRequest, message: "IPA の Bundle ID（\(metadata.bundleID)）がアプリの登録値（\(expected)）と一致しません")
+            if expectedBundleID != metadata.bundleID {
+                throw HTTPError(.badRequest, message: "IPA の Bundle ID（\(metadata.bundleID)）がアプリの登録値（\(expectedBundleID)）と一致しません")
             }
             if metadata.profile.expiresAt <= Date() {
                 throw HTTPError(.badRequest, message: "プロビジョニングプロファイルの有効期限が切れています")
@@ -330,8 +339,8 @@ struct UploadService: Sendable {
                 } catch let error as APKMetadataExtractor.ExtractError {
                     throw HTTPError(.badRequest, message: Self.describe(error))
                 }
-                if let expected = app.bundleID, expected != metadata.packageName {
-                    throw HTTPError(.badRequest, message: "APK のパッケージ名（\(metadata.packageName)）がアプリの登録値（\(expected)）と一致しません")
+                if expectedBundleID != metadata.packageName {
+                    throw HTTPError(.badRequest, message: "APK のパッケージ名（\(metadata.packageName)）がアプリの登録値（\(expectedBundleID)）と一致しません")
                 }
                 if let partABI, !metadata.nativeCode.isEmpty,
                    !metadata.nativeCode.contains(partABI) {
@@ -394,26 +403,19 @@ struct UploadService: Sendable {
         do {
             for index in newArtifacts.indices {
                 let file = files[index]
-                var safeName = Self.sanitizedFilename(file.filename)
-                if usedNames.contains(safeName) {
-                    // Several parts with the same original file name
-                    // (per-ABI files are often all called app.apk): the
-                    // moves would collide on the second one. Suffix the
-                    // storage name — it only has to be unique inside the
-                    // release directory.
-                    let nsName = safeName as NSString
-                    let ext = nsName.pathExtension
-                    let stem = nsName.deletingPathExtension
-                    safeName = ext.isEmpty ? "\(stem)-\(index + 1)" : "\(stem)-\(index + 1).\(ext)"
-                }
-                usedNames.insert(safeName)
-                let destination = (absoluteReleaseDir as NSString).appendingPathComponent(safeName)
+                // The original name (without any path) is what downloads
+                // are offered as; the storage name only has to be unique
+                // inside the release directory (docs/design/data-model.md).
+                let originalName = Self.sanitizedFilename(file.filename)
+                let storageName = Self.uniqueStorageName(for: originalName, avoiding: usedNames)
+                usedNames.insert(storageName)
+                let destination = (absoluteReleaseDir as NSString).appendingPathComponent(storageName)
                 try Self.fsyncFile(atPath: file.tempPath)
                 try FileManager.default.moveItem(atPath: file.tempPath, toPath: destination)
                 movedPaths.append(destination)
                 newArtifacts[index] = NewArtifact(
                     kind: newArtifacts[index].kind, abi: newArtifacts[index].abi,
-                    fileName: safeName, storagePath: "\(releaseDir)/\(safeName)",
+                    fileName: originalName, storagePath: "\(releaseDir)/\(storageName)",
                     size: newArtifacts[index].size, sha256: newArtifacts[index].sha256,
                     contentType: newArtifacts[index].contentType,
                     profileType: newArtifacts[index].profileType,
@@ -508,6 +510,22 @@ struct UploadService: Sendable {
             return "file"
         }
         return base
+    }
+
+    /// `name`, or — when several parts share an original file name (per-ABI
+    /// APKs are often all called app.apk) — the name with a numeric suffix
+    /// before the extension (`app-2.apk`), so the moves cannot collide.
+    static func uniqueStorageName(for name: String, avoiding used: Set<String>) -> String {
+        guard used.contains(name) else { return name }
+        let nsName = name as NSString
+        let ext = nsName.pathExtension
+        let stem = nsName.deletingPathExtension
+        var counter = 2
+        while true {
+            let candidate = ext.isEmpty ? "\(stem)-\(counter)" : "\(stem)-\(counter).\(ext)"
+            if !used.contains(candidate) { return candidate }
+            counter += 1
+        }
     }
 
     static func fsyncFile(atPath path: String) throws {

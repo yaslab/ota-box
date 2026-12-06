@@ -254,7 +254,14 @@ struct ReleaseRepository: Sendable {
         }
         guard !sets.isEmpty else { return try await findByID(id) }
         binds.append(.integer(id))
-        try await db.execute("UPDATE releases SET \(sets.joined(separator: ", ")) WHERE id = ?", binds)
+        // The status of a deleted release never changes (its files are
+        // gone). Checked in the statement itself, so a release the
+        // retention job deletes concurrently is not revived either; the
+        // caller sees the unchanged status in the returned record.
+        let guardDeleted = status != nil ? " AND status <> 'deleted'" : ""
+        try await db.execute(
+            "UPDATE releases SET \(sets.joined(separator: ", ")) WHERE id = ?\(guardDeleted)", binds
+        )
         return try await findByID(id)
     }
 
