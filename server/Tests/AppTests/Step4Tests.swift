@@ -550,8 +550,8 @@ final class Step4HTTPTests: XCTestCase {
         let releases = try await ReleaseRepository(db: env.db).list(appID: appRecord.id)
         XCTAssertEqual(releases.count, 1)
         let artifacts = try await ReleaseRepository(db: env.db).artifacts(releaseID: releases[0].id)
-        let storedPath = (env.dataDir as NSString)
-            .appendingPathComponent("builds/\(artifacts[0].storagePath)")
+        let storedPath = (env.config.buildsDir as NSString)
+            .appendingPathComponent(artifacts[0].storagePath)
         XCTAssertTrue(FileManager.default.fileExists(atPath: storedPath))
         let stored = try Data(contentsOf: URL(fileURLWithPath: storedPath))
         XCTAssertEqual(stored, ipa)
@@ -1512,7 +1512,7 @@ final class Step4MaintenanceTests: XCTestCase {
     ) async throws -> (release: ReleaseRecord, artifact: ArtifactRecord) {
         let repo = ReleaseRepository(db: env.db)
         let storagePath = "\(appID)/fixture-\(version).ipa"
-        let filePath = (env.dataDir as NSString).appendingPathComponent("builds/\(storagePath)")
+        let filePath = (env.config.buildsDir as NSString).appendingPathComponent(storagePath)
         try FileManager.default.createDirectory(
             at: URL(fileURLWithPath: filePath).deletingLastPathComponent(),
             withIntermediateDirectories: true
