@@ -9,6 +9,18 @@ permissions:
   contents: read
 
 jobs:
+  # Catches a broken openapi.yaml (e.g. an unquoted `Content-Type: text/csv`
+  # in a description). Default (recommended) ruleset: errors fail the job,
+  # warnings do not. A job of its own so it runs alongside the long build and
+  # a lint failure does not hide the Swift test results (ADR-0010).
+  openapi-lint:
+    name: Lint OpenAPI definition
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lint docs/design/api/openapi.yaml
+        run: npx --yes @redocly/cli@2.87.0 lint docs/design/api/openapi.yaml
+
   # Test and image build run in one job so the release build of the
   # Dockerfile build stage is compiled once: the image build below reuses it
   # from this runner's local Docker build cache. Split into two jobs, the
@@ -25,11 +37,6 @@ jobs:
       # v7 is required: this repository uses the SHA-256 object format,
       # which actions/checkout only supports since v6.0.3.
       - uses: actions/checkout@v7
-      # Catches a broken openapi.yaml (e.g. an unquoted `Content-Type: text/csv`
-      # in a description). Default (recommended) ruleset: errors fail the job,
-      # warnings do not. The version is pinned for reproducible results.
-      - name: Lint docs/design/api/openapi.yaml
-        run: npx --yes @redocly/cli@2.87.0 lint docs/design/api/openapi.yaml
       # Tests run inside the Dockerfile build stage so the base image is
       # specified in exactly one place (Dependabot does not update images
       # referenced from workflow files).

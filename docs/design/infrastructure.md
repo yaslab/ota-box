@@ -92,7 +92,7 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 
 `docs/design/api/openapi.yaml` が読めることと、設計として抜けがないことを、CI で確かめる（ADR-0010）。
 
-- CI のビルドのジョブで、checkout の直後に `npx --yes @redocly/cli@<バージョン> lint docs/design/api/openapi.yaml` を実行する。設定ファイルは置かず、Redocly CLI の既定（recommended）のルールを使う
+- CI で、ビルドのジョブとは別のジョブ（`openapi-lint`）を並行して動かし、`npx --yes @redocly/cli@<バージョン> lint docs/design/api/openapi.yaml` を実行する。lint が失敗しても Swift のテストの結果が見えるように、ビルドのジョブには入れない。設定ファイルは置かず、Redocly CLI の既定（recommended）のルールを使う
 - error があればジョブを失敗させる。warning は表示するだけで失敗させない
 - Redocly CLI のバージョンは `.github/workflows/ci.yml` で固定する。Dependabot は `npx` の引数のバージョンを更新しないため、更新は手動で行い、更新時に lint を手元で実行して error が増えないか確かめる
 - 認証不要のエンドポイント（`/auth/login` など）は、`security: []` を明示する（`security-defined` のルールが、認証の指定がない operation を error にするため）

@@ -34,7 +34,8 @@ recommended の内訳:
 
 ## 出典
 
-未確認: 以下の公式ドキュメントは今回は読んでおらず、上の内容は実行結果から確認した。
-
-- https://redocly.com/docs/cli/commands/lint
-- https://redocly.com/docs/cli/rules/built-in-rules
+- Redocly CLI「lint」 https://redocly.com/docs/cli/commands/lint （設定がなければ recommended を使うこと）
+- Redocly CLI「Built-in rules」 https://redocly.com/docs/cli/rules/built-in-rules
+- Redocly CLI「Recommended ruleset」「Minimal ruleset」「Spec ruleset」 https://redocly.com/docs/cli/rules/recommended 、 https://redocly.com/docs/cli/rules/minimal 、 https://redocly.com/docs/cli/rules/spec （`security-defined` の重さ。spec は仕様への適合だけを見るルールで、`security-defined` を含まないこと）
+- Redocly CLI「security-defined」 https://redocly.com/docs/cli/rules/oas/security-defined （認証不要の API にも空の `security` を書くよう勧めていること）
+- 終了コード（warning だけなら 0、error があると 1）と、operation に書いた `security: []` でこのルールが通ることは、ドキュメントに明記がなく、2.87.0 での実行結果で確かめた
