@@ -221,6 +221,11 @@ let allMigrations: [Migration] = [
     // dropped in a later migration. The current app-level icon is
     // carried over to each app's newest non-deleted release only; older
     // releases get no icon rather than sharing another release's file.
+    // The carried-over release keeps pointing at the old app-level path
+    // (<app_id>/icon.png, outside the release directory). If the
+    // application is rolled back, the previous version may overwrite
+    // that same path, so the carried-over release's icon can change to
+    // another release's icon; this is accepted for the rollback window.
     Migration(version: 5, compatibleDownTo: 1, statements: [
         "ALTER TABLE releases ADD COLUMN icon_path TEXT",
         """

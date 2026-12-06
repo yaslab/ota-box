@@ -326,6 +326,57 @@ final class ReleaseTests: XCTestCase {
         XCTAssertEqual(auditRows.first?.column("c")?.integer, 1)
     }
 
+    func testRetentionDeletesReleaseIconAndDirectory() async throws {
+        let env = try await makeAppTestEnv()
+        let app = try await AppRepository(db: env.db)
+            .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
+        let buildsDir = env.config.buildsDir
+        let old = try await insertRelease(
+            env: env, appID: app.id, version: "1.0", createdAt: "2026-01-01T00:00:00Z"
+        )
+        _ = try await insertRelease(
+            env: env, appID: app.id, version: "1.1", createdAt: Timestamp.format(Date())
+        )
+
+        // Put the old release's artifact and extracted icon in the same
+        // release directory, as the upload flow does.
+        let releaseDir = "\(app.id)/release-fixture"
+        let artifactPath = "\(releaseDir)/app.ipa"
+        let iconPath = "\(releaseDir)/icon.png"
+        let absoluteReleaseDir = (buildsDir as NSString).appendingPathComponent(releaseDir)
+        try FileManager.default.createDirectory(
+            atPath: absoluteReleaseDir, withIntermediateDirectories: true
+        )
+        try Data("fixture".utf8).write(
+            to: URL(fileURLWithPath: (buildsDir as NSString).appendingPathComponent(artifactPath))
+        )
+        try Data("icon".utf8).write(
+            to: URL(fileURLWithPath: (buildsDir as NSString).appendingPathComponent(iconPath))
+        )
+        try await env.db.execute(
+            "UPDATE release_artifacts SET storage_path = ? WHERE id = ?",
+            [.text(artifactPath), .integer(old.artifact.id)]
+        )
+        try await env.db.execute(
+            "UPDATE releases SET icon_path = ? WHERE id = ?",
+            [.text(iconPath), .integer(old.release.id)]
+        )
+
+        let result = try await ReleaseMaintenance.applyRetention(
+            db: env.db, buildsDir: buildsDir,
+            policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90, extraExcludedReleaseIDs: []),
+            audit: env.audit, now: Date(), logger: env.logger
+        )
+
+        XCTAssertEqual(result.deletedIDs, [old.release.id])
+        XCTAssertEqual(result.freedBytes, 11)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: (buildsDir as NSString).appendingPathComponent(artifactPath)))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: (buildsDir as NSString).appendingPathComponent(iconPath)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: absoluteReleaseDir))
+    }
+
     func testRetentionExtraExclusionHook() async throws {
         // Step 5 will pass pinned distribution-page releases through
         // extraExcludedReleaseIDs; the hook must already work.

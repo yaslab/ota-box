@@ -403,6 +403,68 @@ final class FoundationTests: XCTestCase {
         try await db.close()
     }
 
+    func testMigrationV5CarriesAppIconToNewestNonDeletedReleaseOnly() async throws {
+        let logger = Logger(label: "test")
+        let db = try await Database.openInMemory(logger: logger)
+
+        // Recreate a database as it was before migration v5.
+        try await db.execute(
+            """
+            CREATE TABLE schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL,
+                min_compatible_version INTEGER NOT NULL DEFAULT 1
+            )
+            """
+        )
+        for migration in allMigrations where migration.version < 5 {
+            for statement in migration.statements {
+                try await db.execute(statement)
+            }
+            try await db.execute(
+                """
+                INSERT INTO schema_migrations (version, applied_at, min_compatible_version)
+                VALUES (?, '2026-01-01T00:00:00Z', ?)
+                """,
+                [.integer(migration.version), .integer(migration.compatibleDownTo)]
+            )
+        }
+
+        // App 1 has an app-level icon. Its newest release is deleted, so
+        // the icon goes to the newest remaining (disabled) release only.
+        // App 2 has no icon, so its release must stay without one.
+        try await db.execute(
+            """
+            INSERT INTO apps (id, name, platform, bundle_id, icon_path, created_at, updated_at) VALUES
+                (1, 'With Icon', 'ios', 'com.example.icon', '1/icon.png',
+                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+                (2, 'Without Icon', 'ios', 'com.example.noicon', NULL,
+                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+            """
+        )
+        try await db.execute(
+            """
+            INSERT INTO releases
+                (id, app_id, version, build_number, status, is_protected, created_at) VALUES
+                (1, 1, '1.0', '1', 'active', 0, '2026-01-01T00:00:00Z'),
+                (2, 1, '1.1', '2', 'disabled', 0, '2026-01-02T00:00:00Z'),
+                (3, 1, '1.2', '3', 'deleted', 0, '2026-01-03T00:00:00Z'),
+                (4, 2, '1.0', '1', 'active', 0, '2026-01-01T00:00:00Z')
+            """
+        )
+
+        try await db.migrate(logger: logger)
+
+        let rows = try await db.query("SELECT id, icon_path FROM releases ORDER BY id")
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertNil(rows[0].column("icon_path")?.string)
+        XCTAssertEqual(rows[1].column("icon_path")?.string, "1/icon.png")
+        XCTAssertNil(rows[2].column("icon_path")?.string)
+        XCTAssertNil(rows[3].column("icon_path")?.string)
+
+        try await db.close()
+    }
+
     func testFileDatabaseUsesWAL() async throws {
         let logger = Logger(label: "test")
         let dir = NSTemporaryDirectory() + "ota-box-wal-\(UUID().uuidString)"
