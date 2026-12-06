@@ -1,0 +1,47 @@
+# OTA Box reverse proxy. See docs/design/infrastructure.md for the rationale
+# behind the body size limits and timeouts. Sizes are written in MiB on
+# purpose: in Caddy "MB" means 10^6 bytes, which would not match the API
+# server's limits (docs/spec.md §6.1, GB = 2^30 bytes).
+{
+	servers {
+		timeouts {
+			# Client read timeouts are per server, not per route. The body
+			# timeout is sized for the largest upload; other routes cap the
+			# body at 1MiB, so a slow body there holds little.
+			read_header 30s
+			read_body 30m
+		}
+	}
+}
+
+{$OTA_DOMAIN} {
+	encode zstd gzip
+
+	# Upload route: 4GiB of files plus 64MiB for multipart overhead.
+	# The request body is streamed to the API server (no request_buffers).
+	@upload {
+		method POST
+		path /api/apps/*/releases
+	}
+	handle @upload {
+		request_body {
+			max_size 4160MiB
+		}
+		reverse_proxy api:8080
+	}
+
+	# Everything else: small bodies only.
+	handle {
+		request_body {
+			max_size 1MiB
+		}
+		reverse_proxy api:8080
+	}
+
+	# Access log to stderr (Caddy's default output), not a file: Docker keeps
+	# it (size-capped in the compose file) and Vector collects it from Docker
+	# in phase 1.5 (docs/spec.md §10).
+	log {
+		format json
+	}
+}

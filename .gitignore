@@ -5,6 +5,9 @@
 # Environment / secrets
 .env
 
+# Local Ansible inventory (copy of infra/ansible/inventory/hosts.example.yml)
+infra/ansible/inventory/hosts.yml
+
 # Local data (development)
 data/
 

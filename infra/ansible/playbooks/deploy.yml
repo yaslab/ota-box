@@ -1,0 +1,33 @@
+---
+# Deploys (or rolls back) the API server image by calling the deploy script
+# on the VPS (docs/spec.md §4, docs/design/infrastructure.md).
+#   ansible-playbook playbooks/deploy.yml -e ota_image_digest=sha256:...
+#   ansible-playbook playbooks/deploy.yml -e ota_image_digest=sha256:... -e ota_rollback=true
+# The digest is printed in the CI job summary. A rollback may only target one
+# of the last 5 successful deploys; the script enforces this.
+- name: Deploy OTA Box
+  hosts: vps
+  become: true
+  gather_facts: false
+  vars:
+    ota_rollback: false
+  tasks:
+    - name: Check the digest
+      ansible.builtin.assert:
+        that:
+          - ota_image_digest is defined
+          - ota_image_digest is regex('^sha256:[0-9a-f]{64}$')
+        fail_msg: "Pass -e ota_image_digest=sha256:<64 hex digits> (from the CI job summary)."
+
+    - name: Run the deploy script
+      block:
+        - name: Run the deploy script
+          ansible.builtin.command:
+            argv: "{{ ['/usr/local/sbin/ota-box-deploy', ota_image_digest] + (['--rollback'] if ota_rollback | bool else []) }}"
+          register: deploy_result
+          changed_when: "'nothing to do' not in deploy_result.stderr"
+      always:
+        - name: Show the deploy script output
+          ansible.builtin.debug:
+            var: deploy_result.stderr_lines
+          when: deploy_result is defined

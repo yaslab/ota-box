@@ -1,0 +1,16 @@
+# Example inventory. Copy it to hosts.yml (git-ignored) next to this file
+# and fill in the real VPS; ansible.cfg reads inventory/hosts.yml.
+#   cp inventory/hosts.example.yml inventory/hosts.yml
+all:
+  vars:
+    # Domain served by Caddy (written to /srv/ota-box/caddy/caddy.env).
+    ota_domain: ota.example.com
+    # Host timezone. The automatic updates (03:00/03:30) and the automatic
+    # reboot (04:00) run at these local times.
+    ota_timezone: Asia/Tokyo
+  children:
+    vps:
+      hosts:
+        ota-box-1:
+          ansible_host: 192.0.2.10
+          ansible_user: debian

@@ -37,7 +37,12 @@ jobs:
         id: tag
         # Tag format is <commit-sha>-<build datetime UTC, YYYYMMDDHHMM> and a
         # pushed tag is never overwritten (docs/spec.md §4).
-        run: echo "tag=$(echo '${{ github.sha }}' | cut -c1-7)-$(date -u +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+        # The same build time goes into the org.opencontainers.image.created
+        # label, which the deploy script compares to refuse going backwards.
+        run: |
+          now=$(date -u +%s)
+          echo "tag=$(echo '${{ github.sha }}' | cut -c1-7)-$(date -u -d "@$now" +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v4
@@ -54,6 +59,9 @@ jobs:
           context: server
           load: true
           tags: ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+          labels: |
+            org.opencontainers.image.created=${{ steps.tag.outputs.created }}
+            org.opencontainers.image.revision=${{ github.sha }}
       - name: Boot the built image and check /healthz
         run: |
           docker run -d --name smoke -p 8080:8080 ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}

@@ -1,0 +1,4 @@
+---
+# Fixed, not a knob: the deploy script (infra/deploy/ota-box-deploy.sh) and
+# the compose file assume this layout (docs/design/infrastructure.md).
+ota_base_dir: /srv/ota-box

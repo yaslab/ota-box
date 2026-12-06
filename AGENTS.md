@@ -42,7 +42,8 @@ ota-box/
 ├── infra/
 │   ├── ansible/            # プレイブック、inventory、roles
 │   ├── compose/            # 本番用 docker-compose.yml
-│   └── caddy/              # Caddyfile
+│   ├── caddy/              # Caddyfile
+│   └── deploy/             # VPS に置くデプロイスクリプト
 ├── scripts/                # 開発・確認用の補助スクリプト
 └── .github/workflows/
 ```

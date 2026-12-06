@@ -1,0 +1,66 @@
+# Production stack for the VPS, installed by Ansible as
+# /srv/ota-box/compose/docker-compose.yml (docs/design/infrastructure.md).
+#
+# The API image is specified by digest, not by tag (docs/spec.md §4). The
+# digest lives in ./.env next to this file, which Compose reads on its own;
+# only the deploy script (infra/deploy/ota-box-deploy.sh) writes it. So plain
+# `docker compose ...` works on the host, e.g. for admin commands:
+#   cd /srv/ota-box/compose && docker compose exec api /app/ota-box ...
+#
+# Environment variables for the API container live in ../app.env, a separate
+# file from ../.env, so host-only values (GHCR_TOKEN, ...) never enter the
+# container.
+name: ota-box
+
+# Every container logs to stdout/stderr. Docker keeps the logs, capped by
+# size: access logs carry tokenized download URLs, so old entries must not
+# linger (docs/spec.md §10, docs/design/infrastructure.md).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  caddy:
+    image: caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    restart: unless-stopped
+    mem_limit: 256m
+    logging: *logging
+    env_file:
+      # OTA_DOMAIN, written by Ansible from the inventory.
+      - ../caddy/caddy.env
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      # A directory, not the single file: Ansible replaces files by rename,
+      # which a single-file bind mount would not see.
+      - ../caddy/config:/etc/caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+  api:
+    image: ghcr.io/yaslab/ota-box-api@${OTA_IMAGE_DIGEST:?OTA_IMAGE_DIGEST is required (run the deploy script)}
+    restart: unless-stopped
+    mem_limit: 768m
+    logging: *logging
+    env_file:
+      - ../app.env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8080"
+      DATA_DIR: /data
+    volumes:
+      # SQLite database and uploaded builds live on a host directory
+      # (ADR-0001), owned by uid 10001, the user the container runs as.
+      - ../data:/data
+    expose:
+      - "8080"
+
+volumes:
+  caddy_data:
+  caddy_config:

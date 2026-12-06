@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+# Swaps the API server image on the VPS (docs/spec.md §4, step 5 of the
+# deploy flow; details in docs/design/infrastructure.md "デプロイスクリプト").
+# Installed by Ansible as /usr/local/sbin/ota-box-deploy and run as root.
+#
+# Usage: ota-box-deploy sha256:<64 hex digits> [--rollback]
+#
+# Not yet implemented (see docs/plan/implementation-plan.md):
+#   - schema compatibility check (step 2)
+#   - mail notification on failure (step 7)
+#   - artifact attestation verification (phase 1.5)
+set -euo pipefail
+umask 077
+
+readonly BASE_DIR=/srv/ota-box
+readonly COMPOSE_DIR="$BASE_DIR/compose"
+readonly IMAGE_ENV="$COMPOSE_DIR/.env"
+readonly HOST_ENV="$BASE_DIR/.env"
+readonly STATE_DIR="$BASE_DIR/state"
+readonly HISTORY="$STATE_DIR/deploy-history.tsv"
+readonly LOCK="$STATE_DIR/deploy.lock"
+readonly DB_FILE="$BASE_DIR/data/db/ota-box.sqlite3"
+readonly BACKUP_DIR="$BASE_DIR/backups/pre-deploy"
+readonly IMAGE_REPO=ghcr.io/yaslab/ota-box-api
+readonly APP_UID=10001
+readonly BACKUP_KEEP=5
+readonly ROLLBACK_WINDOW=5
+readonly HEALTH_TIMEOUT=60
+
+log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
+die() { log "ERROR: $*"; exit 1; }
+usage() { die "usage: ota-box-deploy sha256:<64 hex digits> [--rollback]"; }
+
+# --- Arguments -------------------------------------------------------------
+
+digest=""
+mode=deploy
+for arg in "$@"; do
+  case "$arg" in
+    --rollback) mode=rollback ;;
+    sha256:*) [ -z "$digest" ] || usage; digest="$arg" ;;
+    *) usage ;;
+  esac
+done
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || usage
+
+# --- Helpers ---------------------------------------------------------------
+
+compose() {
+  docker compose --project-directory "$COMPOSE_DIR" \
+    -f "$COMPOSE_DIR/docker-compose.yml" "$@"
+}
+
+# Reads KEY=VALUE from the host .env without sourcing it as shell.
+host_env() {
+  sed -n "s/^$1=//p" "$HOST_ENV" | tail -n 1
+}
+
+current_digest() {
+  if [ -f "$IMAGE_ENV" ]; then
+    sed -n 's/^OTA_IMAGE_DIGEST=//p' "$IMAGE_ENV" | tail -n 1
+  fi
+}
+
+write_digest() {
+  local tmp
+  tmp=$(mktemp "$COMPOSE_DIR/.env.XXXXXX") || return 1
+  printf 'OTA_IMAGE_DIGEST=%s\n' "$1" > "$tmp" || return 1
+  chmod 0644 "$tmp" || return 1
+  mv -f "$tmp" "$IMAGE_ENV"
+}
+
+# Build date from the image label set by CI (UTC, ISO 8601), or empty.
+build_date() {
+  local value
+  value=$(docker image inspect \
+    --format '{{ index .Config.Labels "org.opencontainers.image.created" }}' \
+    "$IMAGE_REPO@$1" 2>/dev/null || true)
+  if [[ "$value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+    printf '%s' "$value"
+  fi
+}
+
+# Digests that a rollback may target: the newest successful deploys.
+rollback_targets() {
+  [ -f "$HISTORY" ] || return 0
+  awk -F'\t' '$5 == "success" { print $4 }' "$HISTORY" | tail -n "$ROLLBACK_WINDOW"
+}
+
+record() {
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "$mode" "${current:--}" "$digest" "$1" >> "$HISTORY"
+}
+
+refuse() { record refused; die "$*"; }
+
+backup_db() {
+  if [ ! -f "$DB_FILE" ]; then
+    log "No database yet; skipping the pre-deploy backup."
+    return 0
+  fi
+  local out
+  out="$BACKUP_DIR/ota-box-$(date -u +%Y%m%dT%H%M%SZ).sqlite3"
+  # Run as the container's user so sqlite3 never creates root-owned -wal or
+  # -shm files that the API server could not open afterwards.
+  # Called from an `||` list, where `set -e` does not apply: check each step.
+  setpriv --reuid="$APP_UID" --regid="$APP_UID" --clear-groups \
+    sqlite3 "$DB_FILE" ".backup '$out'" || return 1
+  log "Backed up the database to $out"
+  find "$BACKUP_DIR" -maxdepth 1 -name 'ota-box-*.sqlite3' -type f -print \
+    | sort -r | tail -n +"$((BACKUP_KEEP + 1))" | xargs -r rm -f --
+}
+
+# Prints the container states after a failed health check. The check goes
+# through the Caddy container, so a stopped Caddy fails it even when the API
+# server is fine; say which one it was.
+report_containers() {
+  if compose ps --status running --services 2>/dev/null | grep -qx caddy; then
+    log "Caddy was running, so the API server did not answer /healthz."
+  else
+    log "Caddy was not running; the health check goes through it, so the API server may be fine."
+  fi
+  compose ps -a >&2 || true
+}
+
+healthy() {
+  local waited=0
+  while [ "$waited" -lt "$HEALTH_TIMEOUT" ]; do
+    # The API port is not published on the host; ask from the Caddy
+    # container, whose image ships busybox wget.
+    if compose exec -T caddy wget -q -T 2 -O /dev/null http://api:8080/healthz 2>/dev/null; then
+      return 0
+    fi
+    sleep 2
+    waited=$((waited + 2))
+  done
+  return 1
+}
+
+switch_to() {
+  write_digest "$1" || return 1
+  compose up -d || return 1
+}
+
+prune_images() {
+  local keep
+  keep=$(rollback_targets)
+  docker image ls --digests --format '{{.Digest}}' "$IMAGE_REPO" | sort -u |
+    while read -r d; do
+      [ "$d" = "<none>" ] && continue
+      if ! printf '%s\n' "$keep" | grep -qxF "$d"; then
+        docker image rm "$IMAGE_REPO@$d" >/dev/null 2>&1 \
+          && log "Removed old local image $d" || true
+      fi
+    done
+}
+
+# --- Main ------------------------------------------------------------------
+
+mkdir -p "$STATE_DIR"
+exec 9> "$LOCK"
+flock -n 9 || die "Another deploy is running."
+
+current=$(current_digest)
+if [ "$digest" = "$current" ]; then
+  log "$digest is already running; nothing to do."
+  exit 0
+fi
+
+if [ "$mode" = rollback ] && ! rollback_targets | grep -qxF "$digest"; then
+  refuse "$digest is not among the last $ROLLBACK_WINDOW successful deploys; rollback refused."
+fi
+
+# Credentials are optional while the package is public. When set, log in
+# only for the pull and log out again, so the token is not left in
+# /root/.docker/config.json (docs/design/infrastructure.md).
+user=""
+token=""
+if [ -f "$HOST_ENV" ]; then
+  user=$(host_env GHCR_USERNAME)
+  token=$(host_env GHCR_TOKEN)
+fi
+logged_in=false
+if [ -n "$user" ] && [ -n "$token" ]; then
+  printf '%s' "$token" | docker login ghcr.io -u "$user" --password-stdin >/dev/null \
+    || refuse "Could not log in to GHCR."
+  logged_in=true
+elif [ -n "$user" ] || [ -n "$token" ]; then
+  refuse "Set both GHCR_USERNAME and GHCR_TOKEN in $HOST_ENV, or neither."
+fi
+unset token
+
+log "Pulling $IMAGE_REPO@$digest"
+pulled=true
+docker pull -q "$IMAGE_REPO@$digest" >/dev/null || pulled=false
+if [ "$logged_in" = true ]; then
+  docker logout ghcr.io >/dev/null 2>&1 || log "WARNING: docker logout ghcr.io failed."
+fi
+[ "$pulled" = true ] || refuse "Could not pull $IMAGE_REPO@$digest."
+
+new_date=$(build_date "$digest")
+[ -n "$new_date" ] || refuse "The image has no valid org.opencontainers.image.created label."
+if [ "$mode" = deploy ] && [ -n "$current" ]; then
+  current_date=$(build_date "$current")
+  if [ -n "$current_date" ] && [[ "$new_date" < "$current_date" ]]; then
+    refuse "The image was built at $new_date, before the running one ($current_date). Pass --rollback to go back."
+  fi
+fi
+
+backup_db || refuse "The pre-deploy database backup failed."
+
+log "Switching ${current:-<none>} -> $digest ($mode)"
+if switch_to "$digest" && healthy; then
+  record success
+  log "Deployed $digest."
+  prune_images
+  compose ps >&2
+  exit 0
+fi
+
+report_containers
+if [ -n "$current" ]; then
+  log "The new image did not start or failed its health check; switching back to $current."
+  switch_to "$current" || true
+  record failed
+  if healthy; then
+    die "Deploy of $digest failed its health check; reverted to $current."
+  fi
+  report_containers
+  die "Deploy of $digest failed and $current is not healthy either. Distribution is down; see the restore procedure in docs/spec.md §4."
+fi
+record failed
+die "Deploy of $digest failed its health check and there is no previous image to revert to."
