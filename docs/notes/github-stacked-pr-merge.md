@@ -42,6 +42,8 @@ PR #7 をマージしたとき、その上に積んでいた PR #8 について�
 
 そのため、下の PR をマージした後に上の PR の SHA を使う処理（CI の確認など）は、リベース後の SHA を取り直す必要がある。
 
+また、自動でリベースされると、手元にあった上の PR のブランチはリモートと食い違う（PR #8 の `step/1-infrastructure` で実際に起きた）。手元ではリモートから取り直し、古い手元のブランチを force push しないこと。
+
 ## このリポジトリでの影響
 
 - 実装ステップの PR はスタックで進めるため、マージは非同期マージの API で行う。一番下から順にマージする
@@ -49,5 +51,5 @@ PR #7 をマージしたとき、その上に積んでいた PR #8 について�
 
 ## 出典
 
-- [REST API endpoints for pull requests（GitHub Docs）](https://docs.github.com/en/rest/pulls/pulls)
+- [Merge a pull request asynchronously（GitHub Docs、REST API endpoints for pull requests）](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request-asynchronously): 「For a stacked pull request, the operation includes all open downstack pull requests.」
 - 実測: PR #7 のマージ（2026-12-06）と、それに伴う PR #8 の base 付け替えとリベース

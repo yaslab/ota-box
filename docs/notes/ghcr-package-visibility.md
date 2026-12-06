@@ -55,7 +55,7 @@ GitHub のドキュメントの記述:
 
 1. `https://ghcr.io/token?scope=repository:yaslab/ota-box-api:pull` に認証なしでアクセスし、トークンを得る。public のパッケージならこれで得られる
 2. `GET https://ghcr.io/v2/yaslab/ota-box-api/tags/list`（上のトークンを Bearer で付ける）でタグの一覧が返る
-3. `HEAD https://ghcr.io/v2/yaslab/ota-box-api/manifests/<タグ>` の応答ヘッダー `Docker-Content-Digest` が、そのタグのダイジェスト。同じパスで `<タグ>` の代わりにダイジェストを指定して引ければ、`docker pull ghcr.io/yaslab/ota-box-api@<ダイジェスト>` の形で取得できることも確認できる
+3. `HEAD https://ghcr.io/v2/yaslab/ota-box-api/manifests/<タグ>` の応答ヘッダー `Docker-Content-Digest` が、そのタグのダイジェスト。リクエストには `Accept` ヘッダーで、対応するマニフェストの型を示す（このパッケージは OCI のイメージインデックスなので `application/vnd.oci.image.index.v1+json` を含める。実際の確認では、インデックスとマニフェストの型を列挙して送った）。型を示さないと、レジストリによってはエラーになったり別の表現が返ったりして、ダイジェストが期待と違う、または取れないことがある。同じパスで `<タグ>` の代わりにダイジェストを指定して引ければ、`docker pull ghcr.io/yaslab/ota-box-api@<ダイジェスト>` の形で取得できることも確認できる
 
 ## このリポジトリでの影響
 
