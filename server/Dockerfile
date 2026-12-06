@@ -1,13 +1,15 @@
 # Build stage: pinned by digest for a reproducible compiler. This stage is
 # not shipped, so it does not need security patches; updates arrive as
 # Dependabot PRs that bump the digest.
-FROM swift:6.4-trixie@sha256:c19ad401b9d3c02fa92251dde56db48af06be2fcb91336eb3a5547f18d8130f1 AS build
+# It is split in two. The deps stage builds only the Swift package
+# dependencies: it depends only on the manifest, the lock file and the
+# vendored C targets, so CI keeps it in its build cache between runs and a
+# change to the App sources does not rebuild the dependencies. App and
+# AppTests are stubs there; the real sources replace them in the build
+# stage. The flags must match the build below, or the dependencies are
+# rebuilt.
+FROM swift:6.4-trixie@sha256:c19ad401b9d3c02fa92251dde56db48af06be2fcb91336eb3a5547f18d8130f1 AS deps
 WORKDIR /build
-# Dependencies first, in a layer of their own: it depends only on the
-# manifest, the lock file and the vendored C targets, so a change to the App
-# sources reuses it from the build cache (CI keeps that cache between runs).
-# App and AppTests are stubs here; the real sources replace them below.
-# The flags must match the build below, or the dependencies are rebuilt.
 COPY Package.swift Package.resolved ./
 COPY Sources/CArgon2 Sources/CArgon2
 COPY Sources/CInflate Sources/CInflate
@@ -15,6 +17,8 @@ RUN mkdir -p Sources/App Tests/AppTests \
     && touch Sources/App/main.swift Tests/AppTests/Stub.swift \
     && swift build -c release --static-swift-stdlib \
     && rm -rf Sources/App Tests
+
+FROM deps AS build
 COPY . .
 # The standard library is linked statically so the runtime image needs no
 # Swift runtime. Linux Swift has no ABI stability guarantee, so a pinned
