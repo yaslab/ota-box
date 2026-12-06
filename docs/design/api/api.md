@@ -1,6 +1,6 @@
 # API設計 補足
 
-`openapi.yaml` だけでは表しにくい、APIサーバー内部の処理方式を書く。要件は仕様書（`docs/spec.md`）を参照。エンドポイントの定義は `openapi.yaml` にあり、認証まわりはステップ3で、アプリ・リリース・端末まわりはステップ4で、配布まわりはステップ5で追加した。
+`openapi.yaml` だけでは表しにくい、APIサーバー内部の処理方式を書く。要件は仕様書（`docs/spec.md`）を参照。エンドポイントの定義は `openapi.yaml` にあり、認証まわりはステップ3で、アプリ・リリース・端末まわりはステップ4で、配布まわりはステップ5で、画面が使うホーム・管理画面まわりはステップ6で追加した。
 
 ## 認証まわりの約束
 
@@ -105,3 +105,13 @@
 - 代替画像は、ホーム・配布ページの表示と manifest の画像アセットで共通に使う、サーバーに同梱する静的アセットとする。DB やビルド保存ディレクトリには保存しない
 - 代替画像は 512×512 の PNG を1つ用意し、`server/Sources/App/Resources/fallback-icon.png` に置いて SwiftPM のリソースとして同梱する。図柄はこのリポジトリ用に生成した単純な幾何学図形（角丸のタイル、箱、ダウンロードの矢印）で、外部の画像素材は使っていないため、第三者のライセンスはかからない
 - 配信パスは `GET /assets/fallback-icon.png` とする。秘密を含まないため認証は不要で、キャッシュを許可する。セッション認可のアイコン取得と manifest 用の `icon.png` で代替画像になる場合は、認可を通った応答として同じファイルを返す
+
+## Web UI と画面用 API（ステップ6）
+
+- 画面は `server/Sources/App/Resources/web-ui.html` の静的なシェル1つで、JSON API を呼んでブラウザ側で描画する。シェル自体にはユーザーやリリースのデータを含めないため、セッションなしで返しても情報は漏れない。未ログインの配布ページはログイン案内だけを表示する。応答には `Cache-Control: no-store`、`Referrer-Policy: no-referrer`（ページトークンを含む URL を外部へ渡さないため）と CSP を付ける
+- 画面のパスは `/`（ホーム）、`/login`、`/totp`、`/password-reset`、`/password-reset/{token}`、`/activate/{token}`、`/totp-reset/{token}`、`/account/settings`、`/device-registration`、`/d/{page_token}`、`/distribution/{page_id}`、`/admin` 以下（`apps` / `pages` / `users` / `tokens` / `devices` / `audit-logs` / `failed-mail` / `profile-expiry`）とする。設計モックは `docs/design/ui/` の各ファイルと対応する
+- ホームの表示データは `GET /api/home`。ページトークンはハッシュだけを保存するため、ホームから既存ページのトークン URL は作れない。ホームはページ ID の配布ページへリンクし、表示データは `GET /api/distribution/{page_id}`、ダウンロードは `GET /distribution/{page_id}/releases/{release_id}/artifacts/{artifact_id}`、アイコンは `GET /distribution/{page_id}/icon.png` とする。セッションと閲覧権（管理者は全ページ可）の確認、失効・期限切れの `410` はトークン経路と同じ
+- 配布ページの表示データには `history`（そのアプリの有効なリリースを新しい順に）を含め、各リリースのリンクは表示対象と同じ方式で発行する（iOS はダウンロードトークン、Android / デスクトップはセッション認可パス）
+- 管理画面用の読み取り API は `GET /api/audit-logs`（`action` / `actor_type` / `actor_id` / `from` / `to` で絞り込み、`limit` は最大500、`offset` でページング）、`GET /api/failed-mail`（本文は選択も返却もしない）、`GET /api/profile-expiry`（既定30日、`days` で変更可）、`GET /api/devices/export.csv`（有効な端末のみ、`Cache-Control: private, no-store`）とし、いずれも管理者セッションを要求する
+- アップロード `POST /api/apps/{app_id}/releases` は、Bearer のアップロード用 API トークン（対象アプリに限定）のほか、管理画面からの管理者セッション＋CSRF でも受け付ける。監査ログの操作者と `releases.uploaded_by_user_id` / `uploaded_by_token_id` は、どちらの経路かで切り替える。どちらも無い場合は `401` とする
+- QRコード（配布ページ URL と TOTP の otpauth URL）は画面の JavaScript 内で生成する（バイトモード、誤り訂正レベル M、バージョン1〜10）。ページトークンや TOTP シークレットを外部サービスへ送らないためで、外部依存も持たない
