@@ -226,6 +226,13 @@ struct ZipArchive {
         guard entry.compressedSize <= maxSize * 2 + 1024 * 1024 else {
             throw ZipError.corrupt
         }
+        // The offset comes from the archive and can be as large as
+        // Int.max (ZIP64): check it against the source size before any
+        // arithmetic, so a malformed entry throws instead of trapping
+        // on overflow.
+        guard entry.localHeaderOffset <= source.count - 30 else {
+            throw ZipError.corrupt
+        }
         let header = try source.bytes(in: entry.localHeaderOffset..<(entry.localHeaderOffset + 30))
         let headerBytes = [UInt8](header)
         guard headerBytes.count == 30, Self.u32(headerBytes, 0) == 0x0403_4B50 else {
@@ -236,6 +243,9 @@ struct ZipArchive {
         let nameLength = Self.u16(headerBytes, 26)
         let extraLength = Self.u16(headerBytes, 28)
         let dataStart = entry.localHeaderOffset + 30 + nameLength + extraLength
+        guard entry.compressedSize <= source.count - dataStart else {
+            throw ZipError.corrupt
+        }
         let compressed = try source.bytes(in: dataStart..<(dataStart + entry.compressedSize))
         switch entry.method {
         case 0:

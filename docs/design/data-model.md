@@ -240,3 +240,17 @@ iOS の Ad Hoc ビルドに含まれる端末。In-House では作らない。
 | created_at | TEXT NOT NULL | |
 
 保持は1年。日次のジョブで古いものを削除する。
+
+## expiry_notifications
+
+プロファイルと署名証明書の期限通知の送信記録（マイグレーション v4 で追加）。同じ期限について毎日送り続けないよう、日次ジョブが通知済みをここに記録する。
+
+| 列 | 型 | 備考 |
+|---|---|---|
+| id | INTEGER PK | |
+| artifact_id | INTEGER NOT NULL REFERENCES release_artifacts(id) | |
+| kind | TEXT NOT NULL | `profile` / `signing_cert` |
+| expires_at | TEXT NOT NULL | 通知した期限 |
+| notified_at | TEXT NOT NULL | 通知日時 |
+
+索引: `(artifact_id, kind, expires_at)` にユニーク索引（UNIQUE 制約）。期限が変われば別の行になり、再通知される。

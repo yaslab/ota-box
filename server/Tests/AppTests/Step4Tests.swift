@@ -707,6 +707,36 @@ final class Step4HTTPTests: XCTestCase {
         XCTAssertThrowsError(try ZipArchive(data: data))
     }
 
+    func testZip64HugeLocalHeaderOffsetThrowsOnRead() throws {
+        // A ZIP64 entry whose local header offset is Int.max passes the
+        // central-directory checks (the value fits an Int) but must not
+        // overflow when read() adds the local header length to it: the
+        // read must throw a ZipError, not stop the process.
+        var data = Data()
+        func a32(_ v: UInt32) { data.append(contentsOf: [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)]) }
+        func a16(_ v: UInt16) { data.append(contentsOf: [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)]) }
+        func a64(_ v: UInt64) { for i in 0..<8 { data.append(UInt8((v >> (8 * UInt64(i))) & 0xFF)) } }
+        let name = [UInt8]("a.bin".utf8)
+        let centralOffset = data.count
+        a32(0x0201_4B50); a16(20); a16(20); a16(0); a16(0); a16(0); a16(0)
+        a32(0); a32(4); a32(4) // crc, compressed, uncompressed (not saturated)
+        a16(UInt16(name.count)); a16(12); a16(0); a16(0); a16(0); a32(0)
+        a32(0xFFFF_FFFF) // local header offset: saturated, value in ZIP64 extra
+        data.append(contentsOf: name)
+        a16(0x0001); a16(8); a64(UInt64(Int.max))
+        let centralSize = data.count - centralOffset
+        a32(0x0605_4B50); a16(0); a16(0); a16(1); a16(1)
+        a32(UInt32(centralSize)); a32(UInt32(centralOffset)); a16(0)
+        let zip = try ZipArchive(data: data)
+        let entry = try XCTUnwrap(zip.entries.first)
+        XCTAssertEqual(entry.localHeaderOffset, Int.max)
+        XCTAssertThrowsError(try zip.read(entry, maxSize: 1 << 20)) { error in
+            guard case ZipArchive.ZipError.corrupt = error else {
+                return XCTFail("unexpected error: \(error)")
+            }
+        }
+    }
+
     func testOversizedPNGDimensionsRejected() {
         func chunk(_ type: String, _ payload: [UInt8]) -> Data {
             var out = Data()
@@ -753,6 +783,33 @@ final class Step4HTTPTests: XCTestCase {
 
     func testTruncatedResourcesResolveToNil() {
         XCTAssertNil(BinaryResources.resolveString(id: 0x7F01_0000, in: Data([0x02, 0x00, 0x0C, 0x00])))
+    }
+
+    func testTruncatedTypeChunkHeaderResolvesToNil() {
+        // A resources.arsc whose type chunk is cut off after 12 bytes:
+        // the caller can see the chunk starts inside the package, but
+        // the entry count and entries start sit at +12/+16, past the
+        // end of the data. Resolution must return nil, not read out of
+        // bounds.
+        var bytes = [UInt8](repeating: 0, count: 312)
+        func w16(_ off: Int, _ v: Int) {
+            bytes[off] = UInt8(v & 0xFF)
+            bytes[off + 1] = UInt8((v >> 8) & 0xFF)
+        }
+        func w32(_ off: Int, _ v: Int) {
+            for i in 0..<4 { bytes[off + i] = UInt8((v >> (8 * i)) & 0xFF) }
+        }
+        // Resource table header (12 bytes), one package.
+        w16(0, 0x0002); w16(2, 12); w32(4, bytes.count); w32(8, 1)
+        // Package chunk at 12: header is 288 bytes, id 0x7F; the type-ID
+        // offset at +284 stays 0.
+        w16(12, 0x0200); w16(14, 288); w32(16, 300); w32(20, 0x7F)
+        // Type chunk at 300, truncated after 12 bytes (the data ends at
+        // 312). Its size claims exactly the remaining bytes so the scan
+        // reaches the entry reader.
+        w16(300, 0x0201); w16(302, 20); w32(304, 12)
+        bytes[308] = 1 // type ID 0x01 (with the zero type-ID offset)
+        XCTAssertNil(BinaryResources.resolveString(id: 0x7F01_0000, in: Data(bytes)))
     }
 
     func testProfileTypesAndPlainPlistFallback() throws {

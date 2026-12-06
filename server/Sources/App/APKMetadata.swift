@@ -543,6 +543,7 @@ enum BinaryResources {
             let chunkType = ZipArchive.u16(bytes, p)
             let chunkSize = ZipArchive.u32(bytes, p + 4)
             guard chunkSize >= 8 else { break }
+            guard p + chunkSize <= packageEnd else { break }
             if chunkType == 0x0201 {
                 let chunkTypeID = Int(bytes[p + 8]) + typeIdOffset
                 if chunkTypeID == typeID {
@@ -555,6 +556,11 @@ enum BinaryResources {
     }
 
     private static func readEntry(_ bytes: [UInt8], typeChunk: Int, entryIndex: Int, globalStrings: [String]) -> String? {
+        // The caller only knows the chunk starts inside the package; the
+        // fixed part of the type header read below spans 20 bytes, and a
+        // truncated resources.arsc must fail here instead of reading
+        // past the end of the data.
+        guard typeChunk + 20 <= bytes.count else { return nil }
         let headerSize = ZipArchive.u16(bytes, typeChunk + 2)
         let entryCount = ZipArchive.u32(bytes, typeChunk + 12)
         let entriesStart = ZipArchive.u32(bytes, typeChunk + 16)
