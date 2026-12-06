@@ -36,6 +36,9 @@ func buildApplication(config: AppConfig) async throws -> some ApplicationProtoco
     await jobs.register(name: "audit-log-retention") {
         try await audit.deleteOlderThanOneYear()
     }
+    await jobs.register(name: "install-event-retention") {
+        try await InstallEventRepository(db: db).deleteOlderThanOneYear()
+    }
     // Leftover upload temp files: at startup nothing can be in flight, so
     // everything in the temp directory is stale (docs/design/api/api.md).
     ReleaseMaintenance.cleanupUploadTemp(uploadTempDir: config.uploadTempDir, olderThan: 0, logger: logger)
@@ -131,6 +134,7 @@ func buildApplication(
     }
     registerAuthRoutes(router: router, context: context)
     registerAppRoutes(router: router, context: context, logger: logger)
+    registerDistributionRoutes(router: router, context: context, logger: logger)
 
     var app = Application(
         router: router,

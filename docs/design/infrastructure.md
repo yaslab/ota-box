@@ -1,6 +1,6 @@
 # インフラ・運用設計
 
-仕様書（`docs/spec.md` セクション4、10）の要件を実現するための詳細を書く。現時点では、バージョンの固定と更新、ホストの構成とデプロイ、OpenAPI 定義の検査、大きなファイルの受け取りと SQLite の設定、MVP の最小限の監視だけを書いている。
+仕様書（`docs/spec.md` セクション4、10）の要件を実現するための詳細を書く。現時点では、バージョンの固定と更新、ホストの構成とデプロイ、OpenAPI 定義の検査、大きなファイルの受け取りと送出、SQLite の設定、MVP の最小限の監視だけを書いている。
 
 ## バージョンの固定と更新
 
@@ -28,6 +28,14 @@
 - `reverse_proxy` はリクエストボディをバッファせずに APIサーバーへ流す（`request_buffers` を設定しない）。Caddy 側でディスクやメモリに溜めると、上限いっぱいのファイルで資源を使い切るため
 - APIサーバー（Hummingbird）側でも、アップロードの経路にだけ同じ上限を設定し、ボディをストリーミングで受け取る（処理方式は `api/api.md`）
 
+## Caddy の設定（ファイルの送出）
+
+- ビルド保存ディレクトリ（ホストの `data/builds/`）を Caddy のコンテナに `/srv/builds` として読み取り専用でマウントする。Caddyfile にはこのディレクトリを直接公開する経路は置かず、API サーバーの認可を通った応答だけがファイルを指せるようにする
+- API サーバーは認可を通した場合に、空の本文と `X-Accel-Redirect: /<ビルド保存ディレクトリ内の相対パス>`、`Content-Type`、`Content-Disposition`、`Cache-Control` を返す。Caddy は `reverse_proxy` の `handle_response` でこのヘッダーを見て、`root /srv/builds` でパスを書き換えて `file_server` に渡す（nginx の `X-Accel-Redirect` 相当）。Range リクエスト、`Content-Length`、sendfile は Caddy が担う
+- `file_server` は拡張子から Content-Type を推定し、保存先のファイル名も元のファイル名と一致しないため、API サーバーが決めた `Content-Type` と `Content-Disposition`（と `Cache-Control`）を応答に付け直し、`X-Accel-Redirect` 自体はクライアントに返さない
+- アップロードの一時ディレクトリ（`builds/.tmp/`）は `file_server` の `hide` で隠す。認可を通らないパスでファイルが返ることはないが、万一 API サーバーが一時ファイルを指しても送出されないようにする
+- ローカル開発（`compose.dev.yaml`）には Caddy が無いため、ファイル配信の応答は空の本文になる。本番は常に Caddy 経由とする
+
 ## ホスト上の配置
 
 Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-box` に固定する（デプロイスクリプトもこのパスを前提にする）。
@@ -54,6 +62,7 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 - サービスは Caddy と APIサーバー（監視・ログ基盤はフェーズ1.5で足す）
 - メモリ上限（`mem_limit`）: APIサーバー 768MB、Caddy 256MB。メモリ 2GB の VPS で、OS と監視・ログ基盤（合計 500MB 程度。仕様書 セクション4）の分を残す。実際の使用量を見て調整する
 - APIサーバーのポートはホストに公開しない。外からは Caddy 経由だけで届く
+- Caddy にはビルド保存ディレクトリ（ホストの `data/builds/`）を `/srv/builds` として読み取り専用でマウントする（上記「ファイルの送出」）
 - APIサーバーには、データのディレクトリを環境変数 `DATA_DIR`（コンテナの中では `/data`。ホストの `data/` をマウントする）で渡す。APIサーバーはその下に次を置く。デプロイスクリプトのバックアップもこの配置を前提にするため、ステップ2以降で変える場合はデプロイスクリプトも合わせて変える
   - SQLite の DB: `$DATA_DIR/db/ota-box.sqlite3`
   - ビルドの実ファイル: `$DATA_DIR/builds/`

@@ -56,6 +56,12 @@ let package = Package(
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),
                 .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
+            ],
+            resources: [
+                // The 512x512 fallback image shown when a release has no
+                // extracted icon (docs/design/api/api.md). Generated for
+                // this repository; no third-party artwork.
+                .copy("Resources/fallback-icon.png")
             ]
         ),
         .testTarget(

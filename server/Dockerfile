@@ -9,7 +9,9 @@ COPY . .
 # build stage next to an unpinned Swift runtime could drift apart; with a
 # static stdlib that problem disappears.
 RUN swift build -c release --static-swift-stdlib \
-    && cp "$(swift build -c release --show-bin-path)/ota-box" /build/ota-box
+    && bin_path="$(swift build -c release --show-bin-path)" \
+    && cp "$bin_path/ota-box" /build/ota-box \
+    && cp -R "$bin_path/ota-box-server_App.resources" /build/ota-box-server_App.resources
 
 # aapt2 stage: APK metadata extraction uses `aapt2 dump badging`
 # (docs/design/api/api.md). The binary comes from the aapt2 artifact
@@ -47,6 +49,9 @@ RUN apt-get update \
     && useradd --uid 10001 --gid app --no-create-home app
 WORKDIR /app
 COPY --from=build /build/ota-box /app/ota-box
+# SwiftPM resource bundle (the fallback icon). Bundle.module looks for it
+# next to the executable.
+COPY --from=build /build/ota-box-server_App.resources /app/ota-box-server_App.resources
 COPY --from=aapt2 /tmp/aapt2/aapt2 /usr/local/bin/aapt2
 COPY --from=aapt2 /tmp/aapt2/NOTICE /usr/local/share/aapt2/NOTICE
 # Default data directory (DATA_DIR=./data, relative to WORKDIR). Production

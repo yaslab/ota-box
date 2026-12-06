@@ -3,9 +3,9 @@ info:
   title: OTA Box API
   version: 0.1.0
   description: |
-    OTA Box の API 定義。認証まわり（ステップ3）と、アプリ・リリース・
-    端末まわり（ステップ4）のエンドポイントを定義する。配布まわりは
-    ステップ5以降で追加する。
+    OTA Box の API 定義。認証まわり（ステップ3）、アプリ・リリース・
+    端末まわり（ステップ4）、配布まわり（ステップ5）のエンドポイントを
+    定義する。配布ページの HTML 自体はステップ6で作る。
     要件は docs/spec.md、認証の方式は docs/design/security.md を参照。
 servers:
   - url: /
@@ -16,6 +16,8 @@ tags:
     description: ログイン中の本人の操作
   - name: admin
     description: 管理者セッションで認可する管理 API
+  - name: distribution
+    description: 配布ページの表示とファイル配信
 components:
   securitySchemes:
     sessionCookie:
@@ -306,6 +308,210 @@ components:
                 enum: [registered, pending, existing, error]
               message:
                 type: [string, "null"]
+    DistributionPage:
+      type: object
+      required: [id, app_id, name, status, release_mode, user_ids, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+        app_id:
+          type: integer
+        name:
+          type: string
+        status:
+          type: string
+          enum: [active, revoked]
+        expires_at:
+          type: [string, "null"]
+          description: 有効期限（ISO 8601 UTC）。null は無期限
+        release_mode:
+          type: string
+          enum: [latest, pinned]
+          description: latest は表示時点の最新リリース、pinned は特定リビジョン固定
+        pinned_release_id:
+          type: [integer, "null"]
+          description: pinned の場合の対象リリース。latest では null
+        user_ids:
+          type: array
+          items:
+            type: integer
+          description: 閲覧を許可するユーザーの ID
+        created_at:
+          type: string
+        updated_at:
+          type: string
+        page_token:
+          type: string
+          description: |
+            ページトークンそのもの。作成時と再発行時にだけ返し、一覧・詳細
+            には含めない（DB にはハッシュだけを保存する）
+        page_url:
+          type: string
+          description: 配布ページの URL。page_token と同じく発行時にだけ返す
+    DistributionPageCreate:
+      type: object
+      required: [app_id, name]
+      properties:
+        app_id:
+          type: integer
+        name:
+          type: string
+        release_mode:
+          type: string
+          enum: [latest, pinned]
+          description: 省略時は pinned_release_id の有無で決める
+        pinned_release_id:
+          type: integer
+          description: pinned の場合に必須。そのアプリの有効なリリースであること
+        expires_at:
+          type: string
+          description: 有効期限（ISO 8601）。未来の日時であること
+        user_ids:
+          type: array
+          items:
+            type: integer
+          description: 閲覧を許可するユーザーの ID
+    DistributionPageUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+        release_mode:
+          type: string
+          enum: [latest, pinned]
+        pinned_release_id:
+          type: [integer, "null"]
+          description: |
+            null を渡すと latest に戻す。省略すると変更しない。
+            release_mode と矛盾する指定は 400
+        expires_at:
+          type: [string, "null"]
+          description: null を渡すと無期限にする。省略すると変更しない
+        user_ids:
+          type: array
+          items:
+            type: integer
+          description: 閲覧を許可するユーザーをこの一覧に置き換える。省略すると変更しない
+    DistributionArtifact:
+      type: object
+      required: [id, kind, file_name, size, sha256, content_type]
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+          enum: [ios-ipa, android-apk, macos, windows, linux]
+        abi:
+          type: [string, "null"]
+        file_name:
+          type: string
+        size:
+          type: integer
+        sha256:
+          type: string
+        content_type:
+          type: string
+        profile_type:
+          type: [string, "null"]
+          enum: [adhoc, inhouse, null]
+        profile_expires_at:
+          type: [string, "null"]
+        signing_cert_expires_at:
+          type: [string, "null"]
+        download_url:
+          type: string
+          description: |
+            Android / デスクトップのセッション認可ダウンロードパス。
+            iOS と、ダウンロード不可のリリースでは含めない
+        manifest_url:
+          type: string
+          description: iOS の manifest URL（ダウンロードトークン付き）
+        install_url:
+          type: string
+          description: iOS の itms-services インストール URL
+    DistributionRelease:
+      type: object
+      required: [id, app_id, version, build_number, status, is_protected, created_at, download_available, artifacts]
+      properties:
+        id:
+          type: integer
+        app_id:
+          type: integer
+        version:
+          type: string
+        build_number:
+          type: string
+        release_notes:
+          type: [string, "null"]
+        status:
+          type: string
+          enum: [active, disabled, deleted]
+        is_protected:
+          type: boolean
+        created_at:
+          type: string
+        download_available:
+          type: boolean
+          description: status が active のときだけ true
+        artifacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/DistributionArtifact"
+    DeviceCompatibility:
+      type: object
+      required: [status, devices]
+      properties:
+        status:
+          type: string
+          enum: [included, not_included, no_devices, unlimited, not_applicable]
+          description: |
+            Ad Hoc では included / not_included / no_devices、In-House は
+            unlimited、iOS 以外は not_applicable
+        devices:
+          type: array
+          items:
+            type: object
+            required: [id, included]
+            properties:
+              id:
+                type: integer
+              product:
+                type: [string, "null"]
+              os_version:
+                type: [string, "null"]
+              included:
+                type: boolean
+                description: その端末がビルドのプロファイルに含まれるか。UDID は返さない
+    Distribution:
+      type: object
+      required: [page, app, icon_url, device_compatibility]
+      properties:
+        page:
+          $ref: "#/components/schemas/DistributionPage"
+        app:
+          type: object
+          required: [id, name, platform]
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+            platform:
+              type: string
+              enum: [ios, android, desktop]
+            bundle_id:
+              type: [string, "null"]
+        release:
+          $ref: "#/components/schemas/DistributionRelease"
+          description: 表示対象リリース。無い場合は含めない
+        icon_url:
+          type: string
+          description: |
+            表示対象リリースのセッション認可アイコン取得パス。
+            表示対象リリースが無い場合は代替画像のパス
+        device_compatibility:
+          $ref: "#/components/schemas/DeviceCompatibility"
+
   responses:
     BadRequest:
       description: 入力エラー
@@ -333,6 +539,12 @@ components:
             $ref: "#/components/schemas/Error"
     Conflict:
       description: 競合（重複、最後の管理者の保護など）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Gone:
+      description: 配布ページが失効・期限切れで利用できない
       content:
         application/json:
           schema:
@@ -1486,3 +1698,395 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/pages:
+    get:
+      tags: [admin]
+      summary: 配布ページ一覧（管理者）
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: app_id
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 配布ページの一覧（ページトークンは含まない）
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DistributionPage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [admin]
+      summary: 配布ページ作成（管理者）
+      description: |
+        ページトークンとページ URL はこの応答でのみ返す。
+        対象リリースやユーザーが存在しない場合は 400。
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DistributionPageCreate"
+      responses:
+        "201":
+          description: 作成した配布ページ（page_token と page_url を含む）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DistributionPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/pages/{id}:
+    get:
+      tags: [admin]
+      summary: 配布ページ詳細（管理者）
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 配布ページ（ページトークンは含まない）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DistributionPage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [admin]
+      summary: 配布ページ変更（管理者）
+      description: 失効済みページの変更は 409。
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DistributionPageUpdate"
+      responses:
+        "200":
+          description: 変更後の配布ページ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DistributionPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/pages/{id}/revoke:
+    post:
+      tags: [admin]
+      summary: 配布ページ失効（管理者）
+      description: |
+        以後、ページの表示もファイルの取得もできない。発行済みの
+        ダウンロードトークンも検証時に拒否される。失効済みページへの
+        繰り返しは現在の状態を返す。
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 失効した配布ページ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DistributionPage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/pages/{id}/rotate-token:
+    post:
+      tags: [admin]
+      summary: ページトークン再発行（管理者）
+      description: |
+        新しいページトークンとページ URL をこの応答でのみ返す。旧 URL は
+        使えなくなる。失効済みページでは 409。
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/csrfToken"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 配布ページ（新しい page_token と page_url を含む）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DistributionPage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/distribution-pages/{page_token}:
+    get:
+      tags: [distribution]
+      summary: 配布ページの表示データ
+      description: |
+        ログイン済みで閲覧を許可されたユーザー（管理者は全ページ可）だけが
+        取得できる。この取得の時点で表示対象リリースを確定し、iOS では
+        ユーザーごと・リリースごとのダウンロードトークンを発行して
+        manifest / インストール URL を返す。失効・期限切れのページは 410。
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: page_token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ページ、アプリ、表示対象リリース、アイコン URL、端末の対応状況
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Distribution"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          $ref: "#/components/responses/Gone"
+  /d/{page_token}/releases/{release_id}/artifacts/{artifact_id}:
+    get:
+      tags: [distribution]
+      summary: Android / デスクトップファイルのダウンロード
+      description: |
+        セッションとページの閲覧権で認可する。ファイル本体は Caddy が
+        送出する（API サーバーは X-Accel-Redirect で指示する）。
+        iOS のファイルはこの経路では返さない。
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: page_token
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: release_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: artifact_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: ファイル本体（Content-Type と Content-Disposition は API サーバーが決める）
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "410":
+          $ref: "#/components/responses/Gone"
+  /d/{page_token}/releases/{release_id}/icon.png:
+    get:
+      tags: [distribution]
+      summary: 表示対象リリースのアイコン（セッション認可）
+      description: |
+        そのページの表示対象リリースのアイコンだけを返す。抽出できな
+        かった場合（デスクトップを含む）は 404 にせず代替画像を返す。
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: page_token
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: release_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 抽出済みアイコン、または代替画像
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          $ref: "#/components/responses/Gone"
+  /assets/fallback-icon.png:
+    get:
+      tags: [distribution]
+      summary: 代替画像
+      description: 表示対象リリースが無い場合に使う静的アセット。認証不要。
+      security: []
+      responses:
+        "200":
+          description: 512x512 の代替画像
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+  /i/{download_token}/manifest.plist:
+    get:
+      tags: [distribution]
+      summary: iOS OTA manifest
+      description: |
+        セッションなしで、署名付きダウンロードトークンで認可する
+        （iOS がブラウザセッションの外から取得するため）。中の IPA と
+        アイコンの URL にも同じダウンロードトークンを使う。
+        display-image と full-size-image は省略せず、どちらも icon.png
+        の URL を入れる。
+      security: []
+      parameters:
+        - name: download_token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: manifest plist
+          content:
+            text/xml:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "410":
+          $ref: "#/components/responses/Gone"
+  /i/{download_token}/app.ipa:
+    get:
+      tags: [distribution]
+      summary: IPA 本体
+      description: |
+        セッションなしで、署名付きダウンロードトークンで認可する。
+        ファイル本体は Caddy が送出する。
+      security: []
+      parameters:
+        - name: download_token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: IPA 本体
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          $ref: "#/components/responses/Gone"
+  /i/{download_token}/icon.png:
+    get:
+      tags: [distribution]
+      summary: manifest 用アイコン
+      description: |
+        セッションなしで、署名付きダウンロードトークンで認可する。
+        対象リリースからアイコンを抽出できなかった場合（icon_path が
+        NULL の場合）も 404 にはせず、200 で代替画像を返す。トークンが
+        不正な場合は通常どおりエラーになる。
+      security: []
+      parameters:
+        - name: download_token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 抽出済みアイコン、または代替画像（icon_path が NULL でも 200）
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "410":
+          $ref: "#/components/responses/Gone"
