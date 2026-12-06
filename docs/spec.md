@@ -397,6 +397,7 @@ App Store Connect API（JWT認証、APIキー .p8）で以下を自動化でき�
 ### セキュリティパッチの自動適用
 
 - ホストOS（Debian）: `unattended-upgrades` でセキュリティ更新のみを自動適用する（Debian Security リポジトリ）。通常の機能更新は自動化せず、Ansible 実行時に合わせて手動で行う
+  - 例外として、Docker 公式のリポジトリから入れる Docker Engine（`docker-ce`、`containerd.io` 等）は、セキュリティ以外の更新も含めて自動で適用する。Docker のリポジトリにはセキュリティ更新だけのアーカイブがなく、コンテナからの脱出につながりうる脆弱性の修正を早く入れるため（ADR-0009）
   - カーネル更新などで再起動が必要な場合は、深夜帯（例: 04:00）に自動再起動し、実施を管理者へ通知する。再起動が必要な状態が数日続いたらアラートする
   - 適用結果はログに残し、保留中のセキュリティ更新の有無を node_exporter の textfile 収集経由で Grafana でも監視する
 - コンテナイメージ: `unattended-upgrades` の対象外なので、別の仕組みにする

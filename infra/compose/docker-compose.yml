@@ -12,11 +12,21 @@
 # container.
 name: ota-box
 
+# Every container logs to stdout/stderr. Docker keeps the logs, capped by
+# size: access logs carry tokenized download URLs, so old entries must not
+# linger (docs/spec.md §10, docs/design/infrastructure.md).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   caddy:
     image: caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
     restart: unless-stopped
     mem_limit: 256m
+    logging: *logging
     env_file:
       # OTA_DOMAIN, written by Ansible from the inventory.
       - ../caddy/caddy.env
@@ -30,7 +40,6 @@ services:
       - ../caddy/config:/etc/caddy:ro
       - caddy_data:/data
       - caddy_config:/config
-      - caddy_logs:/var/log/caddy
     depends_on:
       - api
 
@@ -38,6 +47,7 @@ services:
     image: ghcr.io/yaslab/ota-box-api@${OTA_IMAGE_DIGEST:?OTA_IMAGE_DIGEST is required (run the deploy script)}
     restart: unless-stopped
     mem_limit: 768m
+    logging: *logging
     env_file:
       - ../app.env
     environment:
@@ -54,4 +64,3 @@ services:
 volumes:
   caddy_data:
   caddy_config:
-  caddy_logs:

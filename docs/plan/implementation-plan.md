@@ -24,7 +24,7 @@
 
 ### ステップ1: インフラ基盤
 
-- Ansible の「初期設定」と「構成の反映」のプレイブック: Debian の初期設定、`unattended-upgrades`（セキュリティ更新のみ）、Docker、ディレクトリ構成、ファイアウォール。`.env` と `app.env` は秘密を含むため手動で置き、Ansible は有無だけを確かめる
+- Ansible の「初期設定」と「構成の反映」のプレイブック: Debian の初期設定、`unattended-upgrades`（セキュリティ更新のみ。Docker Engine は例外で、すべての更新を自動で入れる。ADR-0009）、Docker、ディレクトリ構成、ファイアウォール。`.env` と `app.env` は秘密を含むため手動で置き、Ansible は有無だけを確かめる
 - Docker Compose の構成: Caddy、APIサーバー、SQLite とビルド保存のボリューム（仕様書セクション4、`docs/design/infrastructure.md`）
 - デプロイスクリプト（VPS 上のシェルスクリプト。MVP では手元の Ansible から呼び出す。ADR-0004）と、GHCR の古いイメージタグの掃除
   - スキーマの互換性の確認はステップ2、失敗の通知はステップ7で足す（`docs/design/infrastructure.md`「デプロイスクリプト」）

@@ -1,4 +1,6 @@
-# Example inventory. Copy and adjust for the real VPS.
+# Example inventory. Copy it to hosts.yml (git-ignored) next to this file
+# and fill in the real VPS; ansible.cfg reads inventory/hosts.yml.
+#   cp inventory/hosts.example.yml inventory/hosts.yml
 all:
   vars:
     # Domain served by Caddy (written to /srv/ota-box/caddy/caddy.env).

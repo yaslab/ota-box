@@ -32,7 +32,9 @@
 # apt.conf lists add up across files, so the Debian default patterns in
 # 50unattended-upgrades (which include point-release updates) are cleared
 # first. The security archive's codename is "<release>-security".
-- name: Restrict unattended-upgrades to security updates, reboot at 04:00 if needed
+# Docker's repository has no security-only archive, so all of its updates
+# are applied automatically (ADR-0009).
+- name: Limit unattended-upgrades to security updates and Docker, reboot at 04:00 if needed
   ansible.builtin.copy:
     dest: /etc/apt/apt.conf.d/52ota-box-unattended-upgrades
     mode: "0644"
@@ -40,6 +42,7 @@
       #clear Unattended-Upgrade::Origins-Pattern;
       Unattended-Upgrade::Origins-Pattern {
           "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+          "origin=Docker,codename=${distro_codename}";
       };
       Unattended-Upgrade::Automatic-Reboot "true";
       Unattended-Upgrade::Automatic-Reboot-Time "04:00";

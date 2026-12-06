@@ -17,6 +17,8 @@ A self-hosted server for distributing test builds (iOS / Android / Desktop) with
   - [ADR-0005](docs/adr/0005-design-documents.md) — Structure and format of design documents
   - [ADR-0006](docs/adr/0006-adr-addendum.md) — Recording non-overturning changes as ADR addenda
   - [ADR-0007](docs/adr/0007-mvp-scope.md) — Separating the operations platform from the MVP
+  - [ADR-0008](docs/adr/0008-runtime-versions.md) — Runtime environment and language/library versions
+  - [ADR-0009](docs/adr/0009-docker-engine-auto-update.md) — Automatic updates for Docker Engine as well
 - [Design documents](docs/design/) (Japanese)
 
 ## Tech Stack

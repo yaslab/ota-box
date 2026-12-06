@@ -111,6 +111,18 @@ backup_db() {
     | sort -r | tail -n +"$((BACKUP_KEEP + 1))" | xargs -r rm -f --
 }
 
+# Prints the container states after a failed health check. The check goes
+# through the Caddy container, so a stopped Caddy fails it even when the API
+# server is fine; say which one it was.
+report_containers() {
+  if compose ps --status running --services 2>/dev/null | grep -qx caddy; then
+    log "Caddy was running, so the API server did not answer /healthz."
+  else
+    log "Caddy was not running; the health check goes through it, so the API server may be fine."
+  fi
+  compose ps -a >&2 || true
+}
+
 healthy() {
   local waited=0
   while [ "$waited" -lt "$HEALTH_TIMEOUT" ]; do
@@ -159,15 +171,32 @@ if [ "$mode" = rollback ] && ! rollback_targets | grep -qxF "$digest"; then
   refuse "$digest is not among the last $ROLLBACK_WINDOW successful deploys; rollback refused."
 fi
 
-user=$(host_env GHCR_USERNAME)
-token=$(host_env GHCR_TOKEN)
-[ -n "$user" ] && [ -n "$token" ] || refuse "GHCR_USERNAME and GHCR_TOKEN must be set in $HOST_ENV."
-printf '%s' "$token" | docker login ghcr.io -u "$user" --password-stdin >/dev/null \
-  || refuse "Could not log in to GHCR."
+# Credentials are optional while the package is public. When set, log in
+# only for the pull and log out again, so the token is not left in
+# /root/.docker/config.json (docs/design/infrastructure.md).
+user=""
+token=""
+if [ -f "$HOST_ENV" ]; then
+  user=$(host_env GHCR_USERNAME)
+  token=$(host_env GHCR_TOKEN)
+fi
+logged_in=false
+if [ -n "$user" ] && [ -n "$token" ]; then
+  printf '%s' "$token" | docker login ghcr.io -u "$user" --password-stdin >/dev/null \
+    || refuse "Could not log in to GHCR."
+  logged_in=true
+elif [ -n "$user" ] || [ -n "$token" ]; then
+  refuse "Set both GHCR_USERNAME and GHCR_TOKEN in $HOST_ENV, or neither."
+fi
 unset token
 
 log "Pulling $IMAGE_REPO@$digest"
-docker pull -q "$IMAGE_REPO@$digest" >/dev/null || refuse "Could not pull $IMAGE_REPO@$digest."
+pulled=true
+docker pull -q "$IMAGE_REPO@$digest" >/dev/null || pulled=false
+if [ "$logged_in" = true ]; then
+  docker logout ghcr.io >/dev/null 2>&1 || log "WARNING: docker logout ghcr.io failed."
+fi
+[ "$pulled" = true ] || refuse "Could not pull $IMAGE_REPO@$digest."
 
 new_date=$(build_date "$digest")
 [ -n "$new_date" ] || refuse "The image has no valid org.opencontainers.image.created label."
@@ -189,6 +218,7 @@ if switch_to "$digest" && healthy; then
   exit 0
 fi
 
+report_containers
 if [ -n "$current" ]; then
   log "The new image did not start or failed its health check; switching back to $current."
   switch_to "$current" || true
@@ -196,6 +226,7 @@ if [ -n "$current" ]; then
   if healthy; then
     die "Deploy of $digest failed its health check; reverted to $current."
   fi
+  report_containers
   die "Deploy of $digest failed and $current is not healthy either. Distribution is down; see the restore procedure in docs/spec.md §4."
 fi
 record failed

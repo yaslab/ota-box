@@ -38,11 +38,10 @@
 		reverse_proxy api:8080
 	}
 
+	# Access log to stderr (Caddy's default output), not a file: Docker keeps
+	# it (size-capped in the compose file) and Vector collects it from Docker
+	# in phase 1.5 (docs/spec.md §10).
 	log {
-		output file /var/log/caddy/access.log {
-			roll_size 100MiB
-			roll_keep 5
-		}
 		format json
 	}
 }
