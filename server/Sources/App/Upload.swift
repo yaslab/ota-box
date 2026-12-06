@@ -239,7 +239,7 @@ struct UploadService: Sendable {
 
         return try await register(
             app: app, token: token, clientIP: clientIP,
-            files: sink.files, fields: sink.fields, tempDir: tempDir
+            files: sink.files, fields: sink.fields
         )
     }
 
@@ -250,8 +250,7 @@ struct UploadService: Sendable {
         token: APITokenRecord,
         clientIP: String,
         files: [ReceivedUploadFile],
-        fields: [String: String],
-        tempDir: String
+        fields: [String: String]
     ) async throws -> (ReleaseRecord, [ArtifactRecord]) {
         guard !files.isEmpty else {
             throw HTTPError(.badRequest, message: "ファイルが含まれていません")
