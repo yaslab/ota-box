@@ -122,8 +122,8 @@
 
 ## 5. データモデル
 
-- `apps`: id、名前、プラットフォーム（ios/android/desktop）、bundle_id / package名、アイコン
-- `releases`: id、app_id、バージョン、ビルド番号、リリースノート、アップロード者、日時、ステータス（有効 / 無効 / 削除済み。削除済みはファイル本体を保持ポリシーで削除したもの）、保護フラグ（保持ポリシーによる自動削除の対象外。セクション10）
+- `apps`: id、名前、プラットフォーム（ios/android/desktop）、bundle_id / package名
+- `releases`: id、app_id、バージョン、ビルド番号、リリースノート、アップロード者、日時、ステータス（有効 / 無効 / 削除済み。削除済みはファイル本体を保持ポリシーで削除したもの）、保護フラグ（保持ポリシーによる自動削除の対象外。セクション10）、そのリリースのビルドから抽出したアイコン（抽出できなかった場合は無し。既定アイコンは持たず、別のリリースのアイコンで代用しない）
 - `release_artifacts`: id、release_id、種別（ios-ipa / android-apk / macos / windows / linux）、対象ABI（Androidのsplit APK用。universalなら空）、ファイル名、ファイルの保存先、サイズ、SHA-256、Content-Type。1リリースに複数のファイルを持てるようにする（デスクトップは mac / win / linux の3つ、Android は ABI 別の split APK を持ち得るため）。iOS / universal APK では1リリース1ファイルになる
   - iOS の場合は、IPA に含まれるプロビジョニングプロファイル（`embedded.mobileprovision`）から取り出した情報も持つ: プロファイルの種類（Ad Hoc / In-House）、プロファイルの有効期限、署名証明書の有効期限
 - `release_provisioned_devices`: release_artifact_id、UDID。iOS の Ad Hoc ビルドに含まれる端末（プロファイルの `ProvisionedDevices`）の一覧。In-House ビルドは端末を限定しないため持たない
@@ -148,7 +148,7 @@
 認証は2系統ある。管理画面からの操作は管理者アカウントのセッション（TOTP認証済み）で認可し、CIからのビルドアップロードは専用のAPIトークン（`api_tokens`、種別: アップロード）で認証する。APIトークンは `Authorization: Bearer` ヘッダーで送り、対象アプリ以外へのアップロードは拒否する。
 
 - `POST /api/apps/{app_id}/releases` : マルチパートでビルドをアップロード。1リクエストで複数ファイル（デスクトップの各OS向け、AndroidのABI別APK）を受け付け、1つのリリースにまとめる
-  - iOS / Android: サーバー側でIPA/APKからメタデータ（bundle_id / package名、バージョン、ビルド番号、アイコン）を自動抽出して登録する。抽出した bundle_id / package名がアプリの登録値と一致しない場合は拒否する
+  - iOS / Android: サーバー側でIPA/APKからメタデータ（bundle_id / package名、バージョン、ビルド番号、アイコン）を自動抽出して登録する。アイコンはアプリ単位ではなく、そのリリースのものとして登録する。抽出した bundle_id / package名がアプリの登録値と一致しない場合は拒否する
   - iOS: あわせて `embedded.mobileprovision` からプロファイルの種類・有効期限・含まれる端末（UDID）を取り出して記録する（`release_artifacts`、`release_provisioned_devices`）。プロファイルが見つからない、有効期限切れ、または App Store / Development プロファイルの IPA は拒否する（配布ページからインストールできないビルドを配布しないため。種別の判定方法は設計書 `docs/design/api/api.md`）
   - サイズの上限: 1ファイル 2GB、1リクエストの合計 4GB（ここでの GB は 2^30 バイト）。超えた場合は `413` を返す。上限は設定で変更できるようにする（大きなファイルを受けるための処理方式は設計書 `docs/design/api/api.md`、プロキシ側の設定は `docs/design/infrastructure.md`）
   - アップロードが途中で切れた場合、受信途中のファイルは残さない（リリースも作らない）
@@ -237,7 +237,7 @@ CSRF対策:
 
 - `GET /i/{download_token}/manifest.plist` : manifestを生成して返す。中のIPA・アイコンのURLにも同じ `download_token` を使う
 - `GET /i/{download_token}/app.ipa` : IPA本体
-- `GET /i/{download_token}/icon.png` : アイコン（manifestの画像アセット用）
+- `GET /i/{download_token}/icon.png` : 対象リリースのアイコン（manifestの画像アセット用）
 
 ダウンロードトークン（`download_token`）:
 

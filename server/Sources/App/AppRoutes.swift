@@ -88,7 +88,6 @@ private struct AppResponse: Encodable {
     let name: String
     let platform: String
     let bundle_id: String?
-    let icon_path: String?
     let created_at: String
     let updated_at: String
 
@@ -97,7 +96,6 @@ private struct AppResponse: Encodable {
         name = app.name
         platform = app.platform
         bundle_id = app.bundleID
-        icon_path = app.iconPath
         created_at = app.createdAt
         updated_at = app.updatedAt
     }
@@ -137,6 +135,7 @@ private struct ReleaseResponse: Encodable {
     let release_notes: String?
     let status: String
     let is_protected: Bool
+    let icon_path: String?
     let created_at: String
     let artifacts: [ArtifactResponse]
 
@@ -148,6 +147,7 @@ private struct ReleaseResponse: Encodable {
         release_notes = release.releaseNotes
         status = release.status
         is_protected = release.isProtected
+        icon_path = release.iconPath
         created_at = release.createdAt
         self.artifacts = artifacts.map(ArtifactResponse.init)
     }

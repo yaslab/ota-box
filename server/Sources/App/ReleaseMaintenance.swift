@@ -48,8 +48,14 @@ enum ReleaseMaintenance {
                 let artifacts = try await ReleaseRepository(db: db).artifacts(releaseID: release.id)
                 var releaseBytes = 0
                 var parentDirs: Set<String> = []
-                for artifact in artifacts {
-                    let path = (buildsDir as NSString).appendingPathComponent(artifact.storagePath)
+                // The extracted icon is a file of this release too; delete
+                // it with the artifacts so the directory can go away.
+                var filePaths = artifacts.map(\.storagePath)
+                if let iconPath = release.iconPath, !filePaths.contains(iconPath) {
+                    filePaths.append(iconPath)
+                }
+                for storagePath in filePaths {
+                    let path = (buildsDir as NSString).appendingPathComponent(storagePath)
                     parentDirs.insert((path as NSString).deletingLastPathComponent)
                     let attributes = try? FileManager.default.attributesOfItem(atPath: path)
                     if let size = attributes?[.size] as? Int {
