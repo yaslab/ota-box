@@ -62,14 +62,6 @@ extension Database {
             )
             """
         )
-        // Databases created before the compatibility floor was recorded have
-        // no column yet; add it so the floor can be stored from now on.
-        let columns = try await query("PRAGMA table_info(schema_migrations)")
-        if !columns.contains(where: { $0.column("name")?.string == "min_compatible_version" }) {
-            try await execute(
-                "ALTER TABLE schema_migrations ADD COLUMN min_compatible_version INTEGER NOT NULL DEFAULT 1"
-            )
-        }
         let appliedRows = try await query("SELECT version FROM schema_migrations")
         let applied = Set(appliedRows.compactMap { $0.column("version")?.integer })
         for migration in allMigrations.sorted(by: { $0.version < $1.version }) where !applied.contains(Int(migration.version)) {

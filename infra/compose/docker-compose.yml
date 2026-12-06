@@ -53,10 +53,11 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: "8080"
-      # Daily jobs run at 03:00 in this zone (matches the host's
-      # ota_timezone in the Ansible inventory); the container does not
-      # inherit the host time zone on its own.
-      TZ: Asia/Tokyo
+      # Daily jobs run at 03:00 in this zone. Taken from OTA_TIMEZONE in
+      # the host .env (default Asia/Tokyo); keep it in step with the
+      # host's ota_timezone in the Ansible inventory. The container does
+      # not inherit the host time zone on its own.
+      TZ: ${OTA_TIMEZONE:-Asia/Tokyo}
       DATA_DIR: /data
     volumes:
       # SQLite database and uploaded builds live on a host directory

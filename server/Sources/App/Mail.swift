@@ -23,16 +23,37 @@ struct LogMailTransport: MailTransport {
     }
 }
 
+/// Why a stored mail body could not be decrypted. The distinction decides
+/// what the sender does with the mail (see `MailSender.drainOnce`).
+enum MailDecryptionFailure: Sendable {
+    /// The master key for the ciphertext's generation is not configured,
+    /// e.g. MASTER_KEY_PREVIOUS was forgotten while a rotation was in
+    /// flight. This is a configuration mistake, not bad data: once the
+    /// configuration is fixed the mail can be delivered, so the mail is
+    /// retried like a delivery failure instead of being failed at once.
+    case missingKeyGeneration(String)
+    /// The stored body is malformed or fails authentication (corrupt data,
+    /// wrong key). Retrying can never fix this.
+    case corrupt(String)
+
+    var message: String {
+        switch self {
+        case .missingKeyGeneration(let message), .corrupt(let message):
+            return message
+        }
+    }
+}
+
 /// A queued mail whose delivery is due. `mail` is nil when the stored body
-/// could not be decrypted (wrong or rotated-away master key, corrupt data):
-/// such a mail can never be delivered and is failed permanently by the
-/// sender, without holding up the rest of the queue.
+/// could not be decrypted; `decryptionFailure` then says why, so the sender
+/// can retry or fail just that one mail without holding up the rest of the
+/// queue.
 struct DueMail: Sendable {
     let id: Int
     let attempts: Int
     let createdAt: String
     let mail: OutgoingMail?
-    let decryptionError: String?
+    let decryptionFailure: MailDecryptionFailure?
 }
 
 /// The email outbox (docs/spec.md §6.2). Mail is queued here first and sent
@@ -62,7 +83,8 @@ struct EmailOutboxRepository: Sendable {
 
     /// Mails whose next attempt is due. A body that fails to decrypt does not
     /// fail the whole batch: the row is returned with `mail == nil` and the
-    /// error attached, so the sender can fail just that one mail.
+    /// classified failure attached, so the sender can handle just that one
+    /// mail.
     func due(limit: Int = 20) async throws -> [DueMail] {
         let rows = try await db.query(
             """
@@ -75,7 +97,7 @@ struct EmailOutboxRepository: Sendable {
         return rows.map { row in
             let encrypted = row.column("body_encrypted")?.blob.map { Data($0.readableBytesView) } ?? Data()
             let mail: OutgoingMail?
-            let decryptionError: String?
+            let decryptionFailure: MailDecryptionFailure?
             do {
                 let body = try keys.decrypt(encrypted, for: .outboxEncryption)
                 mail = OutgoingMail(
@@ -83,17 +105,24 @@ struct EmailOutboxRepository: Sendable {
                     subject: row.column("subject")?.string ?? "",
                     body: String(decoding: body, as: UTF8.self)
                 )
-                decryptionError = nil
+                decryptionFailure = nil
+            } catch let error as KeyError {
+                mail = nil
+                if case .unknownGeneration = error {
+                    decryptionFailure = .missingKeyGeneration(String(describing: error))
+                } else {
+                    decryptionFailure = .corrupt(String(describing: error))
+                }
             } catch {
                 mail = nil
-                decryptionError = String(describing: error)
+                decryptionFailure = .corrupt(String(describing: error))
             }
             return DueMail(
                 id: row.column("id")?.integer ?? 0,
                 attempts: Int(row.column("attempts")?.integer ?? 0),
                 createdAt: row.column("created_at")?.string ?? "",
                 mail: mail,
-                decryptionError: decryptionError
+                decryptionFailure: decryptionFailure
             )
         }
     }
@@ -157,14 +186,25 @@ struct MailSender: Sendable {
         }
         for mail in due {
             guard let outgoing = mail.mail else {
-                // Undecryptable body: retrying can never fix this. Fail the
-                // mail (erasing the body) and keep draining the rest.
-                logger.error("Mail body cannot be decrypted (id=\(mail.id)): \(mail.decryptionError ?? "unknown error")")
-                try? await outbox.markFailed(
-                    id: mail.id,
-                    attempts: mail.attempts + 1,
-                    error: "body decryption failed: \(mail.decryptionError ?? "unknown error")"
-                )
+                let message = mail.decryptionFailure?.message ?? "unknown error"
+                if case .missingKeyGeneration = mail.decryptionFailure {
+                    // The key for this mail's generation is not configured
+                    // (a rotation mistake, e.g. MASTER_KEY_PREVIOUS left
+                    // unset). Retry like a delivery failure, keeping the
+                    // body: once the configuration is fixed the mail goes
+                    // out, and only the usual 24-hour limit fails it.
+                    logger.warning("Mail body cannot be decrypted yet (id=\(mail.id)): \(message)")
+                    try? await outbox.markAttemptFailed(mail, error: "body decryption failed: \(message)")
+                } else {
+                    // Corrupt body: retrying can never fix this. Fail the
+                    // mail (erasing the body) and keep draining the rest.
+                    logger.error("Mail body cannot be decrypted (id=\(mail.id)): \(message)")
+                    try? await outbox.markFailed(
+                        id: mail.id,
+                        attempts: mail.attempts + 1,
+                        error: "body decryption failed: \(message)"
+                    )
+                }
                 continue
             }
             do {

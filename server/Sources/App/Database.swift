@@ -111,6 +111,11 @@ actor Database {
     /// Runs `body` inside a transaction, rolling back on error. The gate is
     /// held for the whole transaction, so no other task's statements can
     /// interleave on this connection until COMMIT or ROLLBACK.
+    ///
+    /// The body must not create unstructured tasks (`Task { ... }`): the
+    /// task-local marker is inherited by tasks created inside the body, so
+    /// such a task could run after the commit while still believing it is
+    /// inside the transaction, using the connection without holding the gate.
     func transaction<T: Sendable>(_ body: @Sendable () async throws -> T) async throws -> T {
         if insideOwnTransaction {
             throw DatabaseError.nestedTransaction
@@ -124,7 +129,14 @@ actor Database {
                     _ = try await connection.query("COMMIT")
                     return value
                 } catch {
-                    _ = try? await connection.query("ROLLBACK")
+                    do {
+                        _ = try await connection.query("ROLLBACK")
+                    } catch let rollbackError {
+                        // The transaction may still be open; the gate is
+                        // released regardless, so later statements could
+                        // run inside it. Leave a trace for that case.
+                        logger.error("ROLLBACK failed; the connection may still be inside a transaction: \(rollbackError)")
+                    }
                     throw error
                 }
             }

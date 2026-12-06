@@ -47,16 +47,24 @@ struct AppConfig: Sendable {
         TimeZone(identifier: timeZoneIdentifier) ?? TimeZone(secondsFromGMT: 0)!
     }
 
+    /// Reads one environment variable. An empty value counts as unset:
+    /// env files conventionally carry empty placeholders (see .env.example),
+    /// and an empty string is never a meaningful value for any setting here.
+    private static func value(_ environment: [String: String], _ name: String) -> String? {
+        guard let raw = environment[name], !raw.isEmpty else { return nil }
+        return raw
+    }
+
     /// Loads the configuration, throwing on values that cannot be
     /// interpreted instead of silently substituting defaults.
     static func load(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> AppConfig {
-        let port = try parsePort(environment["PORT"])
-        let generation = try parseGeneration(environment["MASTER_KEY_GENERATION"], name: "MASTER_KEY_GENERATION") ?? 1
+        let port = try parsePort(value(environment, "PORT"))
+        let generation = try parseGeneration(value(environment, "MASTER_KEY_GENERATION"), name: "MASTER_KEY_GENERATION") ?? 1
 
         // The previous master key and its generation are a pair: one without
         // the other is a configuration mistake.
-        let previousKey = environment["MASTER_KEY_PREVIOUS"]
-        let previousGenerationRaw = environment["MASTER_KEY_PREVIOUS_GENERATION"]
+        let previousKey = value(environment, "MASTER_KEY_PREVIOUS")
+        let previousGenerationRaw = value(environment, "MASTER_KEY_PREVIOUS_GENERATION")
         var previousGeneration: Int?
         if previousKey != nil || previousGenerationRaw != nil {
             guard previousKey != nil, previousGenerationRaw != nil else {
@@ -76,7 +84,7 @@ struct AppConfig: Sendable {
             }
         }
 
-        let timeZoneIdentifier = environment["TZ"] ?? "Asia/Tokyo"
+        let timeZoneIdentifier = value(environment, "TZ") ?? "Asia/Tokyo"
         guard TimeZone(identifier: timeZoneIdentifier) != nil else {
             throw ConfigError.invalidValue(
                 name: "TZ",
@@ -86,14 +94,14 @@ struct AppConfig: Sendable {
         }
 
         return AppConfig(
-            host: environment["HOST"] ?? "0.0.0.0",
+            host: value(environment, "HOST") ?? "0.0.0.0",
             port: port,
-            dataDir: environment["DATA_DIR"] ?? "./data",
-            masterKeyBase64: environment["MASTER_KEY"],
+            dataDir: value(environment, "DATA_DIR") ?? "./data",
+            masterKeyBase64: value(environment, "MASTER_KEY"),
             masterKeyGeneration: generation,
             masterKeyPreviousBase64: previousKey,
             masterKeyPreviousGeneration: previousGeneration,
-            publicBaseURL: environment["PUBLIC_BASE_URL"] ?? "http://localhost:8080",
+            publicBaseURL: value(environment, "PUBLIC_BASE_URL") ?? "http://localhost:8080",
             timeZoneIdentifier: timeZoneIdentifier
         )
     }
@@ -108,8 +116,11 @@ struct AppConfig: Sendable {
 
     private static func parseGeneration(_ raw: String?, name: String) throws -> Int? {
         guard let raw else { return nil }
-        guard let value = Int(raw), value >= 1 else {
-            throw ConfigError.invalidValue(name: name, value: raw, reason: "must be a positive integer")
+        // Generations are stored in ciphertext headers as UInt32, so the
+        // configured value must fit that range; anything larger would trap
+        // when KeyStore writes the header.
+        guard let value = Int(raw), value >= 1, value <= Int(UInt32.max) else {
+            throw ConfigError.invalidValue(name: name, value: raw, reason: "must be an integer between 1 and \(UInt32.max)")
         }
         return value
     }

@@ -82,6 +82,13 @@ final class FoundationTests: XCTestCase {
         XCTAssertThrowsError(try AppConfig.load(environment: ["PORT": "70000"]))
         XCTAssertThrowsError(try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "zero"]))
         XCTAssertThrowsError(try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "0"]))
+        // Generations are stored as UInt32 in ciphertext headers; a value
+        // above that range must be rejected here, not trap at encryption.
+        XCTAssertThrowsError(try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "4294967296"]))
+        XCTAssertThrowsError(try AppConfig.load(environment: [
+            "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
+            "MASTER_KEY_PREVIOUS_GENERATION": "4294967296",
+        ]))
         XCTAssertThrowsError(try AppConfig.load(environment: ["TZ": "Not/AZone"]))
         // Previous key without its generation (and vice versa) is a mistake.
         XCTAssertThrowsError(try AppConfig.load(environment: [
@@ -95,6 +102,40 @@ final class FoundationTests: XCTestCase {
             "MASTER_KEY_GENERATION": "2",
             "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
             "MASTER_KEY_PREVIOUS_GENERATION": "2",
+        ]))
+    }
+
+    func testConfigAcceptsGenerationAtUInt32Boundary() throws {
+        let config = try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "4294967295"])
+        XCTAssertEqual(config.masterKeyGeneration, 4294967295)
+    }
+
+    func testConfigTreatsEmptyValuesAsUnset() throws {
+        let config = try AppConfig.load(environment: [
+            "HOST": "",
+            "PORT": "",
+            "DATA_DIR": "",
+            "MASTER_KEY": "",
+            "MASTER_KEY_GENERATION": "",
+            "MASTER_KEY_PREVIOUS": "",
+            "MASTER_KEY_PREVIOUS_GENERATION": "",
+            "PUBLIC_BASE_URL": "",
+            "TZ": "",
+        ])
+        XCTAssertEqual(config.host, "0.0.0.0")
+        XCTAssertEqual(config.port, 8080)
+        XCTAssertEqual(config.dataDir, "./data")
+        XCTAssertNil(config.masterKeyBase64)
+        XCTAssertEqual(config.masterKeyGeneration, 1)
+        XCTAssertNil(config.masterKeyPreviousBase64)
+        XCTAssertNil(config.masterKeyPreviousGeneration)
+        XCTAssertEqual(config.publicBaseURL, "http://localhost:8080")
+        XCTAssertEqual(config.timeZoneIdentifier, "Asia/Tokyo")
+        // One half of the rotation pair set and the other empty (unset) is
+        // still a configuration mistake.
+        XCTAssertThrowsError(try AppConfig.load(environment: [
+            "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
+            "MASTER_KEY_PREVIOUS_GENERATION": "",
         ]))
     }
 
@@ -180,6 +221,82 @@ final class FoundationTests: XCTestCase {
         // The failed mail's body is erased.
         let rows = try await db.query("SELECT body_encrypted FROM email_outbox WHERE status = 'failed'")
         XCTAssertTrue(rows.first?.column("body_encrypted")?.isNull ?? false)
+
+        try await db.close()
+    }
+
+    func testOutboxRetriesMailWhoseKeyGenerationIsMissing() async throws {
+        let logger = Logger(label: "test")
+        let db = try await Database.openInMemory(logger: logger)
+        try await db.migrate(logger: logger)
+        let keys = try makeKeyStore()
+        let outbox = EmailOutboxRepository(db: db, keys: keys)
+        try await outbox.enqueue(recipient: "a@example.com", kind: "other", subject: "Hi", body: "readable later")
+
+        // A store holding only generation 2 (the generation 1 key was left
+        // out by mistake, e.g. MASTER_KEY_PREVIOUS unset during a rotation)
+        // cannot decrypt the mail, but that is a configuration problem, not
+        // bad data: the mail must be retried, not failed, and its body kept.
+        let wrongKeys = try KeyStore(
+            masterKeyBase64: Data(repeating: 9, count: 32).base64EncodedString(),
+            generation: 2
+        )
+        let wrongOutbox = EmailOutboxRepository(db: db, keys: wrongKeys)
+        let collector = CollectingTransport()
+        let wrongSender = MailSender(outbox: wrongOutbox, transport: collector, logger: logger)
+        await wrongSender.drainOnce()
+
+        let afterRetry = try await db.query(
+            "SELECT status, attempts, body_encrypted FROM email_outbox WHERE recipient = 'a@example.com'"
+        )
+        XCTAssertEqual(afterRetry.first?.column("status")?.string, "pending")
+        XCTAssertEqual(afterRetry.first?.column("attempts")?.integer, 1)
+        XCTAssertFalse(afterRetry.first?.column("body_encrypted")?.isNull ?? true)
+        let sentWhileBroken = await collector.sent
+        XCTAssertTrue(sentWhileBroken.isEmpty)
+
+        // Once the configuration is fixed and the retry comes due, the same
+        // mail is delivered.
+        try await db.execute("UPDATE email_outbox SET next_attempt_at = '2000-01-01T00:00:00Z'")
+        let sender = MailSender(outbox: outbox, transport: collector, logger: logger)
+        await sender.drainOnce()
+        let sentMails = await collector.sent
+        XCTAssertEqual(sentMails.map(\.recipient), ["a@example.com"])
+        let sentCount = try await outbox.count(status: "sent")
+        XCTAssertEqual(sentCount, 1)
+
+        try await db.close()
+    }
+
+    func testOutboxFailsCorruptedCiphertextImmediately() async throws {
+        let logger = Logger(label: "test")
+        let db = try await Database.openInMemory(logger: logger)
+        try await db.migrate(logger: logger)
+        let keys = try makeKeyStore()
+        let outbox = EmailOutboxRepository(db: db, keys: keys)
+        try await outbox.enqueue(recipient: "a@example.com", kind: "other", subject: "Hi", body: "body")
+
+        // Flip a byte at the end of the stored ciphertext: the format header
+        // stays valid, but the AES-GCM tag no longer matches. Retrying can
+        // never fix this, so the mail is failed at once and its body erased.
+        let rows = try await db.query("SELECT body_encrypted FROM email_outbox")
+        var stored = try XCTUnwrap(rows.first?.column("body_encrypted")?.blob.map { Data($0.readableBytesView) })
+        stored[stored.count - 1] ^= 0xFF
+        try await db.execute(
+            "UPDATE email_outbox SET body_encrypted = ?",
+            [.blob(ByteBuffer(bytes: [UInt8](stored)))]
+        )
+
+        let collector = CollectingTransport()
+        let sender = MailSender(outbox: outbox, transport: collector, logger: logger)
+        await sender.drainOnce()
+
+        let failedCount = try await outbox.count(status: "failed")
+        XCTAssertEqual(failedCount, 1)
+        let pendingCount = try await outbox.count(status: "pending")
+        XCTAssertEqual(pendingCount, 0)
+        let failedRows = try await db.query("SELECT body_encrypted FROM email_outbox WHERE status = 'failed'")
+        XCTAssertTrue(failedRows.first?.column("body_encrypted")?.isNull ?? false)
 
         try await db.close()
     }
