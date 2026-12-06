@@ -204,7 +204,7 @@ struct UploadService: Sendable {
     let logger: Logger
 
     var buildsDir: String {
-        (context.config.dataDir as NSString).appendingPathComponent("builds")
+        context.config.buildsDir
     }
 
     func handleUpload(request: Request, app: AppRecord, token: APITokenRecord, clientIP: String) async throws -> (ReleaseRecord, [ArtifactRecord]) {
@@ -218,8 +218,7 @@ struct UploadService: Sendable {
             throw HTTPError(.contentTooLarge, message: "リクエスト全体のサイズ上限を超えています")
         }
 
-        let tempRoot = (buildsDir as NSString).appendingPathComponent(".tmp")
-        let tempDir = (tempRoot as NSString).appendingPathComponent(UUID().uuidString)
+        let tempDir = (context.config.uploadTempDir as NSString).appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(atPath: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: tempDir) }
 

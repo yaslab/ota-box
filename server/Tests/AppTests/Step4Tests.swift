@@ -1616,13 +1616,12 @@ final class Step4MaintenanceTests: XCTestCase {
 
     func testUploadTempCleanup() async throws {
         let env = try await makeStep4Env()
-        let buildsDir = (env.dataDir as NSString).appendingPathComponent("builds")
-        let tempDir = (buildsDir as NSString).appendingPathComponent(".tmp/stale")
+        let tempDir = (env.config.uploadTempDir as NSString).appendingPathComponent("stale")
         try FileManager.default.createDirectory(atPath: tempDir, withIntermediateDirectories: true)
         let file = (tempDir as NSString).appendingPathComponent("leftover.bin")
         try Data("x".utf8).write(to: URL(fileURLWithPath: file))
         let removed = ReleaseMaintenance.cleanupUploadTemp(
-            buildsDir: buildsDir, olderThan: 0, logger: env.logger
+            uploadTempDir: env.config.uploadTempDir, olderThan: 0, logger: env.logger
         )
         XCTAssertEqual(removed, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file))
