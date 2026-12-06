@@ -1266,4 +1266,40 @@ final class Step4MaintenanceTests: XCTestCase {
         let due = try await env.outbox.due()
         XCTAssertEqual(due.count, 1)
     }
+
+    func testProfileExpiryNotificationRollsBackMailWhenRecordingFails() async throws {
+        let env = try await makeStep4Env()
+        _ = try await seedStep4User(env: env, email: "admin@example.com", role: "admin")
+        let app = try await AppRepository(db: env.db)
+            .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
+        let soon = SessionRepository.format(Date().addingTimeInterval(10 * 24 * 3600))
+        _ = try await insertRelease(
+            env: env, appID: app.id, version: "1.0",
+            createdAt: SessionRepository.format(Date()), profileExpiresAt: soon
+        )
+        // Force the recording step to fail after the mail has been queued.
+        // The queued mail must roll back with it, or the next daily job
+        // would send the same notification again.
+        try await env.db.execute(
+            """
+            CREATE TRIGGER fail_expiry_notification
+            BEFORE INSERT ON expiry_notifications
+            BEGIN
+                SELECT RAISE(ABORT, 'forced failure');
+            END
+            """
+        )
+
+        do {
+            _ = try await ReleaseMaintenance.notifyExpiringProfiles(db: env.db, outbox: env.outbox)
+            XCTFail("expected notifyExpiringProfiles to throw")
+        } catch {
+            // Expected: the forced recording failure propagates.
+        }
+
+        let queued = try await env.outbox.count(status: "pending")
+        XCTAssertEqual(queued, 0)
+        let recorded = try await env.db.query("SELECT COUNT(*) AS c FROM expiry_notifications")
+        XCTAssertEqual(recorded.first?.column("c")?.integer, 0)
+    }
 }
