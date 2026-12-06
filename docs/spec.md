@@ -149,7 +149,7 @@
 
 - `POST /api/apps/{app_id}/releases` : マルチパートでビルドをアップロード。1リクエストで複数ファイル（デスクトップの各OS向け、AndroidのABI別APK）を受け付け、1つのリリースにまとめる
   - iOS / Android: サーバー側でIPA/APKからメタデータ（bundle_id / package名、バージョン、ビルド番号、アイコン）を自動抽出して登録する。抽出した bundle_id / package名がアプリの登録値と一致しない場合は拒否する
-  - iOS: あわせて `embedded.mobileprovision` からプロファイルの種類・有効期限・含まれる端末（UDID）を取り出して記録する（`release_artifacts`、`release_provisioned_devices`）。プロファイルが見つからない、または有効期限切れの IPA は拒否する（インストールできないビルドを配布しないため）
+  - iOS: あわせて `embedded.mobileprovision` からプロファイルの種類・有効期限・含まれる端末（UDID）を取り出して記録する（`release_artifacts`、`release_provisioned_devices`）。プロファイルが見つからない、有効期限切れ、または App Store / Development プロファイルの IPA は拒否する（配布ページからインストールできないビルドを配布しないため。種別の判定方法は設計書 `docs/design/api/api.md`）
   - サイズの上限: 1ファイル 2GB、1リクエストの合計 4GB（ここでの GB は 2^30 バイト）。超えた場合は `413` を返す。上限は設定で変更できるようにする（大きなファイルを受けるための処理方式は設計書 `docs/design/api/api.md`、プロキシ側の設定は `docs/design/infrastructure.md`）
   - アップロードが途中で切れた場合、受信途中のファイルは残さない（リリースも作らない）
   - デスクトップ: ファイルからメタデータを自動抽出できないため、バージョンとビルド番号をリクエストのフィールドで必須指定する。各ファイルの種別（macos / windows / linux）も指定する
