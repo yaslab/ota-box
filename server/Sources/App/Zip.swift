@@ -109,28 +109,9 @@ enum Adler32 {
     }
 }
 
-/// Random access to archive bytes: in-memory data, or a file read through
-/// a handle so a multi-GB IPA never has to be loaded whole.
-protocol ZipByteSource: Sendable {
-    var count: Int { get }
-    func bytes(in range: Range<Int>) throws -> Data
-}
-
-struct DataZipSource: ZipByteSource {
-    let data: Data
-    var count: Int { data.count }
-    func bytes(in range: Range<Int>) throws -> Data {
-        guard range.lowerBound >= 0, range.upperBound <= data.count else {
-            throw ZipArchive.ZipError.corrupt
-        }
-        return data.subdata(in: range)
-    }
-
-    /// The archive bytes themselves (the aapt2 runner needs the APK as a file).
-    var originalData: Data { data }
-}
-
-final class FileZipSource: ZipByteSource, @unchecked Sendable {
+/// Random access to archive bytes through a file handle, so a multi-GB
+/// IPA never has to be loaded whole.
+final class FileZipSource: @unchecked Sendable {
     private let handle: FileHandle
     let count: Int
 
@@ -154,10 +135,6 @@ final class FileZipSource: ZipByteSource, @unchecked Sendable {
             remaining -= chunk.count
         }
         return result
-    }
-
-    func close() {
-        try? handle.close()
     }
 }
 
@@ -187,29 +164,13 @@ struct ZipArchive {
     /// rejected instead of being read.
     static let maxDirectorySize = 128 * 1024 * 1024
 
-    private let source: any ZipByteSource
+    private let source: FileZipSource
     let entries: [Entry]
-
-    init(data: Data) throws {
-        let source = DataZipSource(data: data)
-        self.source = source
-        self.entries = try Self.parseCentralDirectory(source: source)
-    }
 
     init(fileURL: URL) throws {
         let source = try FileZipSource(url: fileURL)
         self.source = source
         self.entries = try Self.parseCentralDirectory(source: source)
-    }
-
-    /// The archive bytes, when the source is in-memory data (used to hand
-    /// an APK to aapt2, which needs a file; the caller writes it out).
-    var originalData: Data? {
-        (source as? DataZipSource)?.originalData
-    }
-
-    func entryNames() -> [String] {
-        entries.map(\.name)
     }
 
     func firstEntry(matching predicate: (String) -> Bool) -> Entry? {
@@ -262,7 +223,7 @@ struct ZipArchive {
 
     // MARK: - Central directory parsing
 
-    private static func parseCentralDirectory(source: any ZipByteSource) throws -> [Entry] {
+    private static func parseCentralDirectory(source: FileZipSource) throws -> [Entry] {
         let total = source.count
         guard total >= 22 else { throw ZipError.notAZip }
         // End of central directory record: in the last 64KB + 22 bytes.

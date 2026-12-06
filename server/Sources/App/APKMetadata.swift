@@ -5,7 +5,6 @@ struct APKMetadata: Sendable {
     let packageName: String
     let versionCode: Int
     let versionName: String?
-    let label: String?
     /// ABI for split APKs (`native-code` from aapt2); nil for universal.
     let abi: String?
     /// All ABIs reported by aapt2 `native-code`. Empty when aapt2 was not
@@ -20,7 +19,7 @@ struct APKMetadata: Sendable {
 /// availability and license were verified in the step 4 pre-check — the
 /// Maven-published aapt2 binary is Apache-2.0 and runs on x86_64 Linux).
 /// Fallback: a minimal binary-XML / resources.arsc parser that reads
-/// package, versionCode and versionName (and string labels) without any
+/// package, versionCode and versionName without any
 /// external tool, used when aapt2 is missing or fails.
 enum APKMetadataExtractor {
     enum ExtractError: Error {
@@ -34,30 +33,21 @@ enum APKMetadataExtractor {
     static let resourcesCap = 64 * 1024 * 1024
     static let iconCap = 30 * 1024 * 1024
 
-    static func extract(from zipData: Data, aapt2Path: String?, tempDirectory: URL, logger: (@Sendable (String) -> Void)? = nil) async throws -> APKMetadata {
-        let zip = try ZipArchive(data: zipData)
-        return try await extract(from: zip, apkFileURL: nil, aapt2Path: aapt2Path, tempDirectory: tempDirectory, logger: logger)
-    }
-
-    /// - Parameter apkFileURL: the APK as a file on disk, when it already
-    ///   exists as one (the upload path). aapt2 runs against it directly.
+    /// - Parameter apkFileURL: the APK as a file on disk. aapt2 runs
+    ///   against it directly.
     ///
     /// aapt2 is tried first; the built-in parser is the fallback for when
     /// aapt2 is unavailable, fails, or returns incomplete badging. Parser
     /// and archive failures are reported as `ExtractError` so callers can
     /// answer 400 for a broken APK.
-    static func extract(from zip: ZipArchive, apkFileURL: URL?, aapt2Path: String?, tempDirectory: URL, logger: (@Sendable (String) -> Void)? = nil) async throws -> APKMetadata {
+    static func extract(from zip: ZipArchive, apkFileURL: URL, aapt2Path: String?, logger: (@Sendable (String) -> Void)? = nil) async throws -> APKMetadata {
         guard zip.firstEntry(matching: { $0 == "AndroidManifest.xml" }) != nil else {
             throw ExtractError.manifestNotFound
         }
 
         var badging: Badging?
         if let aapt2Path {
-            if let apkFileURL {
-                badging = try? await AAPT2.dumpBadging(fileURL: apkFileURL, aapt2Path: aapt2Path)
-            } else if let data = zip.originalData {
-                badging = try? await AAPT2.dumpBadging(apkData: data, aapt2Path: aapt2Path, tempDirectory: tempDirectory)
-            }
+            badging = try? await AAPT2.dumpBadging(fileURL: apkFileURL, aapt2Path: aapt2Path)
             if badging == nil {
                 logger?("aapt2 dump badging failed; using the built-in parser")
             }
@@ -67,7 +57,6 @@ enum APKMetadataExtractor {
                 packageName: packageName,
                 versionCode: versionCode,
                 versionName: badging.versionName,
-                label: badging.label,
                 // A single native-code entry is a split APK for that ABI;
                 // several mean the APK itself is universal (fat), which
                 // is recorded as no specific ABI.
@@ -103,7 +92,6 @@ enum APKMetadataExtractor {
             packageName: packageName,
             versionCode: versionCode,
             versionName: parsed.versionName,
-            label: parsed.label,
             abi: nil,
             nativeCode: [],
             iconPNG: extractIcon(zip: zip, iconPath: parsed.iconPath)
@@ -141,7 +129,6 @@ struct Badging: Sendable {
     var packageName: String?
     var versionCode: Int?
     var versionName: String?
-    var label: String?
     var iconPath: String?
     var nativeCode: [String] = []
 }
@@ -196,14 +183,6 @@ enum AAPT2 {
             defer { lock.unlock() }
             return value
         }
-    }
-
-    /// Runs `aapt2 dump badging` on APK bytes (written to a temp file).
-    static func dumpBadging(apkData: Data, aapt2Path: String, tempDirectory: URL, timeout: TimeInterval = 30) async throws -> Badging {
-        let apkURL = tempDirectory.appendingPathComponent("aapt2-\(UUID().uuidString).apk")
-        try apkData.write(to: apkURL)
-        defer { try? FileManager.default.removeItem(at: apkURL) }
-        return try await dumpBadging(fileURL: apkURL, aapt2Path: aapt2Path, timeout: timeout)
     }
 
     /// Runs `aapt2 dump badging` on an APK file with a timeout, and parses
@@ -271,8 +250,6 @@ enum AAPT2 {
                 badging.packageName = quotedValue(in: line, key: "name=")
                 badging.versionCode = quotedValue(in: line, key: "versionCode=").flatMap(Int.init)
                 badging.versionName = quotedValue(in: line, key: "versionName=")
-            } else if line.hasPrefix("application-label:") {
-                badging.label = quotedValue(in: line, key: "application-label:")
             } else if line.hasPrefix("application-icon-") {
                 // application-icon-160:'res/...' — keep the densest icon,
                 // preferring a raster (PNG) icon over adaptive-icon XML:
@@ -288,9 +265,6 @@ enum AAPT2 {
                     badging.iconPath = pngIcon ?? xmlIcon
                 }
             } else if line.hasPrefix("application:") {
-                if badging.label == nil {
-                    badging.label = quotedValue(in: line, key: "label=")
-                }
                 if badging.iconPath == nil {
                     badging.iconPath = quotedValue(in: line, key: "icon=")
                 }
@@ -321,7 +295,6 @@ struct ParsedManifest: Sendable {
     var packageName: String?
     var versionCode: Int?
     var versionName: String?
-    var label: String?
     var iconPath: String?
     var iconResourceID: Int?
 }
@@ -376,10 +349,7 @@ enum BinaryManifestParser {
                     }
                 } else if element.name == "application" {
                     for attr in element.attributes where isAndroidNamespace(attr, strings: strings) {
-                        if attr.name == "label" {
-                            result.label = stringValue(attr, strings: strings)
-                                ?? resources.flatMap { BinaryResources.resolveString(id: attr.data, in: $0) }
-                        } else if attr.name == "icon", attr.dataType == 0x01 {
+                        if attr.name == "icon", attr.dataType == 0x01 {
                             result.iconResourceID = attr.data
                         }
                     }

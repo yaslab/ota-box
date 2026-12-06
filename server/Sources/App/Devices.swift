@@ -193,16 +193,18 @@ enum DeviceCSV {
     struct LineResult: Sendable {
         let line: Int
         let udid: String
-        let outcome: String // "registered", "pending", "existing", or "error"
-        let message: String?
+        let userID: Int?
+        let product: String?
+        let osVersion: String?
+        let error: String?
     }
 
     /// Parses the CSV text into rows. Rows that cannot be used carry an
     /// `error` message instead of being silently reinterpreted: a
     /// non-numeric `user_id` is a row error (it used to be treated as
     /// "no user"), and so is a malformed UDID.
-    static func parse(_ text: String) -> [(line: Int, udid: String, userID: Int?, product: String?, osVersion: String?, error: String?)] {
-        var results: [(line: Int, udid: String, userID: Int?, product: String?, osVersion: String?, error: String?)] = []
+    static func parse(_ text: String) -> [LineResult] {
+        var results: [LineResult] = []
         // Split into physical lines. `components(separatedBy: .newlines)`
         // treats the CR and the LF of a CRLF pair as two separators, which
         // inserted phantom lines and drifted every following line number.
@@ -230,31 +232,36 @@ enum DeviceCSV {
             }
             let product = columns.count > 2 && !columns[2].isEmpty ? columns[2] : nil
             let osVersion = columns.count > 3 && !columns[3].isEmpty ? columns[3] : nil
-            results.append((line: index + 1, udid: first, userID: userID, product: product, osVersion: osVersion, error: error))
+            results.append(LineResult(line: index + 1, udid: first, userID: userID, product: product, osVersion: osVersion, error: error))
         }
         return results
     }
 
     /// Splits one CSV row, honouring double-quoted fields with commas.
+    /// A doubled quote (`""`) inside a quoted field is a literal quote.
     private static func splitRow(_ line: String) -> [String] {
         var fields: [String] = []
         var current = ""
         var inQuotes = false
-        var iterator = line.makeIterator()
-        while let ch = iterator.next() {
+        var index = line.startIndex
+        while index < line.endIndex {
+            let ch = line[index]
+            let next = line.index(after: index)
             if ch == "\"" {
-                if inQuotes {
-                    // A doubled quote inside a quoted field is a literal quote;
-                    // a single one ends the field. Peek by consuming state simply:
-                    inQuotes = false
+                if inQuotes, next < line.endIndex, line[next] == "\"" {
+                    current.append("\"")
+                    index = line.index(after: next)
                 } else {
-                    inQuotes = true
+                    inQuotes.toggle()
+                    index = next
                 }
             } else if ch == ",", !inQuotes {
                 fields.append(current)
                 current = ""
+                index = next
             } else {
                 current.append(ch)
+                index = next
             }
         }
         fields.append(current)
