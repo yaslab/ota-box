@@ -5,6 +5,7 @@
 ## 実行時の権限
 
 - APIサーバーはコンテナ内で root ではなく専用のユーザー（uid 10001）で実行する。データディレクトリ（SQLite とビルド保存先）はその uid の所有とし、それ以外の場所への書き込みは想定しない
+- 復旧プレイブック（`restore-db.yml`）が退避する復旧前の DB（`backups/before-restore-<日時>/`）は、TOTP シークレット等を含む DB の複製なので root 所有・0700 とし、自動では消えないため不要になったら手で消す（`docs/design/infrastructure.md`）
 
 ## ハッシュの使い分け
 

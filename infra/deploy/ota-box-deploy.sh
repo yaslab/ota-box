@@ -26,7 +26,8 @@ readonly IMAGE_REPO=ghcr.io/yaslab/ota-box-api
 readonly APP_UID=10001
 readonly BACKUP_KEEP=5
 readonly ROLLBACK_WINDOW=5
-readonly HEALTH_TIMEOUT=60
+# Overridable for the shell tests; production waits 60 seconds.
+readonly HEALTH_TIMEOUT="${OTA_BOX_HEALTH_TIMEOUT:-60}"
 readonly NOTIFY_BIN="${OTA_BOX_NOTIFY_BIN:-/usr/local/sbin/ota-box-notify}"
 readonly SCHEMA_LABEL="io.github.yaslab.ota-box.schema-version"
 
@@ -121,22 +122,50 @@ db_min_compatible_version() {
     "SELECT min_compatible_version FROM schema_migrations ORDER BY version DESC LIMIT 1;"
 }
 
-check_schema_compatibility() {
+# Prints why the given image cannot run against the current database
+# and returns 1, or returns 0 when it can. Used both before switching
+# to a new image and before reverting to the previous one: the new
+# image may have applied a migration that raised the floor, in which
+# case reverting would leave an incompatible image running while the
+# notification claims the deploy was reverted (docs/spec.md §4).
+schema_compatibility_problem() {
   local floor image_version
   if ! floor=$(db_min_compatible_version); then
-    refuse "Could not read the schema compatibility floor from $DB_FILE; refusing to switch."
+    printf 'Could not read the schema compatibility floor from %s' "$DB_FILE"
+    return 1
   fi
   [ -n "$floor" ] || return 0
   if ! [[ "$floor" =~ ^[0-9]+$ ]]; then
-    refuse "The database compatibility floor '$floor' is not a number; refusing to switch."
+    printf "The database compatibility floor '%s' is not a number" "$floor"
+    return 1
   fi
-  image_version=$(image_schema_version "$digest")
+  image_version=$(image_schema_version "$1")
   if ! [[ "$image_version" =~ ^[0-9]+$ ]]; then
-    refuse "The image has no valid $SCHEMA_LABEL label; refusing to deploy against a database that requires schema >= $floor."
+    printf 'The image %s has no valid %s label, and the database requires schema >= %s' \
+      "$1" "$SCHEMA_LABEL" "$floor"
+    return 1
   fi
   if [ "$image_version" -lt "$floor" ]; then
-    refuse "The image schema version $image_version is older than the database compatibility floor $floor; refusing to switch."
+    printf 'The image %s schema version %s is older than the database compatibility floor %s' \
+      "$1" "$image_version" "$floor"
+    return 1
   fi
+  return 0
+}
+
+check_schema_compatibility() {
+  local problem
+  if ! problem=$(schema_compatibility_problem "$digest"); then
+    refuse "$problem; refusing to switch."
+  fi
+}
+
+# Recovery when reverting is impossible or does not help: restore the
+# pre-deploy backup and start the previous image with the Ansible
+# playbook (docs/spec.md §4 item 8).
+restore_hint() {
+  printf 'Recovery: run the Ansible playbook infra/ansible/playbooks/restore-db.yml to restore the database from the pre-deploy backup in %s and start the previous image. Data written after that backup will be lost.' \
+    "$BACKUP_DIR"
 }
 
 backup_db() {
@@ -267,6 +296,14 @@ fi
 
 report_containers
 if [ -n "$current" ]; then
+  # The new image may have raised the compatibility floor by applying
+  # a migration before failing; only revert when the previous image
+  # can still run against the current database.
+  if ! problem=$(schema_compatibility_problem "$current"); then
+    record failed
+    notify_failure "Deploy of $digest failed its health check and was NOT reverted to $current: $problem. The new image remains configured, so distribution is down. $(restore_hint)"
+    die "Deploy of $digest failed its health check and was not reverted to $current: $problem. Distribution is down. $(restore_hint)"
+  fi
   log "The new image did not start or failed its health check; switching back to $current."
   switch_to "$current" || true
   record failed
@@ -275,8 +312,8 @@ if [ -n "$current" ]; then
     die "Deploy of $digest failed its health check; reverted to $current."
   fi
   report_containers
-  notify_failure "Deploy of $digest failed and $current is not healthy either. Distribution is down."
-  die "Deploy of $digest failed and $current is not healthy either. Distribution is down; see the restore procedure in docs/spec.md §4."
+  notify_failure "Deploy of $digest failed and $current is not healthy either. Distribution is down. $(restore_hint)"
+  die "Deploy of $digest failed and $current is not healthy either. Distribution is down. $(restore_hint)"
 fi
 record failed
 notify_failure "Deploy of $digest failed its health check and there is no previous image to revert to."

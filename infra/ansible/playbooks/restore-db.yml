@@ -1,0 +1,220 @@
+---
+# Restores the database from a pre-deploy backup and starts the
+# previous image (docs/spec.md §4 item 8,
+# docs/design/infrastructure.md "DB を戻して旧イメージで起動する手順").
+# This is the recovery path when a deploy failed and reverting was
+# impossible because the new image's migration raised the schema
+# compatibility floor above the previous image. Data written after
+# the backup is lost, so every value must be passed explicitly,
+# including the confirmation variable:
+#   ansible-playbook playbooks/restore-db.yml \
+#     -e ota_restore_confirm=restore-db \
+#     -e ota_image_digest=sha256:<previous image digest> \
+#     -e ota_pre_deploy_backup=ota-box-20261207T120000Z.sqlite3
+# The backup file name is one of the files in
+# /srv/ota-box/backups/pre-deploy/ on the VPS.
+# The deploy lock is only checked at the start, not held for the whole
+# run, so do not deploy while this playbook is running.
+- name: Restore the OTA Box database from a pre-deploy backup
+  hosts: vps
+  become: true
+  vars:
+    ota_base_dir: /srv/ota-box
+    ota_compose_dir: /srv/ota-box/compose
+    ota_image_repo: ghcr.io/yaslab/ota-box-api
+  tasks:
+    - name: Check the confirmation and the arguments
+      ansible.builtin.assert:
+        that:
+          - ota_restore_confirm is defined
+          - ota_restore_confirm == 'restore-db'
+          - ota_image_digest is defined
+          - ota_image_digest is regex('^sha256:[0-9a-f]{64}$')
+          - ota_pre_deploy_backup is defined
+          - ota_pre_deploy_backup is regex('^ota-box-[0-9]{8}T[0-9]{6}Z\.sqlite3$')
+        fail_msg: >-
+          Pass -e ota_restore_confirm=restore-db,
+          -e ota_image_digest=sha256:<previous image digest> and
+          -e ota_pre_deploy_backup=ota-box-<UTC timestamp>.sqlite3.
+          Restoring loses data written after the backup.
+
+    - name: Check that no deploy is running
+      ansible.builtin.command:
+        argv: [flock, -n, "{{ ota_base_dir }}/state/deploy.lock", "true"]
+      changed_when: false
+
+    - name: Check the pre-deploy backup exists
+      ansible.builtin.stat:
+        path: "{{ ota_base_dir }}/backups/pre-deploy/{{ ota_pre_deploy_backup }}"
+      register: ota_backup_stat
+
+    - name: Refuse a missing backup
+      ansible.builtin.assert:
+        that:
+          - ota_backup_stat.stat.exists
+          - ota_backup_stat.stat.isreg
+        fail_msg: >-
+          {{ ota_base_dir }}/backups/pre-deploy/{{ ota_pre_deploy_backup }}
+          does not exist on the VPS.
+
+    - name: Check the backup integrity
+      ansible.builtin.command:
+        argv:
+          - sqlite3
+          - -readonly
+          - -batch
+          - "{{ ota_base_dir }}/backups/pre-deploy/{{ ota_pre_deploy_backup }}"
+          - PRAGMA integrity_check;
+      register: ota_backup_check
+      changed_when: false
+      failed_when: ota_backup_check.stdout | trim != 'ok'
+
+    - name: Check the previous image is present locally
+      ansible.builtin.command:
+        argv: [docker, image, inspect, "{{ ota_image_repo }}@{{ ota_image_digest }}"]
+      changed_when: false
+
+    - name: Decide where the current database will be kept
+      ansible.builtin.set_fact:
+        ota_aside_path: >-
+          {{ ota_base_dir }}/backups/before-restore-{{ ansible_date_time.iso8601_basic_short }}
+
+    - name: Read the digest that is currently configured
+      ansible.builtin.shell: |
+        set -eu
+        sed -n 's/^OTA_IMAGE_DIGEST=//p' "{{ ota_compose_dir }}/.env" | head -n 1
+      register: ota_current_digest
+      changed_when: false
+      failed_when: false
+
+    - name: Restore the database and start the previous image
+      block:
+        - name: Stop the API server
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - --project-directory
+              - "{{ ota_compose_dir }}"
+              - -f
+              - "{{ ota_compose_dir }}/docker-compose.yml"
+              - stop
+              - api
+          changed_when: true
+
+        - name: Keep the current database aside
+          ansible.builtin.shell: |
+            set -eu
+            umask 077
+            aside="{{ ota_aside_path }}"
+            mkdir -p "$aside"
+            chmod 700 "$aside"
+            for suffix in "" "-wal" "-shm"; do
+              file="{{ ota_base_dir }}/data/db/ota-box.sqlite3$suffix"
+              if [ -e "$file" ]; then
+                mv "$file" "$aside/"
+              fi
+            done
+          changed_when: true
+
+        - name: Report where the current database was kept
+          ansible.builtin.debug:
+            msg: >-
+              The database from before the restore is kept in
+              {{ ota_aside_path }} (root, 0700). It is not deleted
+              automatically; remove it by hand once it is no longer needed.
+
+        - name: Put the backup in place
+          ansible.builtin.copy:
+            src: "{{ ota_base_dir }}/backups/pre-deploy/{{ ota_pre_deploy_backup }}"
+            dest: "{{ ota_base_dir }}/data/db/ota-box.sqlite3"
+            remote_src: true
+            owner: "10001"
+            group: "10001"
+            mode: "0600"
+
+        - name: Point the compose file at the previous image
+          ansible.builtin.copy:
+            content: "OTA_IMAGE_DIGEST={{ ota_image_digest }}\n"
+            dest: "{{ ota_compose_dir }}/.env"
+            owner: root
+            group: root
+            mode: "0644"
+
+        - name: Start the previous image
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - --project-directory
+              - "{{ ota_compose_dir }}"
+              - -f
+              - "{{ ota_compose_dir }}/docker-compose.yml"
+              - up
+              - -d
+          changed_when: true
+
+        - name: Wait for the health check
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - --project-directory
+              - "{{ ota_compose_dir }}"
+              - -f
+              - "{{ ota_compose_dir }}/docker-compose.yml"
+              - exec
+              - -T
+              - caddy
+              - wget
+              - -q
+              - -T
+              - "2"
+              - -O
+              - /dev/null
+              - http://api:8080/healthz
+          register: ota_health
+          changed_when: false
+          retries: 30
+          delay: 2
+          until: ota_health.rc == 0
+
+        - name: Record the restore in the deploy history
+          ansible.builtin.shell: |
+            set -eu
+            umask 077
+            printf '%s\trestore\t%s\t%s\tsuccess\n' \
+              "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              "{{ ota_current_digest.stdout | trim | default('-', true) }}" \
+              "{{ ota_image_digest }}" \
+              >> "{{ ota_base_dir }}/state/deploy-history.tsv"
+          changed_when: true
+
+        - name: Report the restore
+          ansible.builtin.debug:
+            msg: >-
+              Restored {{ ota_pre_deploy_backup }} and started
+              {{ ota_image_digest }}. The database from before the restore
+              is kept in {{ ota_aside_path }}; data written after
+              the backup is not in the restored database.
+      rescue:
+        - name: Record the failed restore in the deploy history
+          ansible.builtin.shell: |
+            set -eu
+            umask 077
+            printf '%s\trestore\t%s\t%s\tfailed\n' \
+              "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              "{{ ota_current_digest.stdout | trim | default('-', true) }}" \
+              "{{ ota_image_digest }}" \
+              >> "{{ ota_base_dir }}/state/deploy-history.tsv"
+          changed_when: true
+          failed_when: false
+
+        - name: Fail with the location of the kept database
+          ansible.builtin.fail:
+            msg: >-
+              The restore did not complete. The aside location is
+              {{ ota_aside_path }} (it is not created if the failure
+              happened before the aside step, in which case the
+              database is still in data/db/); use it to recover by
+              hand if needed.

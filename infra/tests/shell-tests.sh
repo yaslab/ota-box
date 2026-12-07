@@ -68,25 +68,74 @@ exit "${MOCK_RESTIC_EXIT:-0}"
 EOF
 
 # Mock docker for the deploy script. The schema label comes from
-# MOCK_SCHEMA_LABEL; unset means the label is absent ("<no value>",
-# which is what `docker image inspect` prints for a missing label).
+# MOCK_SCHEMA_LABEL (MOCK_CURRENT_SCHEMA_LABEL for the previous image,
+# whose digest starts with b); unset means the label is absent
+# ("<no value>", which is what `docker image inspect` prints for a
+# missing label). `compose exec ... wget` is the health check:
+# MOCK_HEALTH_MODE=always-fail fails it, =unhealthy-new fails it only
+# while the new digest (starting with a) is configured in
+# $MOCK_COMPOSE_ENV. `compose up` optionally raises the database
+# compatibility floor (MOCK_MIGRATE_FLOOR, applied to $MOCK_DB_FILE
+# when the new digest is configured), modelling a migration applied
+# by the new image before it fails its health check.
 cat >"$mockbin/docker" <<'EOF'
 #!/usr/bin/env bash
+configured_digest() {
+  if [ -n "${MOCK_COMPOSE_ENV:-}" ] && [ -f "$MOCK_COMPOSE_ENV" ]; then
+    sed -n 's/^OTA_IMAGE_DIGEST=//p' "$MOCK_COMPOSE_ENV" | tail -n 1
+  fi
+}
 case "${1:-} ${2:-}" in
   "image inspect")
     format=""
     prev=""
+    last=""
     for arg in "$@"; do
       if [ "$prev" = "--format" ]; then format="$arg"; fi
       prev="$arg"
+      last="$arg"
     done
     case "$format" in
-      *schema-version*) printf '%s\n' "${MOCK_SCHEMA_LABEL-<no value>}" ;;
-      *created*) printf '%s\n' "${MOCK_CREATED:-2026-12-07T00:00:00Z}" ;;
+      *schema-version*)
+        case "$last" in
+          *@sha256:b*) printf '%s\n' "${MOCK_CURRENT_SCHEMA_LABEL-<no value>}" ;;
+          *) printf '%s\n' "${MOCK_SCHEMA_LABEL-<no value>}" ;;
+        esac
+        ;;
+      *created*)
+        case "$last" in
+          *@sha256:b*) printf '%s\n' "${MOCK_CURRENT_CREATED:-2026-12-06T00:00:00Z}" ;;
+          *) printf '%s\n' "${MOCK_CREATED:-2026-12-07T00:00:00Z}" ;;
+        esac
+        ;;
     esac
     ;;
   "image ls") ;;
   pull) exit "${MOCK_PULL_EXIT:-0}" ;;
+  compose\ *)
+    case " $* " in
+      *" exec "*)
+        case "${MOCK_HEALTH_MODE:-ok}" in
+          always-fail) exit 1 ;;
+          unhealthy-new)
+            case "$(configured_digest)" in
+              sha256:a*) exit 1 ;;
+            esac
+            ;;
+        esac
+        ;;
+      *" up "*)
+        if [ -n "${MOCK_MIGRATE_FLOOR:-}" ] && [ -n "${MOCK_DB_FILE:-}" ]; then
+          case "$(configured_digest)" in
+            sha256:a*)
+              sqlite3 "$MOCK_DB_FILE" \
+                "UPDATE schema_migrations SET min_compatible_version = $MOCK_MIGRATE_FLOOR;"
+              ;;
+          esac
+        fi
+        ;;
+    esac
+    ;;
   *) ;;
 esac
 exit 0
@@ -260,6 +309,7 @@ assert_contains "backup: failure is notified" "$NOTIFY_LOG" "バックアップ�
 # --- ota-box-deploy schema compatibility -------------------------------
 
 digest="sha256:$(printf 'a%.0s' $(seq 1 64))"
+current_digest="sha256:$(printf 'b%.0s' $(seq 1 64))"
 setup_deploy() { # name
   deploy_base="$work/deploy-$1"
   mkdir -p "$deploy_base/compose" "$deploy_base/data/db" \
@@ -284,7 +334,16 @@ make_db() { # floor, or "empty" for a table with no rows, or "corrupt"
 run_deploy() {
   OTA_BOX_BASE_DIR="$deploy_base" \
     OTA_BOX_NOTIFY_BIN="$mockbin/notify" \
+    OTA_BOX_HEALTH_TIMEOUT=2 \
+    MOCK_COMPOSE_ENV="$deploy_base/compose/.env" \
+    MOCK_DB_FILE="$deploy_base/data/db/ota-box.sqlite3" \
     "$repo_root/infra/deploy/ota-box-deploy.sh" "$digest" >/dev/null 2>&1
+}
+set_current() {
+  printf 'OTA_IMAGE_DIGEST=%s\n' "$current_digest" >"$deploy_base/compose/.env"
+}
+configured() {
+  sed -n 's/^OTA_IMAGE_DIGEST=//p' "$deploy_base/compose/.env" | tail -n 1
 }
 setup_deploy label-missing
 make_db 3
@@ -326,6 +385,54 @@ setup_deploy db-empty
 make_db empty
 run_deploy
 assert_eq "deploy: no migration record yet skips the schema check" 0 $?
+
+# Health-check failure paths. The new image applies a migration that
+# raises the floor to 5 before failing (MOCK_MIGRATE_FLOOR).
+setup_deploy revert-ok
+make_db 3
+set_current
+MOCK_SCHEMA_LABEL=5 MOCK_CURRENT_SCHEMA_LABEL=5 \
+  MOCK_MIGRATE_FLOOR=5 MOCK_HEALTH_MODE=unhealthy-new run_deploy
+assert_eq "deploy: unhealthy new image fails the deploy" 1 $?
+assert_eq "deploy: compatible previous image is restored" \
+  "$current_digest" "$(configured)"
+assert_contains "deploy: revert is notified" "$NOTIFY_LOG" "reverted to"
+history="$deploy_base/state/deploy-history.tsv"
+assert_contains "deploy: failure is recorded" "$history" "failed"
+
+setup_deploy revert-incompatible
+make_db 3
+set_current
+MOCK_SCHEMA_LABEL=6 MOCK_CURRENT_SCHEMA_LABEL=5 \
+  MOCK_MIGRATE_FLOOR=6 MOCK_HEALTH_MODE=unhealthy-new run_deploy
+assert_eq "deploy: incompatible revert fails the deploy" 1 $?
+assert_eq "deploy: incompatible previous image is not restored" \
+  "$digest" "$(configured)"
+assert_contains "deploy: non-revert is notified" "$NOTIFY_LOG" "NOT reverted"
+assert_contains "deploy: distribution down is notified" \
+  "$NOTIFY_LOG" "distribution is down"
+assert_contains "deploy: restore playbook is named" \
+  "$NOTIFY_LOG" "restore-db.yml"
+
+setup_deploy revert-unhealthy
+make_db 3
+set_current
+MOCK_SCHEMA_LABEL=5 MOCK_CURRENT_SCHEMA_LABEL=5 \
+  MOCK_MIGRATE_FLOOR=5 MOCK_HEALTH_MODE=always-fail run_deploy
+assert_eq "deploy: unhealthy revert fails the deploy" 1 $?
+assert_eq "deploy: previous image stays configured" \
+  "$current_digest" "$(configured)"
+assert_contains "deploy: unhealthy revert is notified" \
+  "$NOTIFY_LOG" "not healthy either"
+assert_contains "deploy: restore playbook is named after unhealthy revert" \
+  "$NOTIFY_LOG" "restore-db.yml"
+
+setup_deploy no-previous
+make_db 3
+MOCK_SCHEMA_LABEL=5 MOCK_HEALTH_MODE=always-fail run_deploy
+assert_eq "deploy: no previous image fails the deploy" 1 $?
+assert_contains "deploy: no previous image is notified" \
+  "$NOTIFY_LOG" "no previous image"
 
 # --- Caddy access-log token redaction -----------------------------------
 # Apply the regexp from the Caddyfile (RE2 syntax; sed -E needs the

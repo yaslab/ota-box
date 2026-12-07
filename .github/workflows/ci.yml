@@ -115,9 +115,10 @@ jobs:
         id: schema
         # The deploy script compares this label with the database
         # compatibility floor and refuses incompatible switches
-        # (docs/spec.md §4, step 7). Derived from the migrations so it
-        # cannot drift from the code; a Swift test also checks
-        # currentSchemaVersion against allMigrations.
+        # (docs/spec.md §4). Derived from the migrations here, then
+        # checked against the binary's own `schema-version` output
+        # after the image build, so the label cannot drift from the
+        # code that ships.
         run: |
           version=$(grep -Eo 'Migration\(version: [0-9]+' server/Sources/App/Migrations.swift | grep -Eo '[0-9]+' | sort -n | tail -n 1)
           test -n "$version"
@@ -161,6 +162,14 @@ jobs:
           docker logs smoke
           docker rm -f smoke
           [ -n "$ok" ]
+      - name: Check the schema-version label against the binary
+        run: |
+          image=ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+          label=$(docker inspect --format '{{ index .Config.Labels "io.github.yaslab.ota-box.schema-version" }}' "$image")
+          binary=$(docker run --rm "$image" /app/ota-box schema-version)
+          echo "label=$label binary=$binary"
+          test -n "$label"
+          test "$label" = "$binary"
       - name: Push the verified image and write its digest to the job summary
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
