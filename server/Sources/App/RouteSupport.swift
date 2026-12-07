@@ -7,17 +7,13 @@ import NIOCore
 // session authentication, CSRF verification and the client address.
 // Security checks live here once, so a fix applies to every route.
 
-/// Header names used by the routes, in one place. Names that
-/// HTTPTypes provides are re-exported from there; the rest are
-/// defined here so call sites do not force-unwrap string literals.
+/// Header names HTTPTypes does not provide, in one place so call
+/// sites do not force-unwrap string literals. Standard names are
+/// used directly (`.cacheControl` and so on).
 enum RouteHeaders {
     static let forwardedFor = HTTPField.Name("X-Forwarded-For")!
     static let secFetchSite = HTTPField.Name("Sec-Fetch-Site")!
     static let csrfToken = HTTPField.Name("X-CSRF-Token")!
-    static let cacheControl = HTTPField.Name.cacheControl
-    static let contentDisposition = HTTPField.Name.contentDisposition
-    static let contentSecurityPolicy = HTTPField.Name.contentSecurityPolicy
-    static let xContentTypeOptions = HTTPField.Name.xContentTypeOptions
     static let referrerPolicy = HTTPField.Name("Referrer-Policy")!
     static let xAccelRedirect = HTTPField.Name("X-Accel-Redirect")!
     static let xRequestID = HTTPField.Name("X-Request-ID")!
