@@ -74,42 +74,10 @@
         argv: [docker, image, inspect, "{{ ota_image_repo }}@{{ ota_image_digest }}"]
       changed_when: false
 
-    - name: Stop the API server
-      ansible.builtin.command:
-        argv:
-          - docker
-          - compose
-          - --project-directory
-          - "{{ ota_compose_dir }}"
-          - -f
-          - "{{ ota_compose_dir }}/docker-compose.yml"
-          - stop
-          - api
-      changed_when: true
-
-    - name: Keep the current database aside
-      ansible.builtin.shell: |
-        set -eu
-        umask 077
-        aside="{{ ota_base_dir }}/backups/before-restore-{{ ansible_date_time.iso8601_basic_short }}"
-        mkdir -p "$aside"
-        chmod 700 "$aside"
-        for suffix in "" "-wal" "-shm"; do
-          file="{{ ota_base_dir }}/data/db/ota-box.sqlite3$suffix"
-          if [ -e "$file" ]; then
-            mv "$file" "$aside/"
-          fi
-        done
-        echo "$aside"
-      register: ota_aside
-      changed_when: true
-
-    - name: Report where the current database was kept
-      ansible.builtin.debug:
-        msg: >-
-          The database from before the restore is kept in
-          {{ ota_aside.stdout | trim }} (root, 0700). It is not deleted
-          automatically; remove it by hand once it is no longer needed.
+    - name: Decide where the current database will be kept
+      ansible.builtin.set_fact:
+        ota_aside_path: >-
+          {{ ota_base_dir }}/backups/before-restore-{{ ansible_date_time.iso8601_basic_short }}
 
     - name: Read the digest that is currently configured
       ansible.builtin.shell: |
@@ -121,6 +89,41 @@
 
     - name: Restore the database and start the previous image
       block:
+        - name: Stop the API server
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - --project-directory
+              - "{{ ota_compose_dir }}"
+              - -f
+              - "{{ ota_compose_dir }}/docker-compose.yml"
+              - stop
+              - api
+          changed_when: true
+
+        - name: Keep the current database aside
+          ansible.builtin.shell: |
+            set -eu
+            umask 077
+            aside="{{ ota_aside_path }}"
+            mkdir -p "$aside"
+            chmod 700 "$aside"
+            for suffix in "" "-wal" "-shm"; do
+              file="{{ ota_base_dir }}/data/db/ota-box.sqlite3$suffix"
+              if [ -e "$file" ]; then
+                mv "$file" "$aside/"
+              fi
+            done
+          changed_when: true
+
+        - name: Report where the current database was kept
+          ansible.builtin.debug:
+            msg: >-
+              The database from before the restore is kept in
+              {{ ota_aside_path }} (root, 0700). It is not deleted
+              automatically; remove it by hand once it is no longer needed.
+
         - name: Put the backup in place
           ansible.builtin.copy:
             src: "{{ ota_base_dir }}/backups/pre-deploy/{{ ota_pre_deploy_backup }}"
@@ -192,7 +195,7 @@
             msg: >-
               Restored {{ ota_pre_deploy_backup }} and started
               {{ ota_image_digest }}. The database from before the restore
-              is kept in {{ ota_aside.stdout | trim }}; data written after
+              is kept in {{ ota_aside_path }}; data written after
               the backup is not in the restored database.
       rescue:
         - name: Record the failed restore in the deploy history
@@ -211,5 +214,5 @@
           ansible.builtin.fail:
             msg: >-
               The restore did not complete. The database from before the
-              restore is kept in {{ ota_aside.stdout | trim }}; use it to
+              restore is kept in {{ ota_aside_path }}; use it to
               recover by hand if needed.
