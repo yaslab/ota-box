@@ -1,6 +1,6 @@
 # インフラ・運用設計
 
-仕様書（`docs/spec.md` セクション4、10）の要件を実現するための詳細を書く。バージョンの固定と更新、ホストの構成とデプロイ、OpenAPI 定義の検査、大きなファイルの受け取りと送出、SQLite の設定、バックアップ、MVP の最小限の監視、構造化ログを書く。
+仕様書（`docs/spec.md` セクション4、10）の要件を実現するための詳細を書く。バージョンの固定と更新、ホストの構成とデプロイ、OpenAPI 定義の検査、Swift のコードの整形、大きなファイルの受け取りと送出、SQLite の設定、バックアップ、MVP の最小限の監視、構造化ログを書く。
 
 ## バージョンの固定と更新
 
@@ -110,6 +110,16 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 - 手元で確かめるには、`tools/openapi-lint` で `npm ci` と `npm run lint` を実行する（Node.js が必要）
 - 現時点の warning は、`operationId` が無い operation、`info` の `license` が無いこと、4XX レスポンスが無い operation が1つあること、`oneOf` の候補が排他になっていない箇所が1つあることの4種類。直すかどうかは別に決める
 - 各プリセットの違いと確認した結果は `docs/notes/redocly-cli-lint.md` を参照
+
+## Swift のコードの整形
+
+`server/` の Swift のコードは `swift format` で整形する（ADR-0012）。
+
+- 設定ファイルは `server/.swift-format` に置く。既定値と違う整形の項目だけを書く（インデントはスペース4つ、1行の上限は256文字、行末コメントの前の空白は1つ）
+- `rules` には既定の一覧をすべて書き、`AlwaysUseLowerCamelCase` だけを false にする。`rules` を書くと、書いていないルールが無効になるため（`docs/notes/swift-format-configuration.md`）。Swift を上げたときは、`swift format dump-configuration` の `rules` と見比べ、増えたルールを足す
+- `swift format` は Swift のツールチェーンに含まれるものを使い、別にバージョンを固定しない
+- 手元で整形するには、`server/` で `swift format -i -r Sources Tests Package.swift` を実行する。整形せずに確かめるだけなら `swift format lint -r Sources Tests Package.swift` を使う
+- 既存のコードの一括整形と、CI での検査はまだ行っていない
 
 ## GHCR の掃除
 

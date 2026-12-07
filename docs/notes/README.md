@@ -38,3 +38,4 @@
 - [swiftpm-build-cache.md](swiftpm-build-cache.md): 依存がビルド時間に占める割合と、ビルド結果を Docker の層としてランナーをまたいで使い回したら全部コンパイルし直しになったこと、その原因の推測
 - [redocly-cli-lint.md](redocly-cli-lint.md): Redocly CLI のプリセット（recommended / minimal / spec）ごとの違いと、このリポジトリの openapi.yaml に実行した結果
 - [apple-device-bulk-registration.md](apple-device-bulk-registration.md): Apple Developer アカウントへの端末一括登録ファイル（タブ区切りテキスト）の形式
+- [swift-format-configuration.md](swift-format-configuration.md): swift format の設定ファイルの探し方と、`rules` を書くと書いていないルールが無効になること
