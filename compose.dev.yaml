@@ -4,6 +4,8 @@
 #   echo "MASTER_KEY=$(openssl rand -base64 32)" > .env
 #   docker compose -f compose.dev.yaml up --build
 #   docker compose -f compose.dev.yaml exec api \
+#
+# With Podman, use `podman compose` in place of `docker compose`.
 #     /app/ota-box create-admin --email you@example.com --name YourName
 #
 # The Web UI is at http://localhost:8080 and captured mail (including the
@@ -22,7 +24,7 @@ services:
       HOST: 0.0.0.0
       PORT: "8080"
       TZ: ${OTA_TIMEZONE:-Asia/Tokyo}
-      DATA_DIR: /data
+      DATA_DIR: /app/data
       MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY in .env (see the usage note above)}
       MASTER_KEY_GENERATION: ${MASTER_KEY_GENERATION:-1}
       PUBLIC_BASE_URL: http://localhost:8080
@@ -32,12 +34,12 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - api-data:/data
+      - api-data:/app/data
     depends_on:
       - mail
 
   mail:
-    image: axllent/mailpit:v1.34@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    image: docker.io/axllent/mailpit:v1.34@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
     ports:
       # Web UI for inspecting captured mail
       - "8025:8025"
