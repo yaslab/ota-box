@@ -166,7 +166,7 @@ jobs:
         run: |
           image=ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
           label=$(docker inspect --format '{{ index .Config.Labels "io.github.yaslab.ota-box.schema-version" }}' "$image")
-          binary=$(docker run --rm "$image" schema-version)
+          binary=$(docker run --rm "$image" /app/ota-box schema-version)
           echo "label=$label binary=$binary"
           test -n "$label"
           test "$label" = "$binary"
