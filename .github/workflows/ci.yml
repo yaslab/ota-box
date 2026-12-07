@@ -135,9 +135,10 @@ jobs:
         # (docs/spec.md §4). Derived from the migrations here, then
         # checked against the binary's own `schema-version` output
         # after the image build, so the label cannot drift from the
-        # code that ships.
+        # code that ships. Newlines are folded first so the match does not
+        # depend on how swift format wraps the Migration( arguments.
         run: |
-          version=$(grep -Eo 'Migration\(version: [0-9]+' server/Sources/App/Migrations.swift | grep -Eo '[0-9]+' | sort -n | tail -n 1)
+          version=$(tr '\n' ' ' < server/Sources/App/Migrations.swift | grep -Eo 'Migration\([[:space:]]*version: [0-9]+' | grep -Eo '[0-9]+' | sort -n | tail -n 1)
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR
