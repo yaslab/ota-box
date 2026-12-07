@@ -134,10 +134,7 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
             return jsonError(.notFound, "not_found", "アイコンが見つかりません")
         }
         let (page, app) = try await service.authorizedPage(pageID: pageID, user: authed.user)
-        guard let release = try await service.pages.displayRelease(page: page) else {
-            return fallbackIconResponse(cacheControl: "private, no-store")
-        }
-        return try await service.sessionIcon(page: page, app: app, releaseID: release.id)
+        return try await service.pageIcon(page: page, app: app)
     }
 
     router.get("assets/fallback-icon.png") { _, _ -> Response in
@@ -146,19 +143,31 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
 
     // MARK: iOS OTA delivery (download token, no session)
 
-    router.get("i/:downloadToken/manifest.plist") { request, ctx in
-        try await service.manifest(request: request, ctx: ctx)
+    // The route extracts the token; a missing parameter cannot
+    // happen for a matched route, but answer as an invalid token
+    // rather than crashing if it ever does.
+    @Sendable func manifest(request: Request, ctx: AppRequestContext) async throws -> Response {
+        guard let rawToken = ctx.parameters.get("downloadToken") else {
+            return jsonError(.unauthorized, "unauthorized", "ダウンロードトークンが無効です")
+        }
+        return try await service.manifest(request: request, ctx: ctx, rawToken: rawToken)
     }
-    router.head("i/:downloadToken/manifest.plist") { request, ctx in
-        try await service.manifest(request: request, ctx: ctx)
+    router.get("i/:downloadToken/manifest.plist", use: manifest)
+    router.head("i/:downloadToken/manifest.plist", use: manifest)
+
+    @Sendable func appIPA(request: Request, ctx: AppRequestContext) async throws -> Response {
+        guard let rawToken = ctx.parameters.get("downloadToken") else {
+            return jsonError(.unauthorized, "unauthorized", "ダウンロードトークンが無効です")
+        }
+        return try await service.appIPA(request: request, ctx: ctx, rawToken: rawToken)
     }
-    router.get("i/:downloadToken/app.ipa") { request, ctx in
-        try await service.appIPA(request: request, ctx: ctx)
-    }
-    router.head("i/:downloadToken/app.ipa") { request, ctx in
-        try await service.appIPA(request: request, ctx: ctx)
-    }
+    router.get("i/:downloadToken/app.ipa", use: appIPA)
+    router.head("i/:downloadToken/app.ipa", use: appIPA)
+
     router.get("i/:downloadToken/icon.png") { _, ctx in
-        try await service.tokenIcon(ctx: ctx)
+        guard let rawToken = ctx.parameters.get("downloadToken") else {
+            return jsonError(.unauthorized, "unauthorized", "ダウンロードトークンが無効です")
+        }
+        return try await service.tokenIcon(rawToken: rawToken)
     }
 }

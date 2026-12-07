@@ -237,8 +237,10 @@ struct DistributionService: Sendable {
     /// The links embed this release, so a newer release uploaded
     /// afterwards does not change what this page installs. The home
     /// screen uses the link-less form: links are issued when the
-    /// distribution page itself is opened. Callers that already read
-    /// the artifacts pass them in so they are read once.
+    /// distribution page itself is opened, and the artifact list is
+    /// empty in that form even if artifacts are passed in. Callers
+    /// that already read the artifacts pass them in so they are read
+    /// once.
     func makeReleaseResponse(
         page: DistributionPageRecord, app: AppRecord,
         release: ReleaseRecord, user: UserRecord, pageToken: String?,
@@ -246,12 +248,12 @@ struct DistributionService: Sendable {
         includeLinks: Bool = true
     ) async throws -> DistributionReleaseResponse {
         let artifacts: [ArtifactRecord]
-        if let providedArtifacts {
-            artifacts = providedArtifacts
-        } else if includeLinks {
-            artifacts = try await releases.artifacts(releaseID: release.id)
-        } else {
+        if !includeLinks {
             artifacts = []
+        } else if let providedArtifacts {
+            artifacts = providedArtifacts
+        } else {
+            artifacts = try await releases.artifacts(releaseID: release.id)
         }
         // Links and download tokens are issued only for a release the
         // page may hand out (docs/spec.md §6.2): a pinned page only its
@@ -472,6 +474,15 @@ struct DistributionService: Sendable {
     /// for a release stays valid for that release (until its 24-hour
     /// expiry) even after the page is re-pinned to another release
     /// (docs/design/security.md).
+    /// The page icon without a release ID: the display-target
+    /// release's icon, or the fallback image when there is none.
+    func pageIcon(page: DistributionPageRecord, app: AppRecord) async throws -> Response {
+        guard let release = try await pages.displayRelease(page: page) else {
+            return fallbackIconResponse(cacheControl: "private, no-store")
+        }
+        return try await sessionIcon(page: page, app: app, releaseID: release.id)
+    }
+
     func authorizedDownload(
         token rawToken: String
     ) async throws -> (token: DownloadToken, page: DistributionPageRecord, app: AppRecord, release: ReleaseRecord, artifact: ArtifactRecord) {
@@ -506,10 +517,9 @@ struct DistributionService: Sendable {
         return (token, page, app, release, artifact)
     }
 
-    func manifest(request: Request, ctx: AppRequestContext) async throws -> Response {
-        guard let rawToken = ctx.parameters.get("downloadToken") else {
-            return jsonError(.unauthorized, "unauthorized", "ダウンロードトークンが無効です")
-        }
+    func manifest(
+        request: Request, ctx: AppRequestContext, rawToken: String
+    ) async throws -> Response {
         let (token, page, app, release, artifact) = try await authorizedDownload(token: rawToken)
         let baseURL = trimmedBaseURL(context.config.publicBaseURL)
         let plist = ManifestBuilder.plist(
@@ -539,10 +549,9 @@ struct DistributionService: Sendable {
         return request.method == .head ? response.createHeadResponse() : response
     }
 
-    func appIPA(request: Request, ctx: AppRequestContext) async throws -> Response {
-        guard let rawToken = ctx.parameters.get("downloadToken") else {
-            return jsonError(.unauthorized, "unauthorized", "ダウンロードトークンが無効です")
-        }
+    func appIPA(
+        request: Request, ctx: AppRequestContext, rawToken: String
+    ) async throws -> Response {
         let (token, page, _, release, artifact) = try await authorizedDownload(token: rawToken)
         guard fileExists(buildsDir: context.config.buildsDir, storagePath: artifact.storagePath),
               let response = accelResponse(
@@ -562,10 +571,7 @@ struct DistributionService: Sendable {
         return response
     }
 
-    func tokenIcon(ctx: AppRequestContext) async throws -> Response {
-        guard let rawToken = ctx.parameters.get("downloadToken") else {
-            return jsonError(.unauthorized, "unauthorized", "ダウンロードトークンが無効です")
-        }
+    func tokenIcon(rawToken: String) async throws -> Response {
         let (_, _, _, release, _) = try await authorizedDownload(token: rawToken)
         if let iconPath = release.iconPath,
            fileExists(buildsDir: context.config.buildsDir, storagePath: iconPath),

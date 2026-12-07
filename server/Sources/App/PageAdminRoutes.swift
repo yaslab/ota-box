@@ -51,7 +51,6 @@ private struct UpdatePageRequest: Decodable {
     }
 }
 
-
 private func deduped(_ ids: [Int]) -> [Int] {
     var seen: Set<Int> = []
     return ids.filter { seen.insert($0).inserted }
@@ -118,10 +117,6 @@ private func pageAuditDetails(
     }
     return AuditDetails.json(details)
 }
-
-/// Percent-encodes one path segment for the X-Accel-Redirect header.
-/// Storage names come from uploaded file names and may contain spaces,
-/// `#`, `%` or non-ASCII characters; Caddy decodes the rewritten URI
 
 func registerPageAdminRoutes(router: Router<AppRequestContext>, context: AppContext) {
     let pages = DistributionPageRepository(db: context.db)
