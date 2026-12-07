@@ -484,7 +484,7 @@ components:
                 description: その端末がビルドのプロファイルに含まれるか。UDID は返さない
     Distribution:
       type: object
-      required: [page, app, icon_url, device_compatibility]
+      required: [page, app, history, icon_url, device_compatibility]
       properties:
         page:
           $ref: "#/components/schemas/DistributionPage"
@@ -504,6 +504,15 @@ components:
         release:
           $ref: "#/components/schemas/DistributionRelease"
           description: 表示対象リリース。無い場合は含めない
+        history:
+          type: array
+          description: |
+            バージョン履歴。そのページで取得してよいリリース
+            （特定リビジョン固定のページは固定したリリースだけ、
+            最新固定のページはそのアプリの有効なリリースすべて）を
+            新しい順に、表示対象と同じ方式のリンク付きで返す
+          items:
+            $ref: "#/components/schemas/DistributionRelease"
         icon_url:
           type: string
           description: |
@@ -511,6 +520,127 @@ components:
             表示対象リリースが無い場合は代替画像のパス
         device_compatibility:
           $ref: "#/components/schemas/DeviceCompatibility"
+
+    Home:
+      type: object
+      required: [user, csrf_token, pages]
+      properties:
+        user:
+          type: object
+          required: [id, name, email, role]
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+            email:
+              type: string
+            role:
+              type: string
+              enum: [admin, tester]
+        csrf_token:
+          type: string
+        pages:
+          type: array
+          items:
+            type: object
+            required: [page, app, icon_url, distribution_url]
+            properties:
+              page:
+                $ref: "#/components/schemas/DistributionPage"
+              app:
+                type: object
+                required: [id, name, platform]
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  platform:
+                    type: string
+                    enum: [ios, android, desktop]
+                  bundle_id:
+                    type: [string, "null"]
+              release:
+                $ref: "#/components/schemas/DistributionRelease"
+                description: 表示対象リリース（ダウンロードリンクなし）。無い場合は含めない
+              icon_url:
+                type: string
+              distribution_url:
+                type: string
+                description: ページ ID による配布ページのパス
+    AuditLog:
+      type: object
+      required: [id, created_at, actor_type, action]
+      properties:
+        id:
+          type: integer
+        created_at:
+          type: string
+        actor_type:
+          type: string
+          enum: [user, api_token, system, admin_command]
+        actor_id:
+          type: [integer, "null"]
+        action:
+          type: string
+        target_type:
+          type: [string, "null"]
+        target_id:
+          type: [integer, "null"]
+        ip_address:
+          type: [string, "null"]
+        details:
+          type: [string, "null"]
+          description: JSON 文字列の詳細（秘密は含めない）
+    AuditLogList:
+      type: object
+      required: [items, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditLog"
+        limit:
+          type: integer
+        offset:
+          type: integer
+    FailedMail:
+      type: object
+      required: [id, recipient, kind, subject, attempts, created_at]
+      properties:
+        id:
+          type: integer
+        recipient:
+          type: string
+        kind:
+          type: string
+        subject:
+          type: string
+        attempts:
+          type: integer
+        last_error:
+          type: [string, "null"]
+        created_at:
+          type: string
+      description: 本文は含めない（最終失敗時に消去される）
+    ProfileExpiry:
+      type: object
+      required: [artifact_id, app_name, version, build_number, kind, expires_at]
+      properties:
+        artifact_id:
+          type: integer
+        app_name:
+          type: string
+        version:
+          type: string
+        build_number:
+          type: string
+        kind:
+          type: string
+          enum: [profile, signing_cert]
+        expires_at:
+          type: string
 
   responses:
     BadRequest:
@@ -1461,11 +1591,11 @@ paths:
           $ref: "#/components/responses/NotFound"
     post:
       tags: [admin]
-      summary: ビルドのアップロード（APIトークン）
+      summary: ビルドのアップロード（APIトークン、または管理者セッション）
       description: |
         マルチパートでビルドをアップロードし、1つのリリースにまとめる。
-        認証はアップロード用 API トークン（対象アプリに限定）で、セッション
-        Cookie と CSRF トークンは使わない。
+        認証はアップロード用 API トークン（対象アプリに限定）、または
+        管理画面からの管理者セッション＋CSRF トークンのどちらか。
         フォーム構成: iOS はファイルパート `file` が1つ。Android は `file`
         （universal）または `file_<abi>`（split APK）。`<abi>` は
         `armeabi-v7a` / `arm64-v8a` / `x86` / `x86_64` のいずれかとし、
@@ -1483,6 +1613,7 @@ paths:
         アップロード中にアプリのプラットフォームが変更された場合は 409。
       security:
         - bearerToken: []
+        - sessionCookie: []
       parameters:
         - name: id
           in: path
@@ -2097,3 +2228,293 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "410":
           $ref: "#/components/responses/Gone"
+
+  /api/home:
+    get:
+      tags: [distribution]
+      summary: ホームの表示データ
+      description: |
+        閲覧できる配布ページ（管理者はすべて）と表示対象リリース、
+        アイコン URL を返す。ページトークンはハッシュだけを保存する
+        ため、ホームからはページ ID の配布ページへリンクする。
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: ホームの表示データ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Home"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/distribution/{page_id}:
+    get:
+      tags: [distribution]
+      summary: 配布ページの表示データ（ページ ID）
+      description: |
+        ホーム経由の配布ページ用。セッションと閲覧権の確認、表示対象
+        リリースの確定、ダウンロードトークンの発行はトークン経路と
+        同じ。失効・期限切れのページは 410。
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: page_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: ページ、アプリ、表示対象リリース、バージョン履歴、アイコン URL、端末の対応状況
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Distribution"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          $ref: "#/components/responses/Gone"
+  /distribution/{page_id}/releases/{release_id}/artifacts/{artifact_id}:
+    get:
+      tags: [distribution]
+      summary: Android / デスクトップファイルのダウンロード（ページ ID）
+      description: |
+        セッションとページの閲覧権で認可する。ファイル本体は Caddy が
+        送出する。iOS のファイルはこの経路では返さない。取得できる
+        のは、そのページで取得してよいリリース（特定リビジョン固定
+        のページは固定したリリースだけ、最新固定のページはその
+        アプリの有効なリリースすべて）だけとし、固定ページで別の
+        リリースを指定した場合は 404 とする。トークン経路と同じ規則。
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: page_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: release_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: artifact_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: ファイル本体
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "410":
+          $ref: "#/components/responses/Gone"
+  /distribution/{page_id}/releases/{release_id}/icon.png:
+    get:
+      tags: [distribution]
+      summary: リリースのアイコン（ページ ID、セッション認可）
+      description: |
+        そのページで取得してよいリリース（特定リビジョン固定の
+        ページは固定したリリースだけ、最新固定のページはそのアプリ
+        の有効なリリースすべて）のアイコンを返す。取得してよい
+        リリースでない場合や抽出できなかった場合（デスクトップを
+        含む）は 404 にせず代替画像を返す。トークン経路と同じ規則。
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: page_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: release_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 抽出済みアイコン、または代替画像
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          $ref: "#/components/responses/Gone"
+  /distribution/{page_id}/icon.png:
+    get:
+      tags: [distribution]
+      summary: 表示対象リリースのアイコン（ページ ID、セッション認可）
+      description: |
+        そのページの表示対象リリースのアイコンだけを返す。抽出できな
+        かった場合（デスクトップを含む）と表示対象が無い場合は 404 に
+        せず代替画像を返す。
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: page_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 抽出済みアイコン、または代替画像
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          $ref: "#/components/responses/Gone"
+  /api/audit-logs:
+    get:
+      tags: [admin]
+      summary: 監査ログ一覧（管理者）
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: actor_type
+          in: query
+          schema:
+            type: string
+            enum: [user, api_token, system, admin_command]
+        - name: actor_id
+          in: query
+          schema:
+            type: integer
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+            maximum: 500
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: 監査ログ（新しい順）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/failed-mail:
+    get:
+      tags: [admin]
+      summary: 送信に失敗したメール一覧（管理者）
+      description: 本文は含めない。
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: 失敗したメール（新しい順、最大500件）
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/FailedMail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/profile-expiry:
+    get:
+      tags: [admin]
+      summary: プロファイル・証明書の期限一覧（管理者）
+      description: 配布中の iOS リリースで期限が近いもの（既定30日以内）。
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: days
+          in: query
+          schema:
+            type: integer
+            default: 30
+      responses:
+        "200":
+          description: 期限が近いプロファイル・署名証明書
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProfileExpiry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/devices/export.txt:
+    get:
+      tags: [admin]
+      summary: 端末エクスポート（管理者、Apple 一括登録用）
+      description: |
+        有効な端末の UDID 一覧を、Apple Developer アカウントへの
+        一括登録ファイル形式（タブ区切りテキスト、1行に端末ID・
+        端末名・プラットフォーム名、先頭行はヘッダー）で返す。
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: タブ区切りテキストファイル
+          content:
+            text/plain:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"

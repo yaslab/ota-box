@@ -6,7 +6,8 @@ import NIOCore
 
 // Routes for apps, releases, uploads and devices (step 4,
 // docs/spec.md §6.1). App/release/device management requires an admin
-// session; uploads require an API token (Bearer) scoped to the app.
+// session; uploads require an API token (Bearer) scoped to the app,
+// or an admin session from the Web UI.
 
 /// JSON bodies here are small, but release notes may be long.
 private let jsonBodyLimit = 1024 * 1024
@@ -305,33 +306,51 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         return jsonResponse(response)
     }
 
-    // MARK: Upload (API token)
+    // MARK: Upload (API token, or admin session from the Web UI)
 
     router.post("api/apps/:id/releases") { request, ctx -> Response in
         guard let id = ctx.parameters.get("id", as: Int.self) else {
             return jsonError(.notFound, "not_found", "アプリが見つかりません")
         }
-        // Authentication comes first: without a valid token the response
-        // must not reveal whether the app exists (404 vs 401).
-        guard let authorization = request.headers[.authorization],
-              authorization.hasPrefix("Bearer ")
-        else {
-            return jsonError(.unauthorized, "unauthorized", "APIトークンが必要です")
+        let service = UploadService(context: context, logger: logger)
+        if let authorization = request.headers[.authorization],
+           authorization.hasPrefix("Bearer ") {
+            // CI upload. Authentication comes first: without a valid
+            // token the response must not reveal whether the app exists
+            // (404 vs 401).
+            let tokenValue = String(authorization.dropFirst("Bearer ".count))
+            let tokenRepository = APITokenRepository(db: context.db)
+            guard let token = try await tokenRepository.authenticate(value: tokenValue) else {
+                return jsonError(.unauthorized, "unauthorized", "APIトークンが無効です")
+            }
+            guard let app = try await apps.findByID(id) else {
+                return jsonError(.notFound, "not_found", "アプリが見つかりません")
+            }
+            guard token.kind == "upload", token.appID == app.id else {
+                return jsonError(.forbidden, "forbidden", "このトークンではこのアプリにアップロードできません")
+            }
+            let (release, artifacts) = try await service.handleUpload(
+                request: request, app: app, actor: .apiToken(token),
+                clientIP: clientIP(request, context: ctx)
+            )
+            return jsonResponse(ReleaseResponse(release, artifacts: artifacts), status: .created)
         }
-        let tokenValue = String(authorization.dropFirst("Bearer ".count))
-        let tokenRepository = APITokenRepository(db: context.db)
-        guard let token = try await tokenRepository.authenticate(value: tokenValue) else {
-            return jsonError(.unauthorized, "unauthorized", "APIトークンが無効です")
+        // Admin upload from the Web UI (docs/spec.md §7): an admin
+        // session plus the usual CSRF check. A request with neither a
+        // Bearer token nor a session is simply unauthorized.
+        let admin: Authed
+        do {
+            admin = try await requireAdmin(request, context: context)
+        } catch let error as HTTPError where error.status == .unauthorized {
+            return jsonError(.unauthorized, "unauthorized", "APIトークンまたは管理者ログインが必要です")
         }
+        try checkCSRF(request, session: admin.session, config: context.config)
         guard let app = try await apps.findByID(id) else {
             return jsonError(.notFound, "not_found", "アプリが見つかりません")
         }
-        guard token.kind == "upload", token.appID == app.id else {
-            return jsonError(.forbidden, "forbidden", "このトークンではこのアプリにアップロードできません")
-        }
-        let service = UploadService(context: context, logger: logger)
         let (release, artifacts) = try await service.handleUpload(
-            request: request, app: app, token: token, clientIP: clientIP(request, context: ctx)
+            request: request, app: app, actor: .user(admin.user),
+            clientIP: clientIP(request, context: ctx)
         )
         return jsonResponse(ReleaseResponse(release, artifacts: artifacts), status: .created)
     }

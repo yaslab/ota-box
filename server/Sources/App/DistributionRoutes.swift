@@ -188,8 +188,29 @@ private struct DistributionResponse: Encodable {
     let page: PageResponse
     let app: DistributionAppResponse
     let release: DistributionReleaseResponse?
+    let history: [DistributionReleaseResponse]
     let icon_url: String
     let device_compatibility: DeviceCompatibilityResponse
+}
+
+private struct HomePageResponse: Encodable {
+    let page: PageResponse
+    let app: DistributionAppResponse
+    let release: DistributionReleaseResponse?
+    let icon_url: String
+    let distribution_url: String
+}
+
+private struct HomeResponse: Encodable {
+    struct User: Encodable {
+        let id: Int
+        let name: String
+        let email: String
+        let role: String
+    }
+    let user: User
+    let csrf_token: String
+    let pages: [HomePageResponse]
 }
 
 // MARK: - Helpers
@@ -546,16 +567,11 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
 
     // MARK: Distribution data (session)
 
-    /// Loads a page by its token and checks that the signed-in user may
-    /// view it. Admins may view every page (docs/spec.md §6.2).
-    @Sendable func authorizedPage(
-        pageToken: String, user: UserRecord
-    ) async throws -> (page: DistributionPageRecord, app: AppRecord) {
-        guard let page = try await pages.findByAccessTokenHash(
-            CryptoHelpers.sha256Hex(pageToken)
-        ) else {
-            throw HTTPError(.notFound, message: "配布ページが見つかりません")
-        }
+    /// Checks that the signed-in user may view a page. Admins may view
+    /// every page (docs/spec.md §6.2).
+    @Sendable func checkPageAccess(
+        page: DistributionPageRecord, user: UserRecord
+    ) async throws -> AppRecord {
         if page.isRevoked || page.isExpired() {
             throw HTTPError(.gone, message: "この配布ページは利用できません")
         }
@@ -567,7 +583,177 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
         guard let app = try await apps.findByID(page.appID) else {
             throw HTTPError(.notFound, message: "アプリが見つかりません")
         }
-        return (page, app)
+        return app
+    }
+
+    /// Loads a page by its token and checks access.
+    @Sendable func authorizedPage(
+        pageToken: String, user: UserRecord
+    ) async throws -> (page: DistributionPageRecord, app: AppRecord) {
+        guard let page = try await pages.findByAccessTokenHash(
+            CryptoHelpers.sha256Hex(pageToken)
+        ) else {
+            throw HTTPError(.notFound, message: "配布ページが見つかりません")
+        }
+        return (page, try await checkPageAccess(page: page, user: user))
+    }
+
+    /// Loads a page by ID for the home screen. Page tokens are stored
+    /// only as hashes, so a signed-in user's home cannot link to the
+    /// token URL of an existing page; it links here instead, with the
+    /// same session and access checks (docs/spec.md §7).
+    @Sendable func authorizedPage(
+        pageID: Int, user: UserRecord
+    ) async throws -> (page: DistributionPageRecord, app: AppRecord) {
+        guard let page = try await pages.findByID(pageID) else {
+            throw HTTPError(.notFound, message: "配布ページが見つかりません")
+        }
+        return (page, try await checkPageAccess(page: page, user: user))
+    }
+
+    /// Builds one release entry with its download/install links. The
+    /// download token is issued here, at page display time, per user
+    /// and release (docs/spec.md §6.2). The links embed this release,
+    /// so a newer release uploaded afterwards does not change what
+    /// this page installs.
+    @Sendable func makeReleaseResponse(
+        page: DistributionPageRecord, app: AppRecord,
+        release: ReleaseRecord, user: UserRecord, pageToken: String?
+    ) async throws -> DistributionReleaseResponse {
+        let artifacts = try await releases.artifacts(releaseID: release.id)
+        // Links and download tokens are issued only for a release the
+        // page may hand out (docs/spec.md §6.2): a pinned page only its
+        // pinned release, a latest page any active release of the app.
+        let available = release.status == "active" && page.allows(release: release)
+        var manifestURL: String?
+        var installURL: String?
+        if available, app.platform == "ios",
+           artifacts.contains(where: { $0.kind == "ios-ipa" }) {
+            guard let keys = context.keys else {
+                throw HTTPError(.serviceUnavailable, message: "ダウンロードトークンを発行できません")
+            }
+            let token = try DownloadToken.issue(
+                userID: user.id, pageID: page.id, releaseID: release.id, keys: keys
+            )
+            let baseURL = trimmedBaseURL(context.config.publicBaseURL)
+            manifestURL = "\(baseURL)/i/\(token)/manifest.plist"
+            let encoded = manifestURL!.addingPercentEncoding(
+                withAllowedCharacters: CharacterSet.alphanumerics.union(
+                    CharacterSet(charactersIn: "-._~")
+                )
+            ) ?? manifestURL!
+            installURL = "itms-services://?action=download-manifest&url=\(encoded)"
+        }
+        let artifactResponses = artifacts.map { artifact in
+            DistributionArtifactResponse(
+                artifact,
+                downloadURL: available && app.platform != "ios"
+                    ? (pageToken.map {
+                        "/d/\($0)/releases/\(release.id)/artifacts/\(artifact.id)"
+                    } ?? "/distribution/\(page.id)/releases/\(release.id)/artifacts/\(artifact.id)")
+                    : nil,
+                manifestURL: artifact.kind == "ios-ipa" ? manifestURL : nil,
+                installURL: artifact.kind == "ios-ipa" ? installURL : nil
+            )
+        }
+        return DistributionReleaseResponse(
+            id: release.id, app_id: release.appID, version: release.version,
+            build_number: release.buildNumber, release_notes: release.releaseNotes,
+            status: release.status, is_protected: release.isProtected,
+            created_at: release.createdAt, download_available: available,
+            artifacts: artifactResponses
+        )
+    }
+
+    @Sendable func makeDistributionResponse(
+        page: DistributionPageRecord, app: AppRecord,
+        user: UserRecord, pageToken: String?
+    ) async throws -> DistributionResponse {
+        let release = try await pages.displayRelease(page: page)
+        var releaseResponse: DistributionReleaseResponse?
+        var compatibility = DeviceCompatibility(status: "not_applicable", devices: [])
+        if let release {
+            releaseResponse = try await makeReleaseResponse(
+                page: page, app: app, release: release, user: user, pageToken: pageToken
+            )
+            let artifacts = try await releases.artifacts(releaseID: release.id)
+            compatibility = try await DeviceCompatibilityChecker.check(
+                db: context.db, userID: user.id, app: app,
+                artifact: artifacts.first { $0.kind == "ios-ipa" }
+            )
+        }
+        // Version history: the releases this page may hand out, newest
+        // first (docs/spec.md §6.2, §7) — for a pinned page only the
+        // pinned release, so a page pinned for customer review never
+        // lists (or issues download tokens for) newer internal builds.
+        // Links are issued the same way as for the display-target
+        // release.
+        var history: [DistributionReleaseResponse] = []
+        for past in try await releases.list(appID: app.id)
+        where past.status == "active" && page.allows(release: past) {
+            history.append(try await makeReleaseResponse(
+                page: page, app: app, release: past, user: user, pageToken: pageToken
+            ))
+        }
+        let iconURL: String
+        if let release {
+            iconURL = pageToken.map {
+                "/d/\($0)/releases/\(release.id)/icon.png"
+            } ?? "/distribution/\(page.id)/releases/\(release.id)/icon.png"
+        } else {
+            iconURL = "/assets/fallback-icon.png"
+        }
+        return DistributionResponse(
+            page: PageResponse(page),
+            app: DistributionAppResponse(app),
+            release: releaseResponse,
+            history: history,
+            icon_url: iconURL,
+            device_compatibility: DeviceCompatibilityResponse(compatibility)
+        )
+    }
+
+    router.get("api/home") { request, _ -> Response in
+        let authed = try await requireAuth(request, context: context)
+        var homePages: [HomePageResponse] = []
+        for page in try await pages.list() {
+            if page.isRevoked || page.isExpired() { continue }
+            if !authed.user.isAdmin,
+               !(try await pages.isUserAllowed(pageID: page.id, userID: authed.user.id)) {
+                continue
+            }
+            guard let app = try await apps.findByID(page.appID) else { continue }
+            let release = try await pages.displayRelease(page: page)
+            var releaseResponse: DistributionReleaseResponse?
+            if let release {
+                // No download links on the home screen; they are issued
+                // when the distribution page itself is opened.
+                releaseResponse = DistributionReleaseResponse(
+                    id: release.id, app_id: release.appID, version: release.version,
+                    build_number: release.buildNumber, release_notes: release.releaseNotes,
+                    status: release.status, is_protected: release.isProtected,
+                    created_at: release.createdAt,
+                    download_available: release.status == "active", artifacts: []
+                )
+            }
+            homePages.append(HomePageResponse(
+                page: PageResponse(page),
+                app: DistributionAppResponse(app),
+                release: releaseResponse,
+                icon_url: release.map {
+                    "/distribution/\(page.id)/releases/\($0.id)/icon.png"
+                } ?? "/assets/fallback-icon.png",
+                distribution_url: "/distribution/\(page.id)"
+            ))
+        }
+        return jsonResponse(HomeResponse(
+            user: .init(
+                id: authed.user.id, name: authed.user.name,
+                email: authed.user.email, role: authed.user.role
+            ),
+            csrf_token: authed.session.csrfToken,
+            pages: homePages
+        ))
     }
 
     router.get("api/distribution-pages/:pageToken") { request, ctx -> Response in
@@ -576,69 +762,19 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
             return jsonError(.notFound, "not_found", "配布ページが見つかりません")
         }
         let (page, app) = try await authorizedPage(pageToken: pageToken, user: authed.user)
-        let release = try await pages.displayRelease(page: page)
-        let baseURL = trimmedBaseURL(context.config.publicBaseURL)
+        return jsonResponse(try await makeDistributionResponse(
+            page: page, app: app, user: authed.user, pageToken: pageToken
+        ))
+    }
 
-        var releaseResponse: DistributionReleaseResponse?
-        var compatibility = DeviceCompatibility(status: "not_applicable", devices: [])
-        if let release {
-            let artifacts = try await releases.artifacts(releaseID: release.id)
-            let available = release.status == "active"
-            // The download token is issued here, at page display time,
-            // per user and release (docs/spec.md §6.2). The links embed
-            // this release, so a newer release uploaded afterwards does
-            // not change what this page installs.
-            var manifestURL: String?
-            var installURL: String?
-            if available, app.platform == "ios",
-               artifacts.contains(where: { $0.kind == "ios-ipa" }) {
-                guard let keys = context.keys else {
-                    throw HTTPError(.serviceUnavailable, message: "ダウンロードトークンを発行できません")
-                }
-                let token = try DownloadToken.issue(
-                    userID: authed.user.id, pageID: page.id,
-                    releaseID: release.id, keys: keys
-                )
-                manifestURL = "\(baseURL)/i/\(token)/manifest.plist"
-                let encoded = manifestURL!.addingPercentEncoding(
-                    withAllowedCharacters: CharacterSet.alphanumerics.union(
-                        CharacterSet(charactersIn: "-._~")
-                    )
-                ) ?? manifestURL!
-                installURL = "itms-services://?action=download-manifest&url=\(encoded)"
-            }
-            let artifactResponses = artifacts.map { artifact in
-                DistributionArtifactResponse(
-                    artifact,
-                    downloadURL: available && app.platform != "ios"
-                        ? "/d/\(pageToken)/releases/\(release.id)/artifacts/\(artifact.id)"
-                        : nil,
-                    manifestURL: artifact.kind == "ios-ipa" ? manifestURL : nil,
-                    installURL: artifact.kind == "ios-ipa" ? installURL : nil
-                )
-            }
-            releaseResponse = DistributionReleaseResponse(
-                id: release.id, app_id: release.appID, version: release.version,
-                build_number: release.buildNumber, release_notes: release.releaseNotes,
-                status: release.status, is_protected: release.isProtected,
-                created_at: release.createdAt, download_available: available,
-                artifacts: artifactResponses
-            )
-            compatibility = try await DeviceCompatibilityChecker.check(
-                db: context.db, userID: authed.user.id, app: app,
-                artifact: artifacts.first { $0.kind == "ios-ipa" }
-            )
+    router.get("api/distribution/:pageID") { request, ctx -> Response in
+        let authed = try await requireAuth(request, context: context)
+        guard let pageID = ctx.parameters.get("pageID", as: Int.self) else {
+            return jsonError(.notFound, "not_found", "配布ページが見つかりません")
         }
-
-        let iconURL = release.map {
-            "/d/\(pageToken)/releases/\($0.id)/icon.png"
-        } ?? "/assets/fallback-icon.png"
-        return jsonResponse(DistributionResponse(
-            page: PageResponse(page),
-            app: DistributionAppResponse(app),
-            release: releaseResponse,
-            icon_url: iconURL,
-            device_compatibility: DeviceCompatibilityResponse(compatibility)
+        let (page, app) = try await authorizedPage(pageID: pageID, user: authed.user)
+        return jsonResponse(try await makeDistributionResponse(
+            page: page, app: app, user: authed.user, pageToken: nil
         ))
     }
 
@@ -647,25 +783,25 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
     // HEAD is registered alongside GET so download managers probing
     // the file get the same authorization (and headers) without being
     // recorded as an install event (shouldRecordFileFetch).
-    @Sendable func sessionDownload(request: Request, ctx: AppRequestContext) async throws -> Response {
-        let authed = try await requireAuth(request, context: context)
-        guard let pageToken = ctx.parameters.get("pageToken"),
-              let releaseID = ctx.parameters.get("releaseID", as: Int.self),
-              let artifactID = ctx.parameters.get("artifactID", as: Int.self)
-        else {
-            return jsonError(.notFound, "not_found", "ファイルが見つかりません")
-        }
-        let (page, app) = try await authorizedPage(pageToken: pageToken, user: authed.user)
+    //
+    // The token path (/d/{page_token}/...) and the home screen's ID
+    // path (/distribution/{page_id}/...) share this implementation so
+    // the "release this page may hand out" rule (docs/spec.md §6.2)
+    // cannot drift between them: a pinned page hands out only its
+    // pinned release, a latest page any active release of the app.
+    @Sendable func sessionDownload(
+        request: Request, ctx: AppRequestContext,
+        page: DistributionPageRecord, app: AppRecord,
+        releaseID: Int, artifactID: Int, user: UserRecord
+    ) async throws -> Response {
         // iOS files are delivered through the download-token endpoints;
         // the session path is for Android / desktop (docs/spec.md §6.2).
         guard app.platform != "ios",
               let release = try await releases.findByID(releaseID),
               release.appID == app.id,
-              // A pinned page hands out only its pinned release; a
-              // latest page any active release of the app
-              // (docs/spec.md §6.2). An inactive release of a latest
-              // page falls through to the 409 below, as does the
-              // pinned release itself once disabled.
+              // An inactive release of a latest page falls through to
+              // the 409 below, as does the pinned release itself once
+              // disabled; a different release of a pinned page is 404.
               page.releaseMode != "pinned" || page.allows(release: release),
               let artifact = try await releases.artifacts(releaseID: releaseID)
                 .first(where: { $0.id == artifactID })
@@ -686,28 +822,67 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
         if shouldRecordFileFetch(request) {
             try await installEvents.record(
                 pageID: page.id, releaseID: release.id, artifactID: artifact.id,
-                userID: authed.user.id, userAgent: request.headers[.userAgent],
+                userID: user.id, userAgent: request.headers[.userAgent],
                 ipAddress: clientIP(request, context: ctx), kind: "file"
             )
         }
         return response
     }
-    router.get("d/:pageToken/releases/:releaseID/artifacts/:artifactID", use: sessionDownload)
-    router.head("d/:pageToken/releases/:releaseID/artifacts/:artifactID", use: sessionDownload)
 
-    router.get("d/:pageToken/releases/:releaseID/icon.png") { request, ctx -> Response in
+    @Sendable func sessionDownloadByToken(
+        request: Request, ctx: AppRequestContext
+    ) async throws -> Response {
         let authed = try await requireAuth(request, context: context)
         guard let pageToken = ctx.parameters.get("pageToken"),
-              let releaseID = ctx.parameters.get("releaseID", as: Int.self)
+              let releaseID = ctx.parameters.get("releaseID", as: Int.self),
+              let artifactID = ctx.parameters.get("artifactID", as: Int.self)
         else {
-            return jsonError(.notFound, "not_found", "アイコンが見つかりません")
+            return jsonError(.notFound, "not_found", "ファイルが見つかりません")
         }
         let (page, app) = try await authorizedPage(pageToken: pageToken, user: authed.user)
-        // The icon follows the same rule as downloads (docs/spec.md
-        // §6.2): a pinned page only its pinned release, a latest page
-        // any active release of the app, so an icon URL issued before
-        // a newer release was uploaded keeps working. A release the
-        // page may not hand out gets the fallback image, not a 404.
+        return try await sessionDownload(
+            request: request, ctx: ctx, page: page, app: app,
+            releaseID: releaseID, artifactID: artifactID, user: authed.user
+        )
+    }
+    router.get("d/:pageToken/releases/:releaseID/artifacts/:artifactID", use: sessionDownloadByToken)
+    router.head("d/:pageToken/releases/:releaseID/artifacts/:artifactID", use: sessionDownloadByToken)
+
+    @Sendable func sessionDownloadByID(
+        request: Request, ctx: AppRequestContext
+    ) async throws -> Response {
+        let authed = try await requireAuth(request, context: context)
+        guard let pageID = ctx.parameters.get("pageID", as: Int.self),
+              let releaseID = ctx.parameters.get("releaseID", as: Int.self),
+              let artifactID = ctx.parameters.get("artifactID", as: Int.self)
+        else {
+            return jsonError(.notFound, "not_found", "ファイルが見つかりません")
+        }
+        let (page, app) = try await authorizedPage(pageID: pageID, user: authed.user)
+        return try await sessionDownload(
+            request: request, ctx: ctx, page: page, app: app,
+            releaseID: releaseID, artifactID: artifactID, user: authed.user
+        )
+    }
+    router.get(
+        "distribution/:pageID/releases/:releaseID/artifacts/:artifactID",
+        use: sessionDownloadByID
+    )
+    router.head(
+        "distribution/:pageID/releases/:releaseID/artifacts/:artifactID",
+        use: sessionDownloadByID
+    )
+
+    /// The icon of one release, shared by the token and ID paths. The
+    /// icon follows the same rule as downloads (docs/spec.md §6.2): a
+    /// pinned page only its pinned release, a latest page any active
+    /// release of the app, so an icon URL issued before a newer
+    /// release was uploaded keeps working. A release the page may not
+    /// hand out, or one without an extracted icon, gets the fallback
+    /// image, not a 404 and not another release's icon.
+    @Sendable func sessionIcon(
+        page: DistributionPageRecord, app: AppRecord, releaseID: Int
+    ) async throws -> Response {
         guard let release = try await releases.findByID(releaseID),
               release.appID == app.id,
               page.allows(release: release)
@@ -723,6 +898,42 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
             return response
         }
         return fallbackIconResponse(cacheControl: "private, no-store")
+    }
+
+    router.get("d/:pageToken/releases/:releaseID/icon.png") { request, ctx -> Response in
+        let authed = try await requireAuth(request, context: context)
+        guard let pageToken = ctx.parameters.get("pageToken"),
+              let releaseID = ctx.parameters.get("releaseID", as: Int.self)
+        else {
+            return jsonError(.notFound, "not_found", "アイコンが見つかりません")
+        }
+        let (page, app) = try await authorizedPage(pageToken: pageToken, user: authed.user)
+        return try await sessionIcon(page: page, app: app, releaseID: releaseID)
+    }
+
+    router.get("distribution/:pageID/releases/:releaseID/icon.png") { request, ctx -> Response in
+        let authed = try await requireAuth(request, context: context)
+        guard let pageID = ctx.parameters.get("pageID", as: Int.self),
+              let releaseID = ctx.parameters.get("releaseID", as: Int.self)
+        else {
+            return jsonError(.notFound, "not_found", "アイコンが見つかりません")
+        }
+        let (page, app) = try await authorizedPage(pageID: pageID, user: authed.user)
+        return try await sessionIcon(page: page, app: app, releaseID: releaseID)
+    }
+
+    // The page icon without a release ID (the display-target release),
+    // kept for URLs issued before the release-specific form above.
+    router.get("distribution/:pageID/icon.png") { request, ctx -> Response in
+        let authed = try await requireAuth(request, context: context)
+        guard let pageID = ctx.parameters.get("pageID", as: Int.self) else {
+            return jsonError(.notFound, "not_found", "アイコンが見つかりません")
+        }
+        let (page, app) = try await authorizedPage(pageID: pageID, user: authed.user)
+        guard let release = try await pages.displayRelease(page: page) else {
+            return fallbackIconResponse(cacheControl: "private, no-store")
+        }
+        return try await sessionIcon(page: page, app: app, releaseID: release.id)
     }
 
     router.get("assets/fallback-icon.png") { _, _ -> Response in

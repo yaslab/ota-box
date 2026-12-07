@@ -27,6 +27,11 @@ jobs:
         run: npm ci
       - name: Lint docs/design/api/openapi.yaml
         run: npm run lint
+      # The Web UI's hand-written QR encoder, checked against known
+      # output matrices. Runs here because this job already has Node.
+      - name: Test Web UI QR encoder
+        working-directory: .
+        run: node --test tools/web-ui-qr-test/qr.test.mjs
 
   # Test and image build run in one job so the release build of the
   # Dockerfile build stage is compiled once: the image build below reuses it

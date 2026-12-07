@@ -135,6 +135,8 @@ func buildApplication(
     registerAuthRoutes(router: router, context: context)
     registerAppRoutes(router: router, context: context, logger: logger)
     registerDistributionRoutes(router: router, context: context, logger: logger)
+    registerAdminRoutes(router: router, context: context)
+    registerWebRoutes(router: router)
 
     var app = Application(
         router: router,
