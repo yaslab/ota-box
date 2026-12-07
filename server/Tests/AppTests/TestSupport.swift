@@ -390,7 +390,8 @@ func insertTestRelease(
     createdAt: String? = nil,
     isProtected: Bool = false,
     releaseNotes: String? = nil,
-    storagePrefix: String = "fixture"
+    storagePrefix: String = "fixture",
+    fixtureContent: String? = nil
 ) async throws -> (release: ReleaseRecord, artifact: ArtifactRecord) {
     let storagePath = "\(appID)/\(storagePrefix)-\(version)-\(UUID().uuidString)/\(fileName)"
     let filePath = (env.config.buildsDir as NSString).appendingPathComponent(storagePath)
@@ -398,7 +399,7 @@ func insertTestRelease(
         at: URL(fileURLWithPath: filePath).deletingLastPathComponent(),
         withIntermediateDirectories: true
     )
-    try Data("fixture-\(version)".utf8).write(to: URL(fileURLWithPath: filePath))
+    try Data((fixtureContent ?? "fixture-\(version)").utf8).write(to: URL(fileURLWithPath: filePath))
     if let iconPath {
         let iconFilePath = (env.config.buildsDir as NSString).appendingPathComponent(iconPath)
         try FileManager.default.createDirectory(
