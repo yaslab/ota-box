@@ -6,6 +6,7 @@ import Hummingbird
 import HummingbirdTesting
 import Logging
 import NIOCore
+import SQLiteNIO
 import XCTest
 
 @testable import App
@@ -370,4 +371,109 @@ func pngChunks(_ data: Data) -> [(type: String, data: Data)] {
         offset += 12 + length
     }
     return result
+}
+
+// MARK: - Distribution fixtures
+
+/// Inserts one release with one artifact (and its file) directly,
+/// bypassing the upload flow. Shared by the distribution tests so
+/// each test only sets up what its own case needs.
+func insertTestRelease(
+    env: AppTestEnv, appID: Int, version: String,
+    kind: String = "ios-ipa", fileName: String = "app.ipa",
+    contentType: String = "application/octet-stream",
+    profileType: String? = "adhoc",
+    profileExpiresAt: String? = nil,
+    provisionedDevices: [String] = [],
+    iconPath: String? = nil,
+    status: String = "active",
+    createdAt: String? = nil,
+    isProtected: Bool = false,
+    releaseNotes: String? = nil,
+    storagePrefix: String = "fixture"
+) async throws -> (release: ReleaseRecord, artifact: ArtifactRecord) {
+    let storagePath = "\(appID)/\(storagePrefix)-\(version)-\(UUID().uuidString)/\(fileName)"
+    let filePath = (env.config.buildsDir as NSString).appendingPathComponent(storagePath)
+    try FileManager.default.createDirectory(
+        at: URL(fileURLWithPath: filePath).deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try Data("fixture-\(version)".utf8).write(to: URL(fileURLWithPath: filePath))
+    if let iconPath {
+        let iconFilePath = (env.config.buildsDir as NSString).appendingPathComponent(iconPath)
+        try FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: iconFilePath).deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("extracted-icon".utf8).write(to: URL(fileURLWithPath: iconFilePath))
+    }
+    let (release, artifacts) = try await ReleaseRepository(db: env.db).create(
+        appID: appID, version: version, buildNumber: "1", releaseNotes: releaseNotes,
+        uploadedByUserID: nil, uploadedByTokenID: nil,
+        artifacts: [NewArtifact(
+            kind: kind, abi: nil, fileName: fileName, storagePath: storagePath,
+            size: 7, sha256: "00", contentType: contentType,
+            profileType: profileType, profileExpiresAt: profileExpiresAt,
+            signingCertExpiresAt: nil, provisionedDevices: provisionedDevices
+        )]
+    )
+    if iconPath != nil || status != "active" || createdAt != nil || isProtected {
+        try await env.db.execute(
+            """
+            UPDATE releases
+            SET icon_path = ?, status = ?, created_at = COALESCE(?, created_at),
+                is_protected = ?
+            WHERE id = ?
+            """,
+            [
+                iconPath.map(SQLiteData.text) ?? .null,
+                .text(status),
+                createdAt.map(SQLiteData.text) ?? .null,
+                .integer(isProtected ? 1 : 0),
+                .integer(release.id),
+            ]
+        )
+    }
+    let updated = try await ReleaseRepository(db: env.db).findByID(release.id)!
+    return (updated, artifacts[0])
+}
+
+/// One admin, one tester, one app and one release: the common
+/// starting point of the distribution tests.
+struct DistributionFixture {
+    let env: AppTestEnv
+    let tester: UserRecord
+    let app: AppRecord
+    let release: ReleaseRecord
+    let artifact: ArtifactRecord
+}
+
+func makeDistributionFixture(
+    platform: String = "ios", appName: String = "My App",
+    bundleID: String = "com.example.testapp", version: String = "1.0",
+    provisionedDevices: [String] = []
+) async throws -> DistributionFixture {
+    let env = try await makeAppTestEnv()
+    _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+    let tester = try await seedTestUser(env: env, email: "tester@example.com")
+    let app = try await AppRepository(db: env.db)
+        .create(name: appName, platform: platform, bundleID: bundleID)
+    let inserted = try await insertTestRelease(
+        env: env, appID: app.id, version: version,
+        provisionedDevices: provisionedDevices
+    )
+    return DistributionFixture(
+        env: env, tester: tester, app: app,
+        release: inserted.release, artifact: inserted.artifact
+    )
+}
+
+/// Creates a distribution page as the admin and returns the response.
+func createTestPage<C: TestClientProtocol>(
+    _ client: C, admin: (cookie: String, csrf: String), json: [String: Any]
+) async throws -> TestHTTPResult {
+    try await testCall(
+        client, .post, "/api/pages", json: json,
+        cookie: admin.cookie, csrf: admin.csrf
+    )
 }

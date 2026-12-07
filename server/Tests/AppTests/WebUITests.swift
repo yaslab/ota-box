@@ -29,25 +29,13 @@ final class WebUITests: XCTestCase {
         contentType: String = "application/vnd.android.package-archive",
         profileExpiresAt: String? = nil
     ) async throws -> (release: ReleaseRecord, artifact: ArtifactRecord) {
-        let storagePath = "\(appID)/webui-\(version)-\(UUID().uuidString)/\(fileName)"
-        let filePath = (env.config.buildsDir as NSString).appendingPathComponent(storagePath)
-        try FileManager.default.createDirectory(
-            at: URL(fileURLWithPath: filePath).deletingLastPathComponent(),
-            withIntermediateDirectories: true
+        try await insertTestRelease(
+            env: env, appID: appID, version: version, kind: kind,
+            fileName: fileName, contentType: contentType,
+            profileType: kind == "ios-ipa" ? "adhoc" : nil,
+            profileExpiresAt: profileExpiresAt,
+            releaseNotes: "notes \(version)", storagePrefix: "webui"
         )
-        try Data("fixture-\(version)".utf8).write(to: URL(fileURLWithPath: filePath))
-        let (release, artifacts) = try await ReleaseRepository(db: env.db).create(
-            appID: appID, version: version, buildNumber: "1", releaseNotes: "notes \(version)",
-            uploadedByUserID: nil, uploadedByTokenID: nil,
-            artifacts: [NewArtifact(
-                kind: kind, abi: nil, fileName: fileName, storagePath: storagePath,
-                size: 7, sha256: "00", contentType: contentType,
-                profileType: kind == "ios-ipa" ? "adhoc" : nil,
-                profileExpiresAt: profileExpiresAt,
-                signingCertExpiresAt: nil, provisionedDevices: []
-            )]
-        )
-        return (release, artifacts[0])
     }
 
     func testWebUIShellAndHeaders() async throws {
@@ -186,11 +174,11 @@ final class WebUITests: XCTestCase {
     }
 
 
-    /// A pinned page hands out only its pinned release: history,
-    /// downloads (token and ID paths), icons and download-token
-    /// issuance all follow the same rule (docs/spec.md §6.2). The ID
-    /// path also answers 410 for revoked/expired pages and 403 for a
-    /// user without view permission, like the token path.
+    /// The ID path is connected to the same pinned-page rules as
+    /// the token path (checked in full in DistributionTests):
+    /// history, downloads, icons and download-token issuance, plus
+    /// 403 without view permission and 410 for revoked/expired
+    /// pages on the download and icon routes as well as the data.
     func testPinnedPageIDPathRules() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
@@ -306,12 +294,30 @@ final class WebUITests: XCTestCase {
             XCTAssertNil(otherIcon.header("x-accel-redirect"))
             XCTAssertEqual(otherIcon.data, fallback.data)
 
-            // A user without view permission gets 403 on the ID path.
+            // A user without view permission gets 403 on the ID
+            // path: data, download, icon and the page icon.
             let otherAuth = try await testLogin(client, email: "other@example.com")
             let denied = try await testCall(
                 client, .get, "/api/distribution/\(pageID)", cookie: otherAuth.cookie
             )
             XCTAssertEqual(denied.status, .forbidden)
+            let deniedDownload403 = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(old.release.id)/artifacts/\(old.artifact.id)",
+                cookie: otherAuth.cookie
+            )
+            XCTAssertEqual(deniedDownload403.status, .forbidden)
+            let deniedIcon = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(old.release.id)/icon.png",
+                cookie: otherAuth.cookie
+            )
+            XCTAssertEqual(deniedIcon.status, .forbidden)
+            let deniedPageIcon = try await testCall(
+                client, .get, "/distribution/\(pageID)/icon.png",
+                cookie: otherAuth.cookie
+            )
+            XCTAssertEqual(deniedPageIcon.status, .forbidden)
 
             // Revoked page: 410 on the ID path.
             let revoked = try await testCall(
@@ -323,6 +329,23 @@ final class WebUITests: XCTestCase {
                 client, .get, "/api/distribution/\(pageID)", cookie: testerAuth.cookie
             )
             XCTAssertEqual(gone.status, .gone)
+            let goneDownload = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(old.release.id)/artifacts/\(old.artifact.id)",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(goneDownload.status, .gone)
+            let goneIcon = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(old.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(goneIcon.status, .gone)
+            let gonePageIcon = try await testCall(
+                client, .get, "/distribution/\(pageID)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(gonePageIcon.status, .gone)
 
             // Expired page: 410 on the ID path too.
             let expiring = try await testCall(
@@ -339,6 +362,18 @@ final class WebUITests: XCTestCase {
                 client, .get, "/api/distribution/\(expiringID)", cookie: testerAuth.cookie
             )
             XCTAssertEqual(expiredGone.status, .gone)
+            let expiredDownload = try await testCall(
+                client, .get,
+                "/distribution/\(expiringID)/releases/\(old.release.id)/artifacts/\(old.artifact.id)",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(expiredDownload.status, .gone)
+            let expiredIcon = try await testCall(
+                client, .get,
+                "/distribution/\(expiringID)/releases/\(old.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(expiredIcon.status, .gone)
         }
     }
 
