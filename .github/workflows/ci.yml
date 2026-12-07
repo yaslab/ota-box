@@ -27,10 +27,17 @@ jobs:
         run: npm ci
       - name: Lint docs/design/api/openapi.yaml
         run: npm run lint
-      # The Web UI's hand-written QR encoder, checked against known
-      # output matrices. Runs here because this job already has Node.
+
+  # The Web UI's hand-written QR encoder, checked against known output
+  # matrices. A job of its own so a QR failure is not reported as an
+  # OpenAPI lint failure (the openapi-lint job above stays lint-only,
+  # ADR-0010).
+  web-ui-qr-test:
+    name: Test Web UI QR encoder
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
       - name: Test Web UI QR encoder
-        working-directory: .
         run: node --test tools/web-ui-qr-test/qr.test.mjs
 
   # Test and image build run in one job so the release build of the
