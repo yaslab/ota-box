@@ -1,0 +1,20 @@
+{
+  "version" : 1,
+  "indentation" : {
+    "spaces" : 4
+  },
+  "lineLength" : 120,
+  "maximumBlankLines" : 1,
+  "respectsExistingLineBreaks" : true,
+  "lineBreakBeforeEachArgument" : false,
+  "multiElementCollectionTrailingCommas" : true,
+  "spacesBeforeEndOfLineComments" : 1,
+  "rules" : {
+    "AlwaysUseLowerCamelCase" : false,
+    "NeverForceUnwrap" : false,
+    "NeverUseForceTry" : false,
+    "NoLeadingUnderscores" : false,
+    "OrderedImports" : true,
+    "UseLetInEveryBoundCaseVariable" : true
+  }
+}
