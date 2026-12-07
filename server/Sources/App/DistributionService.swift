@@ -448,6 +448,10 @@ struct DistributionService: Sendable {
     ) async throws -> Response {
         guard let release = try await releases.findByID(releaseID),
               release.appID == app.id,
+              // allows() leaves the active check of a pinned release
+              // to the caller; without it a disabled pinned release
+              // would hand out its real icon instead of the fallback
+              // image (docs/design/api/api.md).
               release.status == "active",
               page.allows(release: release)
         else {
