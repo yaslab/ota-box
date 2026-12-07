@@ -776,6 +776,72 @@ final class DistributionTests: XCTestCase {
         }
     }
 
+    func testPinnedPageIconFallsBackWhenPinnedReleaseDisabled() async throws {
+        let env = try await makeAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+        let tester = try await seedTestUser(env: env, email: "tester@example.com")
+        let androidApp = try await AppRepository(db: env.db)
+            .create(name: "Android App", platform: "android", bundleID: "com.example.androidapp")
+        let v1 = try await insertRelease(
+            env: env, appID: androidApp.id, version: "1.0",
+            kind: "android-apk", fileName: "app.apk", profileType: nil,
+            iconPath: "\(androidApp.id)/icon-v1/icon.png"
+        )
+
+        try await app.test(.router) { client in
+            let admin = try await testLogin(client, email: "admin@example.com")
+            let pinnedPage = try await testCall(
+                client, .post, "/api/pages",
+                json: [
+                    "app_id": androidApp.id, "name": "pinned",
+                    "pinned_release_id": v1.release.id, "user_ids": [tester.id],
+                ],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            let pinnedToken = pinnedPage.json["page_token"] as! String
+            let testerAuth = try await testLogin(client, email: "tester@example.com")
+            let fallback = try await testCall(client, .get, "/assets/fallback-icon.png")
+
+            let activeIcon = try await testCall(
+                client, .get,
+                "/d/\(pinnedToken)/releases/\(v1.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(activeIcon.status, .ok)
+            XCTAssertEqual(
+                activeIcon.header("X-Accel-Redirect"),
+                "/\(androidApp.id)/icon-v1/icon.png"
+            )
+
+            // Disabling the pinned release makes its icon fall back
+            // instead of serving the extracted icon.
+            try await env.db.execute(
+                "UPDATE releases SET status = 'disabled' WHERE id = ?",
+                [.integer(v1.release.id)]
+            )
+            let disabledIcon = try await testCall(
+                client, .get,
+                "/d/\(pinnedToken)/releases/\(v1.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(disabledIcon.status, .ok)
+            XCTAssertEqual(disabledIcon.data, fallback.data)
+            XCTAssertNil(disabledIcon.header("X-Accel-Redirect"))
+
+            // The page-ID path shares the same handling.
+            let pageID = pinnedPage.json["id"] as! Int
+            let disabledIconByID = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(v1.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(disabledIconByID.status, .ok)
+            XCTAssertEqual(disabledIconByID.data, fallback.data)
+            XCTAssertNil(disabledIconByID.header("X-Accel-Redirect"))
+        }
+    }
+
     func testSessionDownloadRejectsIOSInactiveAndOtherApp() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
