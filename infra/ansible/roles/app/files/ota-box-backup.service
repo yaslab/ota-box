@@ -1,0 +1,8 @@
+[Unit]
+Description=OTA Box daily backup (SQLite snapshot + builds to restic)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ota-box-backup

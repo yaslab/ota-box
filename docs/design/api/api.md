@@ -1,6 +1,6 @@
 # API設計 補足
 
-`openapi.yaml` だけでは表しにくい、APIサーバー内部の処理方式を書く。要件は仕様書（`docs/spec.md`）を参照。エンドポイントの定義は `openapi.yaml` にあり、認証まわりはステップ3で、アプリ・リリース・端末まわりはステップ4で追加した（配布まわりはステップ5以降で追加する）。
+`openapi.yaml` だけでは表しにくい、APIサーバー内部の処理方式を書く。要件は仕様書（`docs/spec.md`）を参照。エンドポイントの定義は `openapi.yaml` にあり、認証まわりはステップ3で、アプリ・リリース・端末まわりはステップ4で、配布まわりはステップ5で、画面が使うホーム・管理画面まわりはステップ6で追加した。
 
 ## 認証まわりの約束
 
@@ -24,10 +24,23 @@
 - 必須化前に登録された所有者なしの既存行は削除せず残す。応答の `user_id` が null になるのはその既存行の場合だけである
 - 所有者なしの既存行を解消するには、管理者が `PATCH /api/devices/{id}` の `user_id` で所有者を付け替える。同じ UDID をユーザーが登録して保留（pending）になっている場合は、その保留中の登録を承認することでも解消できる
 
-## 配布用アイコンと manifest（ステップ5で実装）
+## 配布ページと配信（ステップ5）
+
+- 管理 API は `GET /api/pages`（`app_id` で絞り込み可）、`GET /api/pages/{id}`、`POST /api/pages`、`PATCH /api/pages/{id}`、`POST /api/pages/{id}/revoke`、`POST /api/pages/{id}/rotate-token`。ページトークンは 32 バイトのランダム値を base64url にしたもので、DB には SHA-256 ハッシュだけを保存する。トークンそのものとページ URL は作成時と再発行時にだけ返し、一覧・詳細には含めない
+- 作成・変更では、アプリが存在すること、名前が空でないこと、`pinned` の対象リリースがそのアプリの有効なリリースであること、有効期限が未来であること、閲覧を許可するユーザーが存在することを検証する。`latest` と `pinned_release_id` の同時指定のような矛盾は `400` とする。失効済みページの変更・トークン再発行は `409`、失効の繰り返しは監査ログを増やさず現在の状態を返す。ただし変更で対象リリース（`release_mode` と `pinned_release_id`）を変えていない場合は固定先を検証し直さない。固定先が無効化・削除された後でも、名前や閲覧ユーザーの変更はできる（その間ダウンロードは不可として返る）
+- 配布ページの画面が使う JSON は `GET /api/distribution-pages/{page_token}` とし、HTML の `GET /d/{page_token}` 自体はステップ6で作る。この取得の時点で表示対象リリースを確定する（`latest` はそのアプリの最新の有効リリース、`pinned` は固定したリリース。固定したリリースが無効化・削除済みの場合は、別のリリースに差し替えず、ダウンロード不可として返す）。iOS ではこの時点でユーザーごと・リリースごとのダウンロードトークンを発行し、manifest の URL と `itms-services://` のインストール URL を返す。Android / デスクトップではセッションで認可するダウンロードパスを返す
+- 端末の対応状況は同じ JSON に含める。Ad Hoc ではログイン中のユーザーの有効な登録端末が `release_provisioned_devices` に含まれるかを端末ごとに返し、全体は `included` / `not_included` / `no_devices` とする。In-House は `unlimited`、iOS 以外は `not_applicable`。UDID そのものは返さない
+- 「そのページで取得してよいリリース」は、特定リビジョン固定（`pinned`）のページでは固定したリリースだけ、最新固定（`latest`）のページではそのアプリの有効なリリースすべてとする。この規則を、バージョン履歴、セッション認可のダウンロード（トークン経路とホームの ID 経路で共通の処理）、アイコン取得、ダウンロードトークンの発行（表示対象と履歴に含まれる、取得してよいリリースに対してだけ発行する）のすべてに適用する。固定ページで別のリリースの `release_id` を指定したセッション認可ダウンロードは `404` とし、アイコンは代替画像を返す。発行済みのダウンロードトークンは、固定先を変えた後も旧リリースのまま有効期限（24時間）まで有効とする（`docs/design/security.md`）
+- 失効・期限切れのページは、配布 JSON、セッションでのダウンロード、ダウンロードトークンでの取得のすべてで `410` とする。閲覧を許可されていないユーザーは `403`、存在しないページトークンは `404` とする。管理者は閲覧を許可するユーザーに含まれていなくてもすべてのページを閲覧・ダウンロードできる
+- ダウンロードトークンの形式は `v1.<親鍵の世代>.<base64url の JSON>.<base64url の署名>` とする。JSON はユーザー ID、ページ ID、リリース ID、有効期限（発行から24時間）を持ち、署名は `v1.<世代>.<JSON>` に対する HMAC-SHA256（鍵は親鍵から用途 `download-token-signing` で導出）。検証では署名と期限に加え、ユーザーが有効か、ページが失効・期限切れでないか、リリースが有効か、閲覧権が残っているか（管理者は除く）を DB で確認する。形式不正・署名不正・期限切れは `401`、状態による拒否は `403`（ページの失効・期限切れは `410`）とする
+- ファイル本体は API サーバーでは流さず、認可を通った場合に空の本文と `X-Accel-Redirect: /<ビルド保存ディレクトリ内の相対パス>` を返し、Caddy の `handle_response` で `file_server` に渡す（`docs/design/infrastructure.md`）。保存先パスは各要素をパーセントエンコードし、絶対パスや `..` を含む行では配信しない。`Content-Type` は `release_artifacts` の値、`Content-Disposition` は元のファイル名（ASCII の代替名と RFC 5987 の UTF-8 形式の両方）とする。認可が要る応答には `Cache-Control: private, no-store` を付ける
+- インストールイベントは manifest 取得（`manifest`）とファイル取得（`file`）で記録し、アイコン取得では記録しない。Range リクエストの続き（先頭以外）と HEAD は同じダウンロードの一部として数えない。ページ、リリース、ファイル、ユーザー、ユーザーエージェント、クライアント IP を残し、保持は1年とする
+
+## 配布用アイコンと manifest
 
 - `GET /i/{download_token}/icon.png` は、ダウンロードトークンの検証を通った場合に、対象リリースの `releases.icon_path` が指す抽出済みアイコンを `image/png` で返す。`icon_path` が NULL の場合は 404 にせず、後述の「代替画像」の共通アセットを `image/png` で返す。デスクトップなど、そもそもアイコンを抽出できないリリースでも同じ扱いとし、別のリリースのアイコンでは代用しない。ただし `/i/...` は iOS の itms-services 用であり、代替画像になるのは、アイコンを抽出できなかった IPA の場合である（たとえばアイコンがアセットカタログの中にしか無い場合）
-- manifest の `display-image` と `full-size-image` は、対象リリースにアイコンが無い場合も省略せず、どちらも同じ `download_token` を使った `icon.png` の URL を入れる。同じ画像を両方に使い、`display-image` の 57×57 は目安とする（iOS が縮小して表示する）。これにより、抽出済みアイコンがある場合はその画像、無い場合は代替画像が使われる
+- ホーム・配布ページの表示には `GET /d/{page_token}/releases/{release_id}/icon.png`（ID経路では `GET /distribution/{page_id}/releases/{release_id}/icon.png`）を使う。セッションとページの閲覧権で認可し、「そのページで取得してよいリリース」（上記）のアイコンを返す。最新固定のページを開いた後に新しいリリースが上がっても、表示中のページのアイコン URL はそのまま使える。取得してよいリリースでない場合（固定ページで別のリリース、無効なリリース、別アプリのリリースなど）や抽出できなかった場合は、404 にせず代替画像を返す。表示対象リリースが無い場合は `GET /assets/fallback-icon.png` を使う
+- manifest の `display-image` と `full-size-image` は、対象リリースにアイコンが無い場合も省略せず、どちらも同じ `download_token` を使った `icon.png` の URL を入れる。同じ画像を両方に使い、`display-image` の 57×57 は目安とする（iOS が縮小して表示する）。これにより、抽出済みアイコンがある場合はその画像、無い場合は代替画像が使われる。manifest の `bundle-identifier` はアプリの登録値、`bundle-version` はリリースのバージョン、`title` はアプリ名とし、XML の特殊文字はエスケープする
 
 ## ビルドのアップロード処理
 
@@ -91,4 +104,15 @@
 ## 代替画像
 
 - 代替画像は、ホーム・配布ページの表示と manifest の画像アセットで共通に使う、サーバーに同梱する静的アセットとする。DB やビルド保存ディレクトリには保存しない
-- 代替画像は 512×512 の PNG を1つ用意し、ステップ5で実装に含める
+- 代替画像は 512×512 の PNG を1つ用意し、`server/Sources/App/Resources/fallback-icon.png` に置いて SwiftPM のリソースとして同梱する。図柄はこのリポジトリ用に生成した単純な幾何学図形（角丸のタイル、箱、ダウンロードの矢印）で、外部の画像素材は使っていないため、第三者のライセンスはかからない
+- 配信パスは `GET /assets/fallback-icon.png` とする。秘密を含まないため認証は不要で、キャッシュを許可する。セッション認可のアイコン取得と manifest 用の `icon.png` で代替画像になる場合は、認可を通った応答として同じファイルを返す
+
+## Web UI と画面用 API（ステップ6）
+
+- 画面は `server/Sources/App/Resources/web-ui.html` の静的なシェルと、`/assets/web-ui.css`・`/assets/web-ui.js`・`/assets/web-ui-qr.js`（QR 生成）で構成し、JSON API を呼んでブラウザ側で描画する。シェル自体にはユーザーやリリースのデータを含めないため、セッションなしで返しても情報は漏れない。未ログインの配布ページはログイン案内だけを表示する。応答には `Cache-Control: no-store`、`Referrer-Policy: no-referrer`（ページトークンを含む URL を外部へ渡さないため）と CSP を付ける。CSP の詳細は `docs/design/security.md`
+- 画面のパスは `/`（ホーム）、`/login`、`/totp`、`/password-reset`、`/password-reset/{token}`、`/activate/{token}`、`/totp-reset/{token}`、`/account/settings`、`/device-registration`、`/d/{page_token}`、`/distribution/{page_id}`、`/admin` 以下（`apps` / `pages` / `users` / `tokens` / `devices` / `audit-logs` / `failed-mail` / `profile-expiry`）とする。設計モックは `docs/design/ui/` の各ファイルと対応する
+- ホームの表示データは `GET /api/home`。ページトークンはハッシュだけを保存するため、ホームから既存ページのトークン URL は作れない。ホームはページ ID の配布ページへリンクし、表示データは `GET /api/distribution/{page_id}`、ダウンロードは `GET /distribution/{page_id}/releases/{release_id}/artifacts/{artifact_id}`、アイコンは `GET /distribution/{page_id}/releases/{release_id}/icon.png` とする（理由は ADR-0011）。セッションと閲覧権（管理者は全ページ可）の確認、失効・期限切れの `410`、閲覧権が無い場合の `403`、「そのページで取得してよいリリース」の規則はトークン経路と同じで、ダウンロードとアイコンの処理は両経路で共通にする。リリース ID の無い `GET /distribution/{page_id}/icon.png` は表示対象リリースのアイコンとして残す
+- 配布ページの表示データには `history`（「そのページで取得してよいリリース」を新しい順に。固定ページでは固定したリリースだけ）を含め、各リリースのリンクは表示対象と同じ方式で発行する（iOS はダウンロードトークン、Android / デスクトップはセッション認可パス）
+- 管理画面用の読み取り API は `GET /api/audit-logs`（`action` / `actor_type` / `actor_id` / `from` / `to` で絞り込み、`limit` は最大500、`offset` でページング）、`GET /api/failed-mail`（本文は選択も返却もしない）、`GET /api/profile-expiry`（既定30日、`days` で変更可）、`GET /api/devices/export.txt`（Apple の一括登録形式。有効な端末のみ、`Cache-Control: private, no-store`）とし、いずれも管理者セッションを要求する
+- アップロード `POST /api/apps/{app_id}/releases` は、Bearer のアップロード用 API トークン（対象アプリに限定）のほか、管理画面からの管理者セッション＋CSRF でも受け付ける。監査ログの操作者と `releases.uploaded_by_user_id` / `uploaded_by_token_id` は、どちらの経路かで切り替える。どちらも無い場合は `401` とする
+- QRコード（配布ページ URL と TOTP の otpauth URL）は画面の JavaScript 内で生成する（バイトモード、誤り訂正レベル M、バージョン1〜10）。ページトークンや TOTP シークレットを外部サービスへ送らないためで、外部依存も持たない。既知の文字列に対する出力行列を固定値と比べるテストを `tools/web-ui-qr-test/` に置き、CI で実行する

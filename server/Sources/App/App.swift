@@ -28,6 +28,7 @@ func buildApplication(config: AppConfig) async throws -> some ApplicationProtoco
         atPath: config.buildsDir,
         withIntermediateDirectories: true
     )
+    try config.prepareDatabasePath()
     let db = try await Database.open(path: config.databasePath, logger: logger)
     try await db.migrate(logger: logger)
 
@@ -35,6 +36,9 @@ func buildApplication(config: AppConfig) async throws -> some ApplicationProtoco
     let jobs = JobRegistry(logger: logger)
     await jobs.register(name: "audit-log-retention") {
         try await audit.deleteOlderThanOneYear()
+    }
+    await jobs.register(name: "install-event-retention") {
+        try await InstallEventRepository(db: db).deleteOlderThanOneYear()
     }
     // Leftover upload temp files: at startup nothing can be in flight, so
     // everything in the temp directory is stale (docs/design/api/api.md).
@@ -108,6 +112,7 @@ func buildApplication(
 ) -> some ApplicationProtocol {
     let router = Router(context: AppRequestContext.self)
     router.addMiddleware {
+        RequestLoggingMiddleware(logger: logger)
         JSONErrorMiddleware()
     }
     // docs/spec.md §6.5: the body is a fixed short string only; no version
@@ -131,6 +136,9 @@ func buildApplication(
     }
     registerAuthRoutes(router: router, context: context)
     registerAppRoutes(router: router, context: context, logger: logger)
+    registerDistributionRoutes(router: router, context: context, logger: logger)
+    registerAdminRoutes(router: router, context: context)
+    registerWebRoutes(router: router)
 
     var app = Application(
         router: router,

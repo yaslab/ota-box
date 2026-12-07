@@ -38,6 +38,12 @@ services:
       # A directory, not the single file: Ansible replaces files by rename,
       # which a single-file bind mount would not see.
       - ../caddy/config:/etc/caddy:ro
+      # Build files, read-only: Caddy serves them after the API server
+      # authorizes a download and answers with X-Accel-Redirect
+      # (docs/spec.md §6.2). Nothing under /srv/builds is reachable
+      # without that authorization; the Caddyfile has no plain
+      # file_server route for it.
+      - ../data/builds:/srv/builds:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:

@@ -1,0 +1,15 @@
+# Written by Ansible from inventory values and the host .env
+# SMTP_PASSWORD. Root-only; never commit a filled copy.
+defaults
+auth           on
+tls            on
+tls_trust_file /etc/ssl/certs/ca-certificates.crt
+logfile        /var/log/msmtp.log
+
+account        ota-box
+host           {{ ota_smtp_host }}
+port           {{ ota_smtp_port | default(587) }}
+from           {{ ota_smtp_from }}
+user           {{ ota_smtp_user }}
+password       {{ ota_smtp_password }}
+account default : ota-box

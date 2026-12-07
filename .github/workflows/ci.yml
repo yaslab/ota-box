@@ -28,6 +28,56 @@ jobs:
       - name: Lint docs/design/api/openapi.yaml
         run: npm run lint
 
+  # The Web UI's hand-written QR encoder, checked against known output
+  # matrices. A job of its own so a QR failure is not reported as an
+  # OpenAPI lint failure (the openapi-lint job above stays lint-only,
+  # ADR-0010).
+  web-ui-qr-test:
+    name: Test Web UI QR encoder
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test Web UI QR encoder
+        run: node --test tools/web-ui-qr-test/qr.test.mjs
+
+  # Host-side shell scripts (backup / monitoring / deploy): shellcheck
+  # plus the mock-based tests in infra/tests/. A job of its own, like
+  # openapi-lint, so it runs alongside the long build. shellcheck and
+  # sqlite3 are preinstalled on the GitHub-hosted Ubuntu runner.
+  shell-tests:
+    name: Shell script tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: |
+          shellcheck \
+            infra/backup/ota-box-backup.sh \
+            infra/monitoring/ota-box-check.sh \
+            infra/monitoring/ota-box-notify.sh \
+            infra/monitoring/ota-box-reboot-check.sh \
+            infra/deploy/ota-box-deploy.sh \
+            infra/tests/shell-tests.sh
+      - name: Run shell tests
+        run: infra/tests/shell-tests.sh
+
+  # The Caddyfile (handle_response file delivery, access-log token
+  # redaction) only ever runs on the VPS otherwise: a syntax error
+  # would stop all delivery after a deploy. Validate it with the same
+  # pinned Caddy image as infra/compose/docker-compose.yml; the domain
+  # is a dummy because only the syntax is checked.
+  caddy-validate:
+    name: Validate Caddyfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate infra/caddy/Caddyfile
+        run: |
+          docker run --rm -e OTA_DOMAIN=example.com \
+            -v "$PWD/infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
   # Test and image build run in one job so the release build of the
   # Dockerfile build stage is compiled once: the image build below reuses it
   # from this runner's local Docker build cache. Split into two jobs, the
@@ -61,6 +111,17 @@ jobs:
           now=$(date -u +%s)
           echo "tag=$(echo '${{ github.sha }}' | cut -c1-7)-$(date -u -d "@$now" +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
           echo "created=$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      - name: Compute schema version for the image label
+        id: schema
+        # The deploy script compares this label with the database
+        # compatibility floor and refuses incompatible switches
+        # (docs/spec.md §4, step 7). Derived from the migrations so it
+        # cannot drift from the code; a Swift test also checks
+        # currentSchemaVersion against allMigrations.
+        run: |
+          version=$(grep -Eo 'Migration\(version: [0-9]+' server/Sources/App/Migrations.swift | grep -Eo '[0-9]+' | sort -n | tail -n 1)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v4
@@ -84,6 +145,7 @@ jobs:
           labels: |
             org.opencontainers.image.created=${{ steps.tag.outputs.created }}
             org.opencontainers.image.revision=${{ github.sha }}
+            io.github.yaslab.ota-box.schema-version=${{ steps.schema.outputs.version }}
       - name: Boot the built image and check /healthz
         run: |
           docker run -d --name smoke -e MASTER_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= -p 8080:8080 ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}

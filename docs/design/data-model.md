@@ -91,7 +91,7 @@ iOS の Ad Hoc ビルドに含まれる端末。In-House では作らない。
 | name | TEXT NOT NULL | 用途名（社内用 / 顧客確認用など） |
 | access_token_hash | TEXT NOT NULL UNIQUE | ページ URL のトークンはハッシュで保存 |
 | status | TEXT NOT NULL | `active` / `revoked` |
-| expires_at | TEXT | NULL は無期限（有効期限はフェーズ2で使用） |
+| expires_at | TEXT | NULL は無期限。期限を過ぎたページは表示も配信もしない（管理画面での設定はステップ6） |
 | release_mode | TEXT NOT NULL | `latest` / `pinned` |
 | pinned_release_id | INTEGER REFERENCES releases(id) | `pinned` の場合のみ |
 | created_at | TEXT NOT NULL | |
@@ -104,7 +104,7 @@ iOS の Ad Hoc ビルドに含まれる端末。In-House では作らない。
 | page_id | INTEGER NOT NULL REFERENCES distribution_pages(id) | |
 | user_id | INTEGER NOT NULL REFERENCES users(id) | |
 
-主キーは `(page_id, user_id)`。
+主キーは `(page_id, user_id)`。`distribution_pages` には `app_id` の索引、`distribution_page_users` には `user_id` の索引を置く。`release_mode` と `pinned_release_id` の組み合わせ（`latest` では NULL、`pinned` では必須）は CHECK 制約でも担保する。マイグレーション v6 で追加する（テーブル追加のみのため互換下限は 1）。
 
 ## users
 
@@ -237,10 +237,11 @@ iOS の Ad Hoc ビルドに含まれる端末。In-House では作らない。
 | release_artifact_id | INTEGER REFERENCES release_artifacts(id) | |
 | user_id | INTEGER REFERENCES users(id) | |
 | user_agent | TEXT | |
+| ip_address | TEXT | クライアント IP（仕様書 セクション4の判定による） |
 | kind | TEXT NOT NULL | `manifest` / `file` |
 | created_at | TEXT NOT NULL | |
 
-保持は1年。日次のジョブで古いものを削除する。
+保持は1年。日次のジョブで古いものを削除する。`created_at` と `(page_id, created_at)` に索引を置く。マイグレーション v6 で追加する。
 
 ## expiry_notifications
 

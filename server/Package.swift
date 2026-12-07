@@ -56,6 +56,20 @@ let package = Package(
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),
                 .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
+            ],
+            resources: [
+                // The 512x512 fallback image shown when a release has no
+                // extracted icon (docs/design/api/api.md). Generated for
+                // this repository; no third-party artwork.
+                .copy("Resources/fallback-icon.png"),
+                // The Web UI shell (step 6): static HTML/CSS/JS
+                // resources that render every screen from the JSON
+                // APIs. Script and style are separate files so the
+                // CSP needs no 'unsafe-inline'.
+                .copy("Resources/web-ui.html"),
+                .copy("Resources/web-ui.css"),
+                .copy("Resources/web-ui.js"),
+                .copy("Resources/web-ui-qr.js")
             ]
         ),
         .testTarget(

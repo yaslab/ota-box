@@ -243,7 +243,63 @@ let allMigrations: [Migration] = [
         )
         """,
     ]),
+    // Step 5 (distribution): distribution pages, their allowed users,
+    // and install events. Only adds tables, so earlier application
+    // versions still run on a database with this migration applied.
+    // The page token itself is never stored, only its SHA-256 hash
+    // (docs/design/security.md). Install events carry the client IP
+    // address as well as the user agent (docs/spec.md §5, §10).
+    Migration(version: 6, compatibleDownTo: 1, statements: [
+        """
+        CREATE TABLE distribution_pages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            app_id INTEGER NOT NULL REFERENCES apps(id),
+            name TEXT NOT NULL,
+            access_token_hash TEXT NOT NULL UNIQUE,
+            status TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
+            expires_at TEXT,
+            release_mode TEXT NOT NULL CHECK (release_mode IN ('latest', 'pinned')),
+            pinned_release_id INTEGER REFERENCES releases(id),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (
+                (release_mode = 'latest' AND pinned_release_id IS NULL)
+                OR (release_mode = 'pinned' AND pinned_release_id IS NOT NULL)
+            )
+        )
+        """,
+        "CREATE INDEX distribution_pages_app ON distribution_pages (app_id)",
+        """
+        CREATE TABLE distribution_page_users (
+            page_id INTEGER NOT NULL REFERENCES distribution_pages(id),
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            PRIMARY KEY (page_id, user_id)
+        )
+        """,
+        "CREATE INDEX distribution_page_users_user ON distribution_page_users (user_id)",
+        """
+        CREATE TABLE install_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            page_id INTEGER REFERENCES distribution_pages(id),
+            release_id INTEGER REFERENCES releases(id),
+            release_artifact_id INTEGER REFERENCES release_artifacts(id),
+            user_id INTEGER REFERENCES users(id),
+            user_agent TEXT,
+            ip_address TEXT,
+            kind TEXT NOT NULL CHECK (kind IN ('manifest', 'file')),
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX install_events_created_at ON install_events (created_at)",
+        "CREATE INDEX install_events_page ON install_events (page_id, created_at)",
+    ]),
 ]
+
+/// The newest schema version this build migrates to. CI records it
+/// as an image label and the deploy script compares it with the
+/// database compatibility floor (docs/spec.md §4, step 7). Keep it in
+/// step with `allMigrations`; a test checks that.
+let currentSchemaVersion = 6
 
 extension Database {
     /// Applies pending migrations in version order, each in its own transaction.

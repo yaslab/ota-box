@@ -14,6 +14,34 @@
 	}
 }
 
+# File delivery (docs/spec.md §6.2): when the API server has authorized
+# a download it answers with X-Accel-Redirect naming the file inside
+# the builds directory, and Caddy serves the body itself (Range,
+# Content-Length, sendfile). The API server's Content-Type and
+# Content-Disposition are kept: file_server would otherwise guess the
+# type from the storage file name's extension. Shared by the upload
+# route and everything else via import, so the two cannot drift apart.
+(accel_proxy) {
+	reverse_proxy api:8080 {
+		@accel header X-Accel-Redirect *
+		handle_response @accel {
+			root /srv/builds
+			rewrite {rp.header.X-Accel-Redirect}
+			method GET
+			file_server {
+				hide .tmp
+			}
+			header {
+				defer
+				Content-Type "{rp.header.Content-Type}"
+				Content-Disposition "{rp.header.Content-Disposition}"
+				Cache-Control "{rp.header.Cache-Control}"
+				-X-Accel-Redirect
+			}
+		}
+	}
+}
+
 {$OTA_DOMAIN} {
 	encode zstd gzip
 
@@ -27,7 +55,7 @@
 		request_body {
 			max_size 4160MiB
 		}
-		reverse_proxy api:8080
+		import accel_proxy
 	}
 
 	# Everything else: small bodies only.
@@ -35,13 +63,27 @@
 		request_body {
 			max_size 1MiB
 		}
-		reverse_proxy api:8080
+		import accel_proxy
 	}
 
 	# Access log to stderr (Caddy's default output), not a file: Docker keeps
 	# it (size-capped in the compose file) and Vector collects it from Docker
 	# in phase 1.5 (docs/spec.md §10).
 	log {
-		format json
+		# Redact token-bearing path segments (and drop the query string
+		# on those paths),
+		# matching the API server's own request log (docs/spec.md §10,
+		# docs/design/infrastructure.md). Cookie / Authorization /
+		# Referer headers are dropped as well: they can carry the session
+		# ID, an API token, or a token-bearing URL.
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "^((?:/(?:d|i|activate|password-reset|totp-reset)|/auth/(?:activate|password-reset|totp-reset)|/api/distribution-pages)/)[^/?]+(/[^?]*)?(?:\?.*)?$" "$1***$2"
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				request>headers>Referer delete
+			}
+		}
 	}
 }
