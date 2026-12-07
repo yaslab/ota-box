@@ -13,6 +13,8 @@
 #     -e ota_pre_deploy_backup=ota-box-20261207T120000Z.sqlite3
 # The backup file name is one of the files in
 # /srv/ota-box/backups/pre-deploy/ on the VPS.
+# The deploy lock is only checked at the start, not held for the whole
+# run, so do not deploy while this playbook is running.
 - name: Restore the OTA Box database from a pre-deploy backup
   hosts: vps
   become: true
@@ -88,8 +90,10 @@
     - name: Keep the current database aside
       ansible.builtin.shell: |
         set -eu
+        umask 077
         aside="{{ ota_base_dir }}/backups/before-restore-{{ ansible_date_time.iso8601_basic_short }}"
         mkdir -p "$aside"
+        chmod 700 "$aside"
         for suffix in "" "-wal" "-shm"; do
           file="{{ ota_base_dir }}/data/db/ota-box.sqlite3$suffix"
           if [ -e "$file" ]; then
@@ -100,65 +104,112 @@
       register: ota_aside
       changed_when: true
 
-    - name: Put the backup in place
-      ansible.builtin.copy:
-        src: "{{ ota_base_dir }}/backups/pre-deploy/{{ ota_pre_deploy_backup }}"
-        dest: "{{ ota_base_dir }}/data/db/ota-box.sqlite3"
-        remote_src: true
-        owner: "10001"
-        group: "10001"
-        mode: "0600"
-
-    - name: Point the compose file at the previous image
-      ansible.builtin.copy:
-        content: "OTA_IMAGE_DIGEST={{ ota_image_digest }}\n"
-        dest: "{{ ota_compose_dir }}/.env"
-        owner: root
-        group: root
-        mode: "0644"
-
-    - name: Start the previous image
-      ansible.builtin.command:
-        argv:
-          - docker
-          - compose
-          - --project-directory
-          - "{{ ota_compose_dir }}"
-          - -f
-          - "{{ ota_compose_dir }}/docker-compose.yml"
-          - up
-          - -d
-      changed_when: true
-
-    - name: Wait for the health check
-      ansible.builtin.command:
-        argv:
-          - docker
-          - compose
-          - --project-directory
-          - "{{ ota_compose_dir }}"
-          - -f
-          - "{{ ota_compose_dir }}/docker-compose.yml"
-          - exec
-          - -T
-          - caddy
-          - wget
-          - -q
-          - -T
-          - "2"
-          - -O
-          - /dev/null
-          - http://api:8080/healthz
-      register: ota_health
-      changed_when: false
-      retries: 30
-      delay: 2
-      until: ota_health.rc == 0
-
-    - name: Report the restore
+    - name: Report where the current database was kept
       ansible.builtin.debug:
         msg: >-
-          Restored {{ ota_pre_deploy_backup }} and started
-          {{ ota_image_digest }}. The database from before the restore
-          is kept in {{ ota_aside.stdout | trim }}; data written after
-          the backup is not in the restored database.
+          The database from before the restore is kept in
+          {{ ota_aside.stdout | trim }} (root, 0700). It is not deleted
+          automatically; remove it by hand once it is no longer needed.
+
+    - name: Read the digest that is currently configured
+      ansible.builtin.shell: |
+        set -eu
+        sed -n 's/^OTA_IMAGE_DIGEST=//p' "{{ ota_compose_dir }}/.env" | head -n 1
+      register: ota_current_digest
+      changed_when: false
+      failed_when: false
+
+    - name: Restore the database and start the previous image
+      block:
+        - name: Put the backup in place
+          ansible.builtin.copy:
+            src: "{{ ota_base_dir }}/backups/pre-deploy/{{ ota_pre_deploy_backup }}"
+            dest: "{{ ota_base_dir }}/data/db/ota-box.sqlite3"
+            remote_src: true
+            owner: "10001"
+            group: "10001"
+            mode: "0600"
+
+        - name: Point the compose file at the previous image
+          ansible.builtin.copy:
+            content: "OTA_IMAGE_DIGEST={{ ota_image_digest }}\n"
+            dest: "{{ ota_compose_dir }}/.env"
+            owner: root
+            group: root
+            mode: "0644"
+
+        - name: Start the previous image
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - --project-directory
+              - "{{ ota_compose_dir }}"
+              - -f
+              - "{{ ota_compose_dir }}/docker-compose.yml"
+              - up
+              - -d
+          changed_when: true
+
+        - name: Wait for the health check
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - --project-directory
+              - "{{ ota_compose_dir }}"
+              - -f
+              - "{{ ota_compose_dir }}/docker-compose.yml"
+              - exec
+              - -T
+              - caddy
+              - wget
+              - -q
+              - -T
+              - "2"
+              - -O
+              - /dev/null
+              - http://api:8080/healthz
+          register: ota_health
+          changed_when: false
+          retries: 30
+          delay: 2
+          until: ota_health.rc == 0
+
+        - name: Record the restore in the deploy history
+          ansible.builtin.shell: |
+            set -eu
+            umask 077
+            printf '%s\trestore\t%s\t%s\tsuccess\n' \
+              "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              "{{ ota_current_digest.stdout | trim | default('-', true) }}" \
+              "{{ ota_image_digest }}" \
+              >> "{{ ota_base_dir }}/state/deploy-history.tsv"
+          changed_when: true
+
+        - name: Report the restore
+          ansible.builtin.debug:
+            msg: >-
+              Restored {{ ota_pre_deploy_backup }} and started
+              {{ ota_image_digest }}. The database from before the restore
+              is kept in {{ ota_aside.stdout | trim }}; data written after
+              the backup is not in the restored database.
+      rescue:
+        - name: Record the failed restore in the deploy history
+          ansible.builtin.shell: |
+            set -eu
+            umask 077
+            printf '%s\trestore\t%s\t%s\tfailed\n' \
+              "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              "{{ ota_current_digest.stdout | trim | default('-', true) }}" \
+              "{{ ota_image_digest }}" \
+              >> "{{ ota_base_dir }}/state/deploy-history.tsv"
+          changed_when: true
+          failed_when: false
+
+        - name: Fail with the location of the kept database
+          ansible.builtin.fail:
+            msg: >-
+              The restore did not complete. The database from before the
+              restore is kept in {{ ota_aside.stdout | trim }}; use it to
+              recover by hand if needed.
