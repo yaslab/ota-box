@@ -129,10 +129,16 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 - 設定ファイルは `server/.swift-format` に置く。既定値と違う整形の項目だけを書く（インデントはスペース4つ、1行の上限は256文字、行末コメントの前の空白は1つ）
 - `rules` には既定の一覧をすべて書き、`AlwaysUseLowerCamelCase` だけを false にする。`rules` を書くと、書いていないルールが無効になるため（`docs/notes/swift-format-configuration.md`）。Swift を上げたときは、`swift format dump-configuration` の `rules` と見比べ、増えたルールを足す
 - `swift format` は Swift のツールチェーンに含まれるものを使い、別にバージョンを固定しない
-- 手元で整形するには、`server/` で `swift format -i -r Sources Tests Package.swift` を実行する。整形せずに確かめるだけなら `swift format lint -r Sources Tests Package.swift` を使う
-- CI で、ビルドのジョブとは別のジョブ（`swift-format-lint`）を並行して動かし、`server/` で `swift format lint --parallel -r Sources Tests Package.swift` を実行する。Swift は `server/Dockerfile` のビルド段階のイメージ（ダイジェスト固定）を Dockerfile から読み取って使う。こうすると、ビルドと同じ Swift のバージョンになり、Dependabot が Dockerfile を更新すると lint の Swift も一緒に上がる
-- 警告は表示するだけで、ジョブを失敗させない（`--strict` を付けない）。既存のコードの一括整形はまだ行っていない
-- 手元の Swift が CI（ビルド段階のイメージ）と違うバージョンだと、整形や lint の結果が CI と違うことがある
+- Swift のコードを変更したら、コミットの前に `server/` で `swift format -i -r Sources Tests Package.swift` を実行する。整形せずに確かめるだけなら `swift format lint --strict -r Sources Tests Package.swift` を使う
+- CI で、ビルドのジョブとは別のジョブ（`swift-format-lint`）を並行して動かし、`server/` で `swift format lint --strict --parallel -r Sources Tests Package.swift` を実行する。Swift は `server/Dockerfile` のビルド段階のイメージ（ダイジェスト固定）を Dockerfile から読み取って使う。こうすると、ビルドと同じ Swift のバージョンになり、Dependabot が Dockerfile を更新すると lint の Swift も一緒に上がる
+- `--strict` を付け、警告が1件でもあればジョブを失敗させる。既存のコードは一括整形済み（ADR-0012 の追記）
+- 一括整形のコミットは `.git-blame-ignore-revs` に書き、`git blame` で飛ばせるようにする。手元では `git config blame.ignoreRevsFile .git-blame-ignore-revs` を設定すると使われる。このリポジトリは SHA-256 形式のため、コミットの識別子は64桁で書く（`docs/notes/github-sha256-repository.md`）。今後、ツールの更新などで一括整形をしたら、そのコミットも足す
+- 手元の Swift が CI（ビルド段階のイメージ）と違うバージョンだと、整形や lint の結果が CI と違うことがある。そのときは、CI と同じイメージで整形する（リポジトリのルートで実行。Podman なら `docker` を `podman` に読み替える）
+
+  ```sh
+  image=$(sed -n 's/^FROM \(.*swift:[^ ]*\) AS build$/\1/p' server/Dockerfile)
+  docker run --rm -v "$PWD/server:/src" -w /src "$image" swift format -i --parallel -r Sources Tests Package.swift
+  ```
 
 ## GHCR の掃除
 
