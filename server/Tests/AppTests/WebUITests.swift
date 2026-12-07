@@ -93,6 +93,11 @@ final class WebUITests: XCTestCase {
             let script = try await testCall(client, .get, "/assets/web-ui.js")
             let js = String(decoding: script.data, as: UTF8.self)
             XCTAssertTrue(js.contains("addEventListener"))
+            // The post-login return path can carry a distribution page
+            // token, so it travels in sessionStorage, never in a
+            // ?next= query that the Caddy access log would record.
+            XCTAssertTrue(js.contains("sessionStorage"))
+            XCTAssertFalse(js.contains("?next="))
             XCTAssertFalse(js.contains("onclick="))
             XCTAssertFalse(js.contains("onsubmit="))
             XCTAssertFalse(js.contains("onchange="))

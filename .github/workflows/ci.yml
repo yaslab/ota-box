@@ -61,6 +61,23 @@ jobs:
       - name: Run shell tests
         run: infra/tests/shell-tests.sh
 
+  # The Caddyfile (handle_response file delivery, access-log token
+  # redaction) only ever runs on the VPS otherwise: a syntax error
+  # would stop all delivery after a deploy. Validate it with the same
+  # pinned Caddy image as infra/compose/docker-compose.yml; the domain
+  # is a dummy because only the syntax is checked.
+  caddy-validate:
+    name: Validate Caddyfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate infra/caddy/Caddyfile
+        run: |
+          docker run --rm -e OTA_DOMAIN=example.com \
+            -v "$PWD/infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
   # Test and image build run in one job so the release build of the
   # Dockerfile build stage is compiled once: the image build below reuses it
   # from this runner's local Docker build cache. Split into two jobs, the

@@ -5,8 +5,11 @@ const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const val=id=>document.getElementById(id)?.value??"";
 const fmtDate=v=>v?new Date(v).toLocaleString("ja-JP"):"";
 const platformName=p=>({ios:"iOS",android:"Android",desktop:"Desktop"}[p]||p||"");
-function safeNext(){const n=new URLSearchParams(location.search).get("next");return n&&n.startsWith("/")&&!n.startsWith("//")?n:"/";}
-function loginRedirect(){location.href="/login?next="+encodeURIComponent(location.pathname+location.search);}
+// The return path can carry a distribution page token (/d/{token}),
+// so it is kept in sessionStorage, never in a query string: a query
+// would end up in the Caddy access log (docs/design/security.md).
+function safeNext(){const n=sessionStorage.getItem("ota-next");return n&&n.startsWith("/")&&!n.startsWith("//")?n:"/";}
+function loginRedirect(){sessionStorage.setItem("ota-next",location.pathname+location.search);location.href="/login";}
 async function api(path,options={}){
   const headers={...(options.headers||{})};
   let body=options.body;
@@ -60,7 +63,7 @@ function screenLogin(){
 }
 async function submitLogin(event){event.preventDefault();
   try{await api("/auth/login",{method:"POST",body:{email:val("email"),password:val("password")}});
-    location.href="/totp?next="+encodeURIComponent(safeNext());
+    location.href="/totp";
   }catch(e){showError(e);}return false;}
 
 function screenTOTP(){
@@ -71,7 +74,7 @@ function screenTOTP(){
     '<p><button>ログイン</button></p></form></section></div>';
 }
 async function submitTOTP(event){event.preventDefault();
-  try{const data=await api("/auth/totp",{method:"POST",body:{code:val("code")}});csrfToken=data.csrf_token;location.href=safeNext();}
+  try{const data=await api("/auth/totp",{method:"POST",body:{code:val("code")}});csrfToken=data.csrf_token;const next=safeNext();sessionStorage.removeItem("ota-next");location.href=next;}
   catch(e){showError(e);}return false;}
 
 function screenPasswordResetRequest(){

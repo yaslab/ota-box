@@ -125,8 +125,14 @@ assert_eq "notify: exit status" 0 $?
 assert_contains "notify: MIME-Version header" "$MSMTP_CAPTURE" "MIME-Version: 1.0"
 assert_contains "notify: Content-Transfer-Encoding header" "$MSMTP_CAPTURE" \
   "Content-Transfer-Encoding: 8bit"
-encoded="$(sed -n 's/^Subject: =?UTF-8?B?\(.*\)?=$/\1/p' "$MSMTP_CAPTURE")"
-decoded="$(printf '%s' "$encoded" | base64 -d)"
+encoded_words="$(grep -o '=?UTF-8?B?[^?]*?=' "$MSMTP_CAPTURE")"
+decoded=""
+for word in $encoded_words; do
+  if [ "${#word}" -gt 75 ]; then
+    not_ok "notify: encoded-word within 75 characters (${#word})"
+  fi
+  decoded="$decoded$(printf '%s' "$word" | sed 's/^=?UTF-8?B?//; s/?=$//' | base64 -d)"
+done
 assert_eq "notify: Subject is RFC 2047 encoded" \
   "[OTA Box] バックアップに失敗しました" "$decoded"
 assert_contains "notify: body is passed through" "$MSMTP_CAPTURE" "本文です"
@@ -320,6 +326,28 @@ setup_deploy db-empty
 make_db empty
 run_deploy
 assert_eq "deploy: no migration record yet skips the schema check" 0 $?
+
+# --- Caddy access-log token redaction -----------------------------------
+# Apply the regexp from the Caddyfile (RE2 syntax; sed -E needs the
+# non-capturing groups rewritten) to representative URIs.
+caddy_regexp="$(sed -n 's/.*request>uri regexp "\([^"]*\)".*/\1/p' \
+  "$repo_root/infra/caddy/Caddyfile")"
+caddy_sed_regexp="$(printf '%s' "$caddy_regexp" | sed 's/(?:/(/g')"
+# Group 5 is the kept suffix; groups 2-4 are the (?:...) alternations
+# that sed -E cannot express as non-capturing.
+redact() { printf '%s' "$1" | sed -E "s#$caddy_sed_regexp#\\1***\\5#"; }
+assert_eq "caddy log: page token is redacted" \
+  "/d/***" "$(redact "/d/TOKEN")"
+assert_eq "caddy log: page token query is dropped" \
+  "/d/***" "$(redact "/d/TOKEN?x=1")"
+assert_eq "caddy log: download token is redacted" \
+  "/i/***/app.ipa" "$(redact "/i/TOKEN/app.ipa")"
+assert_eq "caddy log: activation token is redacted" \
+  "/auth/activate/***/confirm" "$(redact "/auth/activate/TOKEN/confirm")"
+assert_eq "caddy log: page ID path is kept" \
+  "/distribution/1" "$(redact "/distribution/1")"
+assert_eq "caddy log: ordinary query is kept" \
+  "/api/apps?x=1" "$(redact "/api/apps?x=1")"
 
 echo
 echo "shell tests: $pass passed, $fail failed"

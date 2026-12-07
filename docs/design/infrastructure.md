@@ -169,7 +169,13 @@ APIサーバーは接続を開くたびに次を設定する。
   5. 成功したら死活監視の完了通知 URL（下記）へ GET し、失敗したら管理者へメールを送って非ゼロで終わる
 - 設定と秘密はホストの `.env`（root、0600）に置き、スクリプトが `KEY=VALUE` として読む（シェルとして読み込まない）。必要な値は `.env.example` の [host] にある `RESTIC_REPOSITORY`、`RESTIC_PASSWORD`、S3 の認証情報（`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`、必要なら `AWS_DEFAULT_REGION`）。restic のリポジトリの初期化（`restic init`）は、契約した保存先に対して管理者が一度だけ手動で行う。Ansible は `restic` パッケージの導入と、設定が欠けている場合の警告までを行う
 - 復旧手順は仕様書 セクション10のとおり。具体的な復元手順は次のとおり。リストアの実地確認は四半期に1回、この手順で行う（実環境が必要なため、ステップ7の PR では未実施とし、実装計画のステップ8の確認項目に移した）
-  1. ホストの `.env` から restic の設定（`RESTIC_REPOSITORY`、`RESTIC_PASSWORD`、S3 の認証情報）を環境変数に読み込む。`.env` は `KEY=VALUE` 形式で値はクォートされていないため、`set -a; . /srv/ota-box/.env; set +a` で読み込める（秘密がシェルの履歴や環境に残るため、作業後はシェルを閉じる）
+  1. ホストの `.env` から restic の設定（`RESTIC_REPOSITORY`、`RESTIC_PASSWORD`、S3 の認証情報）を環境変数に読み込む。`.env` をシェルとして読み込まない（値に `$`、空白、バッククォートが含まれると展開されたりエラーになったりする）。必要なキーだけを、バックアップのスクリプトと同じ `sed` の方法で取り出す。秘密がシェルの環境に残るため、作業後はシェルを閉じる
+
+     ```sh
+     for key in RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION; do
+       export "$key=$(sed -n "s/^$key=//p" /srv/ota-box/.env | tail -n 1)"
+     done
+     ```
   2. `restic snapshots --tag ota-box` で戻すスナップショットを選ぶ
   3. APIサーバーを止める（`docker compose stop api`。稼働中に DB ファイルを差し替えると壊れるため）。Caddy は止めなくてよい
   4. 一時ディレクトリへ復元する: `restic restore <スナップショットID> --tag ota-box --target /srv/ota-box/restore-tmp`。スナップショット内のパスは元の絶対パスで再現されるため、DB スナップショットは `restore-tmp/srv/ota-box/backups/snapshot/db/ota-box.sqlite3`、ビルドファイルは `restore-tmp/srv/ota-box/data/builds/` の下に出てくる

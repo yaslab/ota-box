@@ -35,10 +35,29 @@ fi
     printf 'From: %s\n' "$smtp_from"
   fi
   printf 'To: %s\n' "$alert_email"
-  # RFC 2047 encoded-word: the subject is Japanese, and relays or mail
-  # clients may garble or reject a raw 8-bit Subject header.
-  encoded_subject="$(printf '[OTA Box] %s' "$subject" | base64 -w0)"
-  printf 'Subject: =?UTF-8?B?%s?=\n' "$encoded_subject"
+  # RFC 2047 encoded-words: the subject is Japanese, and relays or mail
+  # clients may garble or reject a raw 8-bit Subject header. One
+  # encoded-word is at most 75 characters, so the subject is split
+  # into 11-character chunks (at most 44 bytes each, 72 characters
+  # encoded) joined by folding whitespace, which decoders ignore
+  # between encoded-words.
+  subject_text="[OTA Box] $subject"
+  encoded_subject=""
+  # Bash substring expansion counts characters in a multibyte locale;
+  # cut would split UTF-8 sequences byte-wise.
+  export LC_ALL=C.UTF-8
+  while [ -n "$subject_text" ]; do
+    chunk="${subject_text:0:11}"
+    subject_text="${subject_text:11}"
+    word="=?UTF-8?B?$(printf '%s' "$chunk" | base64 -w0)?="
+    if [ -z "$encoded_subject" ]; then
+      encoded_subject="$word"
+    else
+      encoded_subject="$encoded_subject
+ $word"
+    fi
+  done
+  printf 'Subject: %s\n' "$encoded_subject"
   printf 'MIME-Version: 1.0\n'
   printf 'Content-Type: text/plain; charset=utf-8\n'
   printf 'Content-Transfer-Encoding: 8bit\n'
