@@ -463,6 +463,15 @@ struct DistributionService: Sendable {
         return fallbackIconResponse(cacheControl: "private, no-store")
     }
 
+    /// The page icon without a release ID: the display-target
+    /// release's icon, or the fallback image when there is none.
+    func pageIcon(page: DistributionPageRecord, app: AppRecord) async throws -> Response {
+        guard let release = try await pages.displayRelease(page: page) else {
+            return fallbackIconResponse(cacheControl: "private, no-store")
+        }
+        return try await sessionIcon(page: page, app: app, releaseID: release.id)
+    }
+
     // MARK: iOS OTA delivery (download token, no session)
 
     /// Verifies a download token and the current state behind it: the
@@ -474,15 +483,6 @@ struct DistributionService: Sendable {
     /// for a release stays valid for that release (until its 24-hour
     /// expiry) even after the page is re-pinned to another release
     /// (docs/design/security.md).
-    /// The page icon without a release ID: the display-target
-    /// release's icon, or the fallback image when there is none.
-    func pageIcon(page: DistributionPageRecord, app: AppRecord) async throws -> Response {
-        guard let release = try await pages.displayRelease(page: page) else {
-            return fallbackIconResponse(cacheControl: "private, no-store")
-        }
-        return try await sessionIcon(page: page, app: app, releaseID: release.id)
-    }
-
     func authorizedDownload(
         token rawToken: String
     ) async throws -> (token: DownloadToken, page: DistributionPageRecord, app: AppRecord, release: ReleaseRecord, artifact: ArtifactRecord) {
