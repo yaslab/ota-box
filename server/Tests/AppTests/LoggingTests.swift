@@ -7,15 +7,9 @@ import XCTest
 
 @testable import App
 
-/// Step 7: structured logging, schema version label source and the
-/// canonical database file name.
-final class MonitoringTests: XCTestCase {
-    func testCurrentSchemaVersionMatchesMigrations() {
-        XCTAssertEqual(
-            currentSchemaVersion,
-            allMigrations.map(\.version).max()
-        )
-    }
+/// Structured logging (step 7): redaction, request IDs and the
+/// JSON log handler.
+final class LoggingTests: XCTestCase {
 
     func testLogRedactionHidesTokenSegments() {
         XCTAssertEqual(
@@ -40,56 +34,6 @@ final class MonitoringTests: XCTestCase {
         )
         XCTAssertEqual(LogRedaction.path("/api/apps"), "/api/apps")
         XCTAssertEqual(LogRedaction.path("/healthz"), "/healthz")
-    }
-
-    func testLegacyDatabaseFileIsMovedToCanonicalName() throws {
-        let dataDir = (NSTemporaryDirectory() as NSString)
-            .appendingPathComponent("ota-box-legacy-db-\(UUID().uuidString)")
-        let dbDir = (dataDir as NSString).appendingPathComponent("db")
-        try FileManager.default.createDirectory(
-            atPath: dbDir, withIntermediateDirectories: true
-        )
-        defer { try? FileManager.default.removeItem(atPath: dataDir) }
-
-        let config = AppConfig(
-            host: "127.0.0.1", port: 0, dataDir: dataDir,
-            masterKeyBase64: nil, masterKeyGeneration: 1,
-            masterKeyPreviousBase64: nil, masterKeyPreviousGeneration: nil,
-            publicBaseURL: "https://ota.example.com",
-            timeZoneIdentifier: "Asia/Tokyo",
-            smtpHost: nil, smtpPort: 587, smtpUsername: nil, smtpPassword: nil,
-            smtpFrom: "ota-box@example.com", smtpSecurity: "none",
-            uploadMaxFileBytes: 1, uploadMaxTotalBytes: 1, aapt2Path: nil
-        )
-        XCTAssertTrue(config.databasePath.hasSuffix("db/ota-box.sqlite3"))
-
-        for suffix in ["", "-wal", "-shm"] {
-            try Data("x".utf8).write(
-                to: URL(fileURLWithPath: config.legacyDatabasePath + suffix)
-            )
-        }
-        try config.prepareDatabasePath()
-        for suffix in ["", "-wal", "-shm"] {
-            XCTAssertTrue(
-                FileManager.default.fileExists(atPath: config.databasePath + suffix),
-                "missing moved file \(suffix)"
-            )
-            XCTAssertFalse(
-                FileManager.default.fileExists(atPath: config.legacyDatabasePath + suffix)
-            )
-        }
-
-        // When both exist the canonical file wins and nothing moves.
-        try Data("legacy".utf8).write(
-            to: URL(fileURLWithPath: config.legacyDatabasePath)
-        )
-        try config.prepareDatabasePath()
-        XCTAssertEqual(
-            try String(contentsOfFile: config.databasePath, encoding: .utf8), "x"
-        )
-        XCTAssertTrue(
-            FileManager.default.fileExists(atPath: config.legacyDatabasePath)
-        )
     }
 
     func testRequestIDHeaderIsReturned() async throws {

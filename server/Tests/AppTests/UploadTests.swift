@@ -399,4 +399,61 @@ final class UploadTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file))
     }
 
+    func testAdminSessionUpload() async throws {
+        let env = try await makeAppTestEnv()
+        let app = makeTestApp(env)
+        let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+        _ = try await seedTestUser(env: env, email: "tester@example.com")
+        let desktopApp = try await AppRepository(db: env.db)
+            .create(name: "Desktop", platform: "desktop", bundleID: nil)
+        let (body, contentType) = multipartBody(parts: [
+            (name: "version", filename: nil, contentType: nil, data: Data("3.1".utf8)),
+            (name: "build_number", filename: nil, contentType: nil, data: Data("9".utf8)),
+            (name: "file_macos", filename: "app.zip", contentType: "application/zip", data: Data("payload".utf8)),
+        ])
+
+        try await app.test(.router) { client in
+            // Neither token nor session: 401.
+            let anonymous = try await testCall(
+                client, .post, "/api/apps/\(desktopApp.id)/releases",
+                rawBody: body, contentType: contentType
+            )
+            XCTAssertEqual(anonymous.status, .unauthorized)
+
+            // Tester session: 403.
+            let testerAuth = try await testLogin(client, email: "tester@example.com")
+            let testerUpload = try await testCall(
+                client, .post, "/api/apps/\(desktopApp.id)/releases",
+                rawBody: body, contentType: contentType,
+                cookie: testerAuth.cookie, csrf: testerAuth.csrf
+            )
+            XCTAssertEqual(testerUpload.status, .forbidden)
+
+            // Admin session without CSRF: 403.
+            let adminAuth = try await testLogin(client, email: "admin@example.com")
+            let noCSRF = try await testCall(
+                client, .post, "/api/apps/\(desktopApp.id)/releases",
+                rawBody: body, contentType: contentType, cookie: adminAuth.cookie
+            )
+            XCTAssertEqual(noCSRF.status, .forbidden)
+
+            let uploaded = try await testCall(
+                client, .post, "/api/apps/\(desktopApp.id)/releases",
+                rawBody: body, contentType: contentType,
+                cookie: adminAuth.cookie, csrf: adminAuth.csrf
+            )
+            XCTAssertEqual(uploaded.status, .created, "\(uploaded.json)")
+            XCTAssertEqual(uploaded.json["version"] as? String, "3.1")
+        }
+
+        let releases = try await ReleaseRepository(db: env.db).list(appID: desktopApp.id)
+        XCTAssertEqual(releases.count, 1)
+        XCTAssertEqual(releases.first?.uploadedByUserID, admin.id)
+        XCTAssertNil(releases.first?.uploadedByTokenID)
+        let auditRows = try await env.db.query(
+            "SELECT actor_type, actor_id FROM audit_logs WHERE action = 'release.uploaded'"
+        )
+        XCTAssertEqual(auditRows.first?.column("actor_type")?.string, "user")
+        XCTAssertEqual(auditRows.first?.column("actor_id")?.integer, admin.id)
+    }
 }

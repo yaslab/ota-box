@@ -388,8 +388,10 @@ func insertTestRelease(
     iconPath: String? = nil,
     status: String = "active",
     createdAt: String? = nil,
+    isProtected: Bool = false,
     releaseNotes: String? = nil,
-    storagePrefix: String = "fixture"
+    storagePrefix: String = "fixture",
+    fixtureContent: String? = nil
 ) async throws -> (release: ReleaseRecord, artifact: ArtifactRecord) {
     let storagePath = "\(appID)/\(storagePrefix)-\(version)-\(UUID().uuidString)/\(fileName)"
     let filePath = (env.config.buildsDir as NSString).appendingPathComponent(storagePath)
@@ -397,7 +399,7 @@ func insertTestRelease(
         at: URL(fileURLWithPath: filePath).deletingLastPathComponent(),
         withIntermediateDirectories: true
     )
-    try Data("fixture-\(version)".utf8).write(to: URL(fileURLWithPath: filePath))
+    try Data((fixtureContent ?? "fixture-\(version)").utf8).write(to: URL(fileURLWithPath: filePath))
     if let iconPath {
         let iconFilePath = (env.config.buildsDir as NSString).appendingPathComponent(iconPath)
         try FileManager.default.createDirectory(
@@ -416,17 +418,19 @@ func insertTestRelease(
             signingCertExpiresAt: nil, provisionedDevices: provisionedDevices
         )]
     )
-    if iconPath != nil || status != "active" || createdAt != nil {
+    if iconPath != nil || status != "active" || createdAt != nil || isProtected {
         try await env.db.execute(
             """
             UPDATE releases
-            SET icon_path = ?, status = ?, created_at = COALESCE(?, created_at)
+            SET icon_path = ?, status = ?, created_at = COALESCE(?, created_at),
+                is_protected = ?
             WHERE id = ?
             """,
             [
                 iconPath.map(SQLiteData.text) ?? .null,
                 .text(status),
                 createdAt.map(SQLiteData.text) ?? .null,
+                .integer(isProtected ? 1 : 0),
                 .integer(release.id),
             ]
         )
@@ -463,4 +467,20 @@ func makeDistributionFixture(
         env: env, tester: tester, app: app,
         release: inserted.release, artifact: inserted.artifact
     )
+}
+
+/// IDs created inside a `@Sendable` test-client closure and read after
+/// it returns.
+final class TestIDBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _pageID = 0
+    private var _newUserID = 0
+    var pageID: Int {
+        get { lock.lock(); defer { lock.unlock() }; return _pageID }
+        set { lock.lock(); _pageID = newValue; lock.unlock() }
+    }
+    var newUserID: Int {
+        get { lock.lock(); defer { lock.unlock() }; return _newUserID }
+        set { lock.lock(); _newUserID = newValue; lock.unlock() }
+    }
 }
