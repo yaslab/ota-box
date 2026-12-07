@@ -79,7 +79,8 @@ struct KeyStore: Sendable {
             keys[config.masterKeyGeneration] = current
         }
         if let previous = config.masterKeyPreviousBase64,
-           let previousGeneration = config.masterKeyPreviousGeneration {
+            let previousGeneration = config.masterKeyPreviousGeneration
+        {
             keys[previousGeneration] = previous
         }
         try self.init(masterKeys: keys, currentGeneration: config.masterKeyGeneration)

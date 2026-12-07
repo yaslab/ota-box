@@ -36,7 +36,8 @@ enum CryptoHelpers {
     }
 
     static func base64URLDecode(_ string: String) -> Data? {
-        var s = string
+        var s =
+            string
             .replacingOccurrences(of: "-", with: "+")
             .replacingOccurrences(of: "_", with: "/")
         while s.count % 4 != 0 { s.append("=") }

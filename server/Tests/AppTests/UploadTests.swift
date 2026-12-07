@@ -8,7 +8,6 @@ import XCTest
 
 @testable import App
 
-
 final class UploadTests: XCTestCase {
     func testUploadIPAHappyPath() async throws {
         let env = try await makeAppTestEnv()
@@ -90,7 +89,7 @@ final class UploadTests: XCTestCase {
         let ipa = try Fixtures.ipa()
         try await app.test(.router) { client in
             let (body, contentType) = multipartBody(parts: [
-                (name: "file", filename: "app.ipa", contentType: "application/octet-stream", data: ipa),
+                (name: "file", filename: "app.ipa", contentType: "application/octet-stream", data: ipa)
             ])
             // No token at all.
             let noToken = try await testCall(
@@ -133,7 +132,7 @@ final class UploadTests: XCTestCase {
         )
         try await app.test(.router) { client in
             let (body, contentType) = multipartBody(parts: [
-                (name: "file", filename: "app.ipa", contentType: "application/octet-stream", data: try Fixtures.ipa()),
+                (name: "file", filename: "app.ipa", contentType: "application/octet-stream", data: try Fixtures.ipa())
             ])
             let result = try await testCall(
                 client, .post, "/api/apps/\(appRecord.id)/releases",
@@ -161,7 +160,7 @@ final class UploadTests: XCTestCase {
         )
         try await app.test(.router) { client in
             let (apkBody, apkCT) = multipartBody(parts: [
-                (name: "file", filename: "app.apk", contentType: "application/vnd.android.package-archive", data: Fixtures.apk),
+                (name: "file", filename: "app.apk", contentType: "application/vnd.android.package-archive", data: Fixtures.apk)
             ])
             let apkResult = try await testCall(
                 client, .post, "/api/apps/\(androidApp.id)/releases",
@@ -246,7 +245,7 @@ final class UploadTests: XCTestCase {
             // Empty and unknown ABIs in split-APK part names are rejected.
             for partName in ["file_", "file_mips64"] {
                 let (invalidBody, invalidCT) = multipartBody(parts: [
-                    (name: partName, filename: "app.apk", contentType: nil, data: Fixtures.apk),
+                    (name: partName, filename: "app.apk", contentType: nil, data: Fixtures.apk)
                 ])
                 let invalid = try await testCall(
                     client, .post, "/api/apps/\(androidApp.id)/releases",
@@ -295,7 +294,7 @@ final class UploadTests: XCTestCase {
         )
         try await app.test(.router) { client in
             let (mismatchBody, mismatchCT) = multipartBody(parts: [
-                (name: "file_armeabi-v7a", filename: "app.apk", contentType: nil, data: Fixtures.apk),
+                (name: "file_armeabi-v7a", filename: "app.apk", contentType: nil, data: Fixtures.apk)
             ])
             let mismatch = try await testCall(
                 client, .post, "/api/apps/\(androidApp.id)/releases",
@@ -304,7 +303,7 @@ final class UploadTests: XCTestCase {
             XCTAssertEqual(mismatch.status, .badRequest, "mismatched ABI: \(mismatch.json)")
 
             let (matchBody, matchCT) = multipartBody(parts: [
-                (name: "file_arm64-v8a", filename: "app.apk", contentType: nil, data: Fixtures.apk),
+                (name: "file_arm64-v8a", filename: "app.apk", contentType: nil, data: Fixtures.apk)
             ])
             let match = try await testCall(
                 client, .post, "/api/apps/\(androidApp.id)/releases",
@@ -354,7 +353,7 @@ final class UploadTests: XCTestCase {
         ])
         try await app.test(.router) { client in
             let (garbageIPA, garbageIPACT) = multipartBody(parts: [
-                (name: "file", filename: "app.ipa", contentType: nil, data: Data("this is not a zip".utf8)),
+                (name: "file", filename: "app.ipa", contentType: nil, data: Data("this is not a zip".utf8))
             ])
             let badIPA = try await testCall(
                 client, .post, "/api/apps/\(iosApp.id)/releases",
@@ -363,7 +362,7 @@ final class UploadTests: XCTestCase {
             XCTAssertEqual(badIPA.status, .badRequest, "broken IPA: \(badIPA.json)")
 
             let (expiredBody, expiredCT) = multipartBody(parts: [
-                (name: "file", filename: "app.ipa", contentType: nil, data: expiredIPA),
+                (name: "file", filename: "app.ipa", contentType: nil, data: expiredIPA)
             ])
             let expired = try await testCall(
                 client, .post, "/api/apps/\(iosApp.id)/releases",
@@ -372,7 +371,7 @@ final class UploadTests: XCTestCase {
             XCTAssertEqual(expired.status, .badRequest, "expired profile: \(expired.json)")
 
             let (garbageAPK, garbageAPKCT) = multipartBody(parts: [
-                (name: "file", filename: "app.apk", contentType: nil, data: Data("this is not a zip".utf8)),
+                (name: "file", filename: "app.apk", contentType: nil, data: Data("this is not a zip".utf8))
             ])
             let badAPK = try await testCall(
                 client, .post, "/api/apps/\(androidApp.id)/releases",

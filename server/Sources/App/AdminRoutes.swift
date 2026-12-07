@@ -137,17 +137,18 @@ func registerAdminRoutes(router: Router<AppRequestContext>, context: AppContext)
             ORDER BY id DESC LIMIT 500
             """
         )
-        return jsonResponse(rows.map { row in
-            FailedMailResponse(
-                id: Int(row.column("id")?.integer ?? 0),
-                recipient: row.column("recipient")?.string ?? "",
-                kind: row.column("kind")?.string ?? "",
-                subject: row.column("subject")?.string ?? "",
-                attempts: Int(row.column("attempts")?.integer ?? 0),
-                last_error: row.column("last_error")?.string,
-                created_at: row.column("created_at")?.string ?? ""
-            )
-        })
+        return jsonResponse(
+            rows.map { row in
+                FailedMailResponse(
+                    id: Int(row.column("id")?.integer ?? 0),
+                    recipient: row.column("recipient")?.string ?? "",
+                    kind: row.column("kind")?.string ?? "",
+                    subject: row.column("subject")?.string ?? "",
+                    attempts: Int(row.column("attempts")?.integer ?? 0),
+                    last_error: row.column("last_error")?.string,
+                    created_at: row.column("created_at")?.string ?? ""
+                )
+            })
     }
 
     // MARK: Profile / signing-certificate expiry
@@ -156,16 +157,17 @@ func registerAdminRoutes(router: Router<AppRequestContext>, context: AppContext)
         _ = try await requireAdmin(request, context: context)
         let days = min(max(request.uri.queryParameters.get("days").flatMap(Int.init) ?? 30, 1), 365)
         let items = try await ReleaseMaintenance.expiringProfiles(db: context.db, days: days)
-        return jsonResponse(items.map {
-            ProfileExpiryResponse(
-                artifact_id: $0.artifactID,
-                app_name: $0.appName,
-                version: $0.version,
-                build_number: $0.buildNumber,
-                kind: $0.kind,
-                expires_at: $0.expiresAt
-            )
-        })
+        return jsonResponse(
+            items.map {
+                ProfileExpiryResponse(
+                    artifact_id: $0.artifactID,
+                    app_name: $0.appName,
+                    version: $0.version,
+                    build_number: $0.buildNumber,
+                    kind: $0.kind,
+                    expires_at: $0.expiresAt
+                )
+            })
     }
 
     // MARK: Device export (Apple bulk registration)
@@ -192,13 +194,15 @@ func registerAdminRoutes(router: Router<AppRequestContext>, context: AppContext)
             lines.append([tsvField(device.udid), tsvField(name), "ios"].joined(separator: "\t"))
         }
         var headers: HTTPFields = [.contentType: "text/plain; charset=utf-8"]
-        headers.append(HTTPField(
-            name: .contentDisposition,
-            value: "attachment; filename=\"devices.txt\""
-        ))
-        headers.append(HTTPField(
-            name: .cacheControl, value: "private, no-store"
-        ))
+        headers.append(
+            HTTPField(
+                name: .contentDisposition,
+                value: "attachment; filename=\"devices.txt\""
+            ))
+        headers.append(
+            HTTPField(
+                name: .cacheControl, value: "private, no-store"
+            ))
         return Response(
             status: .ok, headers: headers,
             body: .init(byteBuffer: ByteBuffer(string: lines.joined(separator: "\r\n") + "\r\n"))

@@ -90,7 +90,8 @@ enum MobileProvisionParser {
         // Fallback: some tooling produces profiles whose plist is visible
         // in the clear. Take the outermost <plist>...</plist> span.
         if let start = data.range(of: Data("<?xml".utf8)),
-           let end = data.range(of: Data("</plist>".utf8), options: [], in: start.lowerBound..<data.endIndex) {
+            let end = data.range(of: Data("</plist>".utf8), options: [], in: start.lowerBound..<data.endIndex)
+        {
             return data[start.lowerBound..<end.upperBound]
         }
         throw ParseError.notAProfile

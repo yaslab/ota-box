@@ -88,7 +88,7 @@ func requireAuth(_ request: Request, context: AppContext) async throws -> Authed
     }
     let cookies = requestCookies(request)
     guard let raw = cookies[SessionRepository.sessionCookieName],
-          let (user, session) = try await auth.authenticateSession(rawID: raw)
+        let (user, session) = try await auth.authenticateSession(rawID: raw)
     else {
         throw HTTPError(.unauthorized, message: "ログインが必要です")
     }
@@ -114,10 +114,10 @@ func checkCSRF(_ request: Request, session: SessionRecord, config: AppConfig) th
         // URL: the same host over plain HTTP, or on another port, is a
         // different origin.
         guard let originURL = URL(string: origin),
-              let expectedURL = URL(string: config.publicBaseURL),
-              originURL.scheme == expectedURL.scheme,
-              originURL.host == expectedURL.host,
-              effectivePort(originURL) == effectivePort(expectedURL)
+            let expectedURL = URL(string: config.publicBaseURL),
+            originURL.scheme == expectedURL.scheme,
+            originURL.host == expectedURL.host,
+            effectivePort(originURL) == effectivePort(expectedURL)
         else {
             throw HTTPError(.forbidden, message: "CSRF検証に失敗しました")
         }
@@ -127,7 +127,7 @@ func checkCSRF(_ request: Request, session: SessionRecord, config: AppConfig) th
         }
     }
     guard let token = request.headers[RouteHeaders.csrfToken],
-          CryptoHelpers.constantTimeEqual(token, session.csrfToken)
+        CryptoHelpers.constantTimeEqual(token, session.csrfToken)
     else {
         throw HTTPError(.forbidden, message: "CSRF検証に失敗しました")
     }

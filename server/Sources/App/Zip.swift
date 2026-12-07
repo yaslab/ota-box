@@ -52,7 +52,7 @@ enum CRC32 {
     private static let table: [UInt32] = (0...255).map { value -> UInt32 in
         var crc = UInt32(value)
         for _ in 0..<8 {
-            crc = crc & 1 != 0 ? 0xEDB88320 ^ (crc >> 1) : crc >> 1
+            crc = crc & 1 != 0 ? 0xEDB8_8320 ^ (crc >> 1) : crc >> 1
         }
         return crc
     }
@@ -260,8 +260,8 @@ struct ZipArchive {
             let totalEntries64 = u64(zip64, 32)
             let directoryOffset64 = u64(zip64, 48)
             guard directoryOffset64 <= UInt64(total),
-                  directorySize64 <= UInt64(total) - directoryOffset64,
-                  totalEntries64 <= UInt64(Int.max)
+                directorySize64 <= UInt64(total) - directoryOffset64,
+                totalEntries64 <= UInt64(Int.max)
             else { throw ZipError.corrupt }
             directorySize = Int(directorySize64)
             totalEntries = Int(totalEntries64)
@@ -272,8 +272,8 @@ struct ZipArchive {
         // smaller), and it must fit inside the archive — checked without
         // ever adding the two attacker-controlled numbers together.
         guard directorySize <= maxDirectorySize,
-              directoryOffset <= total - directorySize,
-              totalEntries <= directorySize / 46 + 1
+            directoryOffset <= total - directorySize,
+            totalEntries <= directorySize / 46 + 1
         else { throw ZipError.corrupt }
         let directory = [UInt8](try source.bytes(in: directoryOffset..<(directoryOffset + directorySize)))
         var entries: [Entry] = []
@@ -317,21 +317,31 @@ struct ZipArchive {
                         p += 8
                         return Int(raw)
                     }
-                    if needUncompressed { uncompressedSize = try readZIP64Value(); needUncompressed = false }
-                    if needCompressed { compressedSize = try readZIP64Value(); needCompressed = false }
-                    if needOffset { localOffset = try readZIP64Value(); needOffset = false }
+                    if needUncompressed {
+                        uncompressedSize = try readZIP64Value()
+                        needUncompressed = false
+                    }
+                    if needCompressed {
+                        compressedSize = try readZIP64Value()
+                        needCompressed = false
+                    }
+                    if needOffset {
+                        localOffset = try readZIP64Value()
+                        needOffset = false
+                    }
                 }
                 extraPos += 4 + fieldSize
             }
             // A saturated fixed field without a ZIP64 value is malformed.
             guard !needUncompressed, !needCompressed, !needOffset else { throw ZipError.corrupt }
-            entries.append(Entry(
-                name: name,
-                method: method,
-                compressedSize: compressedSize,
-                uncompressedSize: uncompressedSize,
-                localHeaderOffset: localOffset
-            ))
+            entries.append(
+                Entry(
+                    name: name,
+                    method: method,
+                    compressedSize: compressedSize,
+                    uncompressedSize: uncompressedSize,
+                    localHeaderOffset: localOffset
+                ))
             offset = nameStart + nameLength + extraLength + commentLength
         }
         return entries

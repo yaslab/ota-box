@@ -117,7 +117,7 @@ enum APKMetadataExtractor {
             candidate = match.name
         }
         guard let entry = zip.firstEntry(matching: { $0 == candidate }),
-              let data = try? zip.read(entry, maxSize: iconCap)
+            let data = try? zip.read(entry, maxSize: iconCap)
         else { return nil }
         return data
     }
@@ -258,9 +258,13 @@ enum AAPT2 {
                 let density = Int(densityPart) ?? 0
                 if let path = quotedValue(in: line, key: ":") {
                     if path.hasSuffix(".png") {
-                        if density >= bestPNGDensity { bestPNGDensity = density; pngIcon = path }
+                        if density >= bestPNGDensity {
+                            bestPNGDensity = density
+                            pngIcon = path
+                        }
                     } else if density >= bestXMLDensity {
-                        bestXMLDensity = density; xmlIcon = path
+                        bestXMLDensity = density
+                        xmlIcon = path
                     }
                     badging.iconPath = pngIcon ?? xmlIcon
                 }
@@ -341,7 +345,8 @@ enum BinaryManifestParser {
                                 result.versionCode = attr.data
                             }
                         case "versionName" where isAndroidNamespace(attr, strings: strings):
-                            result.versionName = stringValue(attr, strings: strings)
+                            result.versionName =
+                                stringValue(attr, strings: strings)
                                 ?? resources.flatMap { BinaryResources.resolveString(id: attr.data, in: $0) }
                         default:
                             break
@@ -398,13 +403,14 @@ enum BinaryManifestParser {
             let dataType = Int(bytes[p + 15])
             let valueData = ZipArchive.u32(bytes, p + 16)
             guard name >= 0, name < strings.count else { continue }
-            attributes.append(Attribute(
-                namespace: ns >= 0 && ns < strings.count ? strings[ns] : nil,
-                name: strings[name],
-                rawValue: raw >= 0 && raw < strings.count ? strings[raw] : nil,
-                dataType: dataType,
-                data: valueData
-            ))
+            attributes.append(
+                Attribute(
+                    namespace: ns >= 0 && ns < strings.count ? strings[ns] : nil,
+                    name: strings[name],
+                    rawValue: raw >= 0 && raw < strings.count ? strings[raw] : nil,
+                    dataType: dataType,
+                    data: valueData
+                ))
         }
         return (strings[nameIndex], attributes)
     }

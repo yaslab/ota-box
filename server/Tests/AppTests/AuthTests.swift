@@ -753,9 +753,11 @@ final class ReviewFixTests: XCTestCase {
         let outcomes = await withTaskGroup(of: Bool.self) { group in
             for rawID in preAuths {
                 group.addTask {
-                    guard let result = try? await env.auth.verifySecondFactor(
-                        preAuthRawID: rawID, code: code, ip: "192.0.2.1", userAgent: "test"
-                    ) else { return false }
+                    guard
+                        let result = try? await env.auth.verifySecondFactor(
+                            preAuthRawID: rawID, code: code, ip: "192.0.2.1", userAgent: "test"
+                        )
+                    else { return false }
                     if case .loggedIn = result { return true }
                     return false
                 }
@@ -1052,10 +1054,11 @@ final class ReviewFixTests: XCTestCase {
             security: "none", logger: env.logger
         )
         do {
-            try await transport.send(OutgoingMail(
-                recipient: "victim@example.com\r\nRCPT TO:<evil@example.com>",
-                subject: "x", body: "y"
-            ))
+            try await transport.send(
+                OutgoingMail(
+                    recipient: "victim@example.com\r\nRCPT TO:<evil@example.com>",
+                    subject: "x", body: "y"
+                ))
             XCTFail("Expected SMTPError for a CRLF recipient")
         } catch let error as SMTPError {
             XCTAssertTrue(error.message.contains("Invalid recipient"), error.message)
@@ -1158,9 +1161,10 @@ final class ReviewFixTests: XCTestCase {
         _ = try await seedUser(env: env, email: "tester@example.com")
         let app = makeApp(env)
         try await app.test(.router) { client in
-            let loginBody = try ByteBuffer(bytes: JSONSerialization.data(withJSONObject: [
-                "email": "tester@example.com", "password": testPassword,
-            ]))
+            let loginBody = try ByteBuffer(
+                bytes: JSONSerialization.data(withJSONObject: [
+                    "email": "tester@example.com", "password": testPassword,
+                ]))
             let preAuthCookie = try await client.execute(
                 uri: "/auth/login", method: .post,
                 headers: [.contentType: "application/json"], body: loginBody

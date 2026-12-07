@@ -22,9 +22,10 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
 
     router.get("api/home") { request, _ -> Response in
         let authed = try await requireAuth(request, context: context)
-        return jsonResponse(try await service.homeResponse(
-            user: authed.user, csrfToken: authed.session.csrfToken
-        ))
+        return jsonResponse(
+            try await service.homeResponse(
+                user: authed.user, csrfToken: authed.session.csrfToken
+            ))
     }
 
     router.get("api/distribution-pages/:pageToken") { request, ctx -> Response in
@@ -33,9 +34,10 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
             return jsonError(.notFound, "not_found", "配布ページが見つかりません")
         }
         let (page, app) = try await service.authorizedPage(pageToken: pageToken, user: authed.user)
-        return jsonResponse(try await service.makeDistributionResponse(
-            page: page, app: app, user: authed.user, pageToken: pageToken
-        ))
+        return jsonResponse(
+            try await service.makeDistributionResponse(
+                page: page, app: app, user: authed.user, pageToken: pageToken
+            ))
     }
 
     router.get("api/distribution/:pageID") { request, ctx -> Response in
@@ -44,9 +46,10 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
             return jsonError(.notFound, "not_found", "配布ページが見つかりません")
         }
         let (page, app) = try await service.authorizedPage(pageID: pageID, user: authed.user)
-        return jsonResponse(try await service.makeDistributionResponse(
-            page: page, app: app, user: authed.user, pageToken: nil
-        ))
+        return jsonResponse(
+            try await service.makeDistributionResponse(
+                page: page, app: app, user: authed.user, pageToken: nil
+            ))
     }
 
     // MARK: Session-authorized downloads and icon
@@ -65,8 +68,8 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
     ) async throws -> Response {
         let authed = try await requireAuth(request, context: context)
         guard let pageToken = ctx.parameters.get("pageToken"),
-              let releaseID = ctx.parameters.get("releaseID", as: Int.self),
-              let artifactID = ctx.parameters.get("artifactID", as: Int.self)
+            let releaseID = ctx.parameters.get("releaseID", as: Int.self),
+            let artifactID = ctx.parameters.get("artifactID", as: Int.self)
         else {
             return jsonError(.notFound, "not_found", "ファイルが見つかりません")
         }
@@ -84,8 +87,8 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
     ) async throws -> Response {
         let authed = try await requireAuth(request, context: context)
         guard let pageID = ctx.parameters.get("pageID", as: Int.self),
-              let releaseID = ctx.parameters.get("releaseID", as: Int.self),
-              let artifactID = ctx.parameters.get("artifactID", as: Int.self)
+            let releaseID = ctx.parameters.get("releaseID", as: Int.self),
+            let artifactID = ctx.parameters.get("artifactID", as: Int.self)
         else {
             return jsonError(.notFound, "not_found", "ファイルが見つかりません")
         }
@@ -107,7 +110,7 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
     router.get("d/:pageToken/releases/:releaseID/icon.png") { request, ctx -> Response in
         let authed = try await requireAuth(request, context: context)
         guard let pageToken = ctx.parameters.get("pageToken"),
-              let releaseID = ctx.parameters.get("releaseID", as: Int.self)
+            let releaseID = ctx.parameters.get("releaseID", as: Int.self)
         else {
             return jsonError(.notFound, "not_found", "アイコンが見つかりません")
         }
@@ -118,7 +121,7 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
     router.get("distribution/:pageID/releases/:releaseID/icon.png") { request, ctx -> Response in
         let authed = try await requireAuth(request, context: context)
         guard let pageID = ctx.parameters.get("pageID", as: Int.self),
-              let releaseID = ctx.parameters.get("releaseID", as: Int.self)
+            let releaseID = ctx.parameters.get("releaseID", as: Int.self)
         else {
             return jsonError(.notFound, "not_found", "アイコンが見つかりません")
         }

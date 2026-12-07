@@ -65,8 +65,10 @@ final class AdminTests: XCTestCase {
 
         try await app.test(.router) { client in
             let testerAuth = try await testLogin(client, email: "tester@example.com")
-            for path in ["/api/audit-logs", "/api/failed-mail", "/api/profile-expiry",
-                         "/api/devices/export.txt"] {
+            for path in [
+                "/api/audit-logs", "/api/failed-mail", "/api/profile-expiry",
+                "/api/devices/export.txt",
+            ] {
                 let forbidden = try await testCall(client, .get, path, cookie: testerAuth.cookie)
                 XCTAssertEqual(forbidden.status, .forbidden, path)
             }

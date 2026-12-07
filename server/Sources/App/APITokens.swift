@@ -78,13 +78,14 @@ struct APITokenRepository: Sendable {
         let hash = CryptoHelpers.sha256Hex(value)
         let rows = try await db.query("SELECT * FROM api_tokens WHERE token_hash = ?", [.text(hash)])
         guard let row = rows.first,
-              let storedHash = row.column("token_hash")?.string,
-              CryptoHelpers.constantTimeEqual(storedHash, hash),
-              row.column("revoked_at")?.isNull ?? false
+            let storedHash = row.column("token_hash")?.string,
+            CryptoHelpers.constantTimeEqual(storedHash, hash),
+            row.column("revoked_at")?.isNull ?? false
         else { return nil }
         if let expiresString = row.column("expires_at")?.string,
-           let expires = Timestamp.parse(expiresString),
-           expires <= now {
+            let expires = Timestamp.parse(expiresString),
+            expires <= now
+        {
             return nil
         }
         let record = Self.record(from: row)

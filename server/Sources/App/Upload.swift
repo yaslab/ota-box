@@ -232,12 +232,13 @@ struct UploadService: Sendable {
 
     func handleUpload(request: Request, app: AppRecord, actor: UploadActor, clientIP: String) async throws -> (ReleaseRecord, [ArtifactRecord]) {
         guard let contentType = request.headers[.contentType],
-              let boundary = Self.boundary(fromContentType: contentType)
+            let boundary = Self.boundary(fromContentType: contentType)
         else {
             throw HTTPError(.badRequest, message: "multipart/form-data で送信してください")
         }
         if let contentLength = request.headers[.contentLength].flatMap(Int.init),
-           contentLength > context.config.uploadMaxTotalBytes + 1024 * 1024 {
+            contentLength > context.config.uploadMaxTotalBytes + 1024 * 1024
+        {
             throw HTTPError(.contentTooLarge, message: "リクエスト全体のサイズ上限を超えています")
         }
 
@@ -293,7 +294,8 @@ struct UploadService: Sendable {
         // The app routes require it, but older rows may still lack it.
         let expectedBundleID = app.bundleID ?? ""
         if app.platform == "ios" || app.platform == "android",
-           expectedBundleID.trimmingCharacters(in: .whitespaces).isEmpty {
+            expectedBundleID.trimmingCharacters(in: .whitespaces).isEmpty
+        {
             throw HTTPError(.badRequest, message: "アプリに bundle_id（パッケージ名）が登録されていません。先にアプリの設定で登録してください")
         }
 
@@ -319,17 +321,22 @@ struct UploadService: Sendable {
             version = metadata.version
             buildNumber = metadata.buildNumber
             iconPNG = metadata.iconPNG
-            pendingArtifacts.append((file: file, artifact: NewArtifact(
-                kind: "ios-ipa", abi: nil, fileName: file.filename, storagePath: "",
-                size: file.size, sha256: file.sha256, contentType: "application/octet-stream",
-                profileType: metadata.profile.type,
-                profileExpiresAt: Timestamp.format(metadata.profile.expiresAt),
-                signingCertExpiresAt: metadata.profile.signingCertExpiresAt.map(Timestamp.format),
-                provisionedDevices: metadata.profile.provisionedDevices
-            )))
+            pendingArtifacts.append(
+                (
+                    file: file,
+                    artifact: NewArtifact(
+                        kind: "ios-ipa", abi: nil, fileName: file.filename, storagePath: "",
+                        size: file.size, sha256: file.sha256, contentType: "application/octet-stream",
+                        profileType: metadata.profile.type,
+                        profileExpiresAt: Timestamp.format(metadata.profile.expiresAt),
+                        signingCertExpiresAt: metadata.profile.signingCertExpiresAt.map(Timestamp.format),
+                        provisionedDevices: metadata.profile.provisionedDevices
+                    )
+                ))
         case "android":
             if files.contains(where: { $0.partName == "file" }),
-               files.contains(where: { $0.partName.hasPrefix("file_") }) {
+                files.contains(where: { $0.partName.hasPrefix("file_") })
+            {
                 throw HTTPError(.badRequest, message: "file と file_<abi> のパートは混在できません")
             }
             var extracted: [(file: ReceivedUploadFile, metadata: APKMetadata, partABI: String?)] = []
@@ -363,7 +370,8 @@ struct UploadService: Sendable {
                     throw HTTPError(.badRequest, message: "APK のパッケージ名（\(metadata.packageName)）がアプリの登録値（\(expectedBundleID)）と一致しません")
                 }
                 if let partABI, !metadata.nativeCode.isEmpty,
-                   !metadata.nativeCode.contains(partABI) {
+                    !metadata.nativeCode.contains(partABI)
+                {
                     throw HTTPError(
                         .badRequest,
                         message: "パート名の ABI（\(partABI)）が APK の native-code（\(metadata.nativeCode.joined(separator: ", "))）と一致しません"
@@ -382,13 +390,17 @@ struct UploadService: Sendable {
             iconPNG = extracted.first { $0.file.partName == "file" }?.metadata.iconPNG ?? extracted[0].metadata.iconPNG
             for item in extracted {
                 let partABI: String? = item.partABI ?? item.metadata.abi
-                pendingArtifacts.append((file: item.file, artifact: NewArtifact(
-                    kind: "android-apk", abi: partABI, fileName: item.file.filename, storagePath: "",
-                    size: item.file.size, sha256: item.file.sha256,
-                    contentType: "application/vnd.android.package-archive",
-                    profileType: nil, profileExpiresAt: nil, signingCertExpiresAt: nil,
-                    provisionedDevices: []
-                )))
+                pendingArtifacts.append(
+                    (
+                        file: item.file,
+                        artifact: NewArtifact(
+                            kind: "android-apk", abi: partABI, fileName: item.file.filename, storagePath: "",
+                            size: item.file.size, sha256: item.file.sha256,
+                            contentType: "application/vnd.android.package-archive",
+                            profileType: nil, profileExpiresAt: nil, signingCertExpiresAt: nil,
+                            provisionedDevices: []
+                        )
+                    ))
             }
         case "desktop":
             guard let v = fields["version"], !v.isEmpty, let b = fields["build_number"], !b.isEmpty else {
@@ -401,12 +413,16 @@ struct UploadService: Sendable {
                 guard let kind = kinds[file.partName] else {
                     throw HTTPError(.badRequest, message: "デスクトップのファイルパートは file_macos / file_windows / file_linux のいずれかです")
                 }
-                pendingArtifacts.append((file: file, artifact: NewArtifact(
-                    kind: kind, abi: nil, fileName: file.filename, storagePath: "",
-                    size: file.size, sha256: file.sha256, contentType: "application/octet-stream",
-                    profileType: nil, profileExpiresAt: nil, signingCertExpiresAt: nil,
-                    provisionedDevices: []
-                )))
+                pendingArtifacts.append(
+                    (
+                        file: file,
+                        artifact: NewArtifact(
+                            kind: kind, abi: nil, fileName: file.filename, storagePath: "",
+                            size: file.size, sha256: file.sha256, contentType: "application/octet-stream",
+                            profileType: nil, profileExpiresAt: nil, signingCertExpiresAt: nil,
+                            provisionedDevices: []
+                        )
+                    ))
             }
         default:
             throw HTTPError(.badRequest, message: "プラットフォームが正しくありません")
@@ -486,7 +502,8 @@ struct UploadService: Sendable {
             }
             try? FileManager.default.removeItem(atPath: absoluteReleaseDir)
             if let repositoryError = error as? ReleaseRepositoryError,
-               repositoryError == .platformChanged {
+                repositoryError == .platformChanged
+            {
                 throw HTTPError(
                     .conflict,
                     message: "アップロード中にアプリのプラットフォームが変更されたため、リリースを登録できませんでした"
@@ -653,10 +670,11 @@ private final class UploadSink {
         if let handle = currentFile, let path = currentPath, let filename = currentFilename {
             try handle.close()
             let digest = currentHasher?.finalize().map { String(format: "%02x", $0) }.joined() ?? ""
-            files.append(ReceivedUploadFile(
-                partName: currentPartName, filename: filename,
-                tempPath: path, size: currentSize, sha256: digest
-            ))
+            files.append(
+                ReceivedUploadFile(
+                    partName: currentPartName, filename: filename,
+                    tempPath: path, size: currentSize, sha256: digest
+                ))
         } else if currentFilename == nil {
             if fields[currentPartName] == nil, fields.count >= Self.maxFieldCount {
                 throw HTTPError(.badRequest, message: "フィールドの数が上限を超えています")

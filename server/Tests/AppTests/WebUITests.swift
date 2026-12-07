@@ -11,12 +11,14 @@ final class WebUITests: XCTestCase {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         try await app.test(.router) { client in
-            for path in ["/", "/login", "/totp", "/password-reset", "/account/settings",
-                         "/device-registration", "/admin", "/admin/apps", "/admin/pages",
-                         "/admin/users", "/admin/tokens", "/admin/devices",
-                         "/admin/audit-logs", "/admin/failed-mail", "/admin/profile-expiry",
-                         "/d/some-token", "/distribution/1", "/activate/token",
-                         "/totp-reset/token", "/password-reset/token"] {
+            for path in [
+                "/", "/login", "/totp", "/password-reset", "/account/settings",
+                "/device-registration", "/admin", "/admin/apps", "/admin/pages",
+                "/admin/users", "/admin/tokens", "/admin/devices",
+                "/admin/audit-logs", "/admin/failed-mail", "/admin/profile-expiry",
+                "/d/some-token", "/distribution/1", "/activate/token",
+                "/totp-reset/token", "/password-reset/token",
+            ] {
                 let result = try await testCall(client, .get, path)
                 XCTAssertEqual(result.status, .ok, path)
                 XCTAssertEqual(result.header("content-type"), "text/html; charset=utf-8", path)

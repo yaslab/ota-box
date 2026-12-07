@@ -8,7 +8,6 @@ import XCTest
 
 @testable import App
 
-
 final class ArchiveParsingTests: XCTestCase {
     func testUniqueStorageName() {
         XCTAssertEqual(UploadService.uniqueStorageName(for: "app.apk", avoiding: []), "app.apk")
@@ -20,7 +19,6 @@ final class ArchiveParsingTests: XCTestCase {
         )
         XCTAssertEqual(UploadService.uniqueStorageName(for: "build", avoiding: ["build"]), "build-2")
     }
-
 
     func testMobileProvisionParsing() throws {
         let profile = try MobileProvisionParser.parse(Fixtures.mobileprovision)
@@ -149,19 +147,50 @@ final class ArchiveParsingTests: XCTestCase {
         func a32(_ v: UInt32) { data.append(contentsOf: [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)]) }
         func a16(_ v: UInt16) { data.append(contentsOf: [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)]) }
         let name = [UInt8]("a.bin".utf8)
-        a32(0x0403_4B50); a16(20); a16(0); a16(0); a16(0); a16(0)
-        a32(0); a32(4); a32(4); a16(UInt16(name.count)); a16(0)
+        a32(0x0403_4B50)
+        a16(20)
+        a16(0)
+        a16(0)
+        a16(0)
+        a16(0)
+        a32(0)
+        a32(4)
+        a32(4)
+        a16(UInt16(name.count))
+        a16(0)
         data.append(contentsOf: name)
         data.append(contentsOf: [1, 2, 3, 4])
         let centralOffset = data.count
-        a32(0x0201_4B50); a16(20); a16(20); a16(0); a16(0); a16(0); a16(0)
-        a32(0); a32(0xFFFF_FFFF); a32(0xFFFF_FFFF)
-        a16(UInt16(name.count)); a16(6); a16(0); a16(0); a16(0); a32(0); a32(0)
+        a32(0x0201_4B50)
+        a16(20)
+        a16(20)
+        a16(0)
+        a16(0)
+        a16(0)
+        a16(0)
+        a32(0)
+        a32(0xFFFF_FFFF)
+        a32(0xFFFF_FFFF)
+        a16(UInt16(name.count))
+        a16(6)
+        a16(0)
+        a16(0)
+        a16(0)
+        a32(0)
+        a32(0)
         data.append(contentsOf: name)
-        a16(0x0001); a16(4); a16(0x002A) // ZIP64 field promises 4 bytes, carries 2
+        a16(0x0001)
+        a16(4)
+        a16(0x002A) // ZIP64 field promises 4 bytes, carries 2
         let centralSize = data.count - centralOffset
-        a32(0x0605_4B50); a16(0); a16(0); a16(1); a16(1)
-        a32(UInt32(centralSize)); a32(UInt32(centralOffset)); a16(0)
+        a32(0x0605_4B50)
+        a16(0)
+        a16(0)
+        a16(1)
+        a16(1)
+        a32(UInt32(centralSize))
+        a32(UInt32(centralOffset))
+        a16(0)
         XCTAssertThrowsError(try withTemporaryFile(data) { try ZipArchive(fileURL: $0) })
     }
 
@@ -176,15 +205,36 @@ final class ArchiveParsingTests: XCTestCase {
         func a64(_ v: UInt64) { for i in 0..<8 { data.append(UInt8((v >> (8 * UInt64(i))) & 0xFF)) } }
         let name = [UInt8]("a.bin".utf8)
         let centralOffset = data.count
-        a32(0x0201_4B50); a16(20); a16(20); a16(0); a16(0); a16(0); a16(0)
-        a32(0); a32(4); a32(4) // crc, compressed, uncompressed (not saturated)
-        a16(UInt16(name.count)); a16(12); a16(0); a16(0); a16(0); a32(0)
+        a32(0x0201_4B50)
+        a16(20)
+        a16(20)
+        a16(0)
+        a16(0)
+        a16(0)
+        a16(0)
+        a32(0)
+        a32(4)
+        a32(4) // crc, compressed, uncompressed (not saturated)
+        a16(UInt16(name.count))
+        a16(12)
+        a16(0)
+        a16(0)
+        a16(0)
+        a32(0)
         a32(0xFFFF_FFFF) // local header offset: saturated, value in ZIP64 extra
         data.append(contentsOf: name)
-        a16(0x0001); a16(8); a64(UInt64(Int.max))
+        a16(0x0001)
+        a16(8)
+        a64(UInt64(Int.max))
         let centralSize = data.count - centralOffset
-        a32(0x0605_4B50); a16(0); a16(0); a16(1); a16(1)
-        a32(UInt32(centralSize)); a32(UInt32(centralOffset)); a16(0)
+        a32(0x0605_4B50)
+        a16(0)
+        a16(0)
+        a16(1)
+        a16(1)
+        a32(UInt32(centralSize))
+        a32(UInt32(centralOffset))
+        a16(0)
         let zip = try withTemporaryFile(data) { try ZipArchive(fileURL: $0) }
         let entry = try XCTUnwrap(zip.entries.first)
         XCTAssertEqual(entry.localHeaderOffset, Int.max)
@@ -203,17 +253,46 @@ final class ArchiveParsingTests: XCTestCase {
         func a32(_ v: UInt32) { data.append(contentsOf: [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)]) }
         func a16(_ v: UInt16) { data.append(contentsOf: [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)]) }
         let name = [UInt8]("a.bin".utf8)
-        a32(0x0403_4B50); a16(20); a16(0); a16(8); a16(0); a16(0)
-        a32(0); a32(0); a32(4); a16(UInt16(name.count)); a16(0)
+        a32(0x0403_4B50)
+        a16(20)
+        a16(0)
+        a16(8)
+        a16(0)
+        a16(0)
+        a32(0)
+        a32(0)
+        a32(4)
+        a16(UInt16(name.count))
+        a16(0)
         data.append(contentsOf: name)
         let centralOffset = data.count
-        a32(0x0201_4B50); a16(20); a16(20); a16(0); a16(8); a16(0); a16(0)
-        a32(0); a32(0); a32(4)
-        a16(UInt16(name.count)); a16(0); a16(0); a16(0); a16(0); a32(0); a32(0)
+        a32(0x0201_4B50)
+        a16(20)
+        a16(20)
+        a16(0)
+        a16(8)
+        a16(0)
+        a16(0)
+        a32(0)
+        a32(0)
+        a32(4)
+        a16(UInt16(name.count))
+        a16(0)
+        a16(0)
+        a16(0)
+        a16(0)
+        a32(0)
+        a32(0)
         data.append(contentsOf: name)
         let centralSize = data.count - centralOffset
-        a32(0x0605_4B50); a16(0); a16(0); a16(1); a16(1)
-        a32(UInt32(centralSize)); a32(UInt32(centralOffset)); a16(0)
+        a32(0x0605_4B50)
+        a16(0)
+        a16(0)
+        a16(1)
+        a16(1)
+        a32(UInt32(centralSize))
+        a32(UInt32(centralOffset))
+        a16(0)
         let zip = try withTemporaryFile(data) { try ZipArchive(fileURL: $0) }
         let entry = try XCTUnwrap(zip.entries.first)
         XCTAssertEqual(entry.method, 8)
@@ -288,14 +367,22 @@ final class ArchiveParsingTests: XCTestCase {
             for i in 0..<4 { bytes[off + i] = UInt8((v >> (8 * i)) & 0xFF) }
         }
         // Resource table header (12 bytes), one package.
-        w16(0, 0x0002); w16(2, 12); w32(4, bytes.count); w32(8, 1)
+        w16(0, 0x0002)
+        w16(2, 12)
+        w32(4, bytes.count)
+        w32(8, 1)
         // Package chunk at 12: header is 288 bytes, id 0x7F; the type-ID
         // offset at +284 stays 0.
-        w16(12, 0x0200); w16(14, 288); w32(16, 300); w32(20, 0x7F)
+        w16(12, 0x0200)
+        w16(14, 288)
+        w32(16, 300)
+        w32(20, 0x7F)
         // Type chunk at 300, truncated after 12 bytes (the data ends at
         // 312). Its size claims exactly the remaining bytes so the scan
         // reaches the entry reader.
-        w16(300, 0x0201); w16(302, 20); w32(304, 12)
+        w16(300, 0x0201)
+        w16(302, 20)
+        w32(304, 12)
         bytes[308] = 1 // type ID 0x01 (with the zero type-ID offset)
         XCTAssertNil(BinaryResources.resolveString(id: 0x7F01_0000, in: Data(bytes)))
     }
@@ -325,11 +412,12 @@ final class ArchiveParsingTests: XCTestCase {
         // expiry differs from the CMS signer certificate in the fixture
         // above, so the expected date also shows that the CMS certificate
         // set is not being used as a fallback.
-        let withDeveloperCertificate = try MobileProvisionParser.parse(profilePlist(
-            devices: [udid],
-            getTaskAllow: nil,
-            developerCertificates: [Fixtures.developerCertificate]
-        ))
+        let withDeveloperCertificate = try MobileProvisionParser.parse(
+            profilePlist(
+                devices: [udid],
+                getTaskAllow: nil,
+                developerCertificates: [Fixtures.developerCertificate]
+            ))
         XCTAssertEqual(
             Timestamp.format(try XCTUnwrap(withDeveloperCertificate.signingCertExpiresAt)),
             "2031-01-14T06:57:33Z"

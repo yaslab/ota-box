@@ -141,13 +141,14 @@ struct ReleaseRepository: Sendable {
                         [.integer(artifactID), .text(udid)]
                     )
                 }
-                created.append(ArtifactRecord(
-                    id: artifactID, releaseID: releaseID, kind: artifact.kind, abi: artifact.abi,
-                    fileName: artifact.fileName, storagePath: artifact.storagePath, size: artifact.size,
-                    sha256: artifact.sha256, contentType: artifact.contentType,
-                    profileType: artifact.profileType, profileExpiresAt: artifact.profileExpiresAt,
-                    signingCertExpiresAt: artifact.signingCertExpiresAt, createdAt: now
-                ))
+                created.append(
+                    ArtifactRecord(
+                        id: artifactID, releaseID: releaseID, kind: artifact.kind, abi: artifact.abi,
+                        fileName: artifact.fileName, storagePath: artifact.storagePath, size: artifact.size,
+                        sha256: artifact.sha256, contentType: artifact.contentType,
+                        profileType: artifact.profileType, profileExpiresAt: artifact.profileExpiresAt,
+                        signingCertExpiresAt: artifact.signingCertExpiresAt, createdAt: now
+                    ))
             }
             let release = ReleaseRecord(
                 id: releaseID, appID: appID, version: version, buildNumber: buildNumber,

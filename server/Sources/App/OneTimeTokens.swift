@@ -60,9 +60,9 @@ struct OneTimeTokenRepository: Sendable {
             [.text(CryptoHelpers.sha256Hex(raw)), .text(kind)]
         )
         guard let row = rows.first,
-              row.column("used_at")?.isNull ?? false,
-              let expires = Timestamp.parse(row.column("expires_at")?.string ?? ""),
-              expires > now
+            row.column("used_at")?.isNull ?? false,
+            let expires = Timestamp.parse(row.column("expires_at")?.string ?? ""),
+            expires > now
         else { return nil }
         return OneTimeTokenRecord(
             id: Int(row.column("id")?.integer ?? 0),

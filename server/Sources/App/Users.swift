@@ -158,8 +158,8 @@ struct RecoveryCodeRepository: Sendable {
         )
         for row in rows {
             guard let stored = row.column("code_hash")?.string,
-                  CryptoHelpers.constantTimeEqual(stored, hash),
-                  let id = row.column("id")?.integer
+                CryptoHelpers.constantTimeEqual(stored, hash),
+                let id = row.column("id")?.integer
             else { continue }
             let updated = try await db.query(
                 """

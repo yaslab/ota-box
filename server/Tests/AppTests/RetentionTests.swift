@@ -54,10 +54,12 @@ final class RetentionTests: XCTestCase {
         XCTAssertEqual(byID[r3.release.id], "active")
         XCTAssertEqual(byID[r4.release.id], "active")
         // Files of deleted releases are gone; protected file remains.
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: (buildsDir as NSString).appendingPathComponent(r1.artifact.storagePath)))
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: (buildsDir as NSString).appendingPathComponent(r2.artifact.storagePath)))
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: (buildsDir as NSString).appendingPathComponent(r1.artifact.storagePath)))
+        XCTAssertTrue(
+            FileManager.default.fileExists(
+                atPath: (buildsDir as NSString).appendingPathComponent(r2.artifact.storagePath)))
         let auditRows = try await env.db.query(
             "SELECT COUNT(*) AS c FROM audit_logs WHERE action = 'release.auto_deleted'"
         )
@@ -108,10 +110,12 @@ final class RetentionTests: XCTestCase {
 
         XCTAssertEqual(result.deletedIDs, [old.release.id])
         XCTAssertEqual(result.freedBytes, 11)
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: (buildsDir as NSString).appendingPathComponent(artifactPath)))
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: (buildsDir as NSString).appendingPathComponent(iconPath)))
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: (buildsDir as NSString).appendingPathComponent(artifactPath)))
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: (buildsDir as NSString).appendingPathComponent(iconPath)))
         XCTAssertFalse(FileManager.default.fileExists(atPath: absoluteReleaseDir))
     }
 

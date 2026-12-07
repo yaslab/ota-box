@@ -34,14 +34,16 @@ private struct UpdatePageRequest: Decodable {
         name = try container.decodeIfPresent(String.self, forKey: .name)
         release_mode = try container.decodeIfPresent(String.self, forKey: .release_mode)
         if container.contains(.pinned_release_id) {
-            pinned_release_id = try container.decodeNil(forKey: .pinned_release_id)
+            pinned_release_id =
+                try container.decodeNil(forKey: .pinned_release_id)
                 ? .some(nil)
                 : .some(try container.decode(Int.self, forKey: .pinned_release_id))
         } else {
             pinned_release_id = nil
         }
         if container.contains(.expires_at) {
-            expires_at = try container.decodeNil(forKey: .expires_at)
+            expires_at =
+                try container.decodeNil(forKey: .expires_at)
                 ? .some(nil)
                 : .some(try container.decode(String.self, forKey: .expires_at))
         } else {
@@ -173,7 +175,7 @@ func registerPageAdminRoutes(router: Router<AppRequestContext>, context: AppCont
     router.get("api/pages/:id") { request, ctx -> Response in
         _ = try await requireAdmin(request, context: context)
         guard let id = ctx.parameters.get("id", as: Int.self),
-              let page = try await pages.findByID(id)
+            let page = try await pages.findByID(id)
         else {
             return jsonError(.notFound, "not_found", "配布ページが見つかりません")
         }
@@ -184,7 +186,7 @@ func registerPageAdminRoutes(router: Router<AppRequestContext>, context: AppCont
         let admin = try await requireAdmin(request, context: context)
         try checkCSRF(request, session: admin.session, config: context.config)
         guard let id = ctx.parameters.get("id", as: Int.self),
-              let current = try await pages.findByID(id)
+            let current = try await pages.findByID(id)
         else {
             return jsonError(.notFound, "not_found", "配布ページが見つかりません")
         }
@@ -209,19 +211,21 @@ func registerPageAdminRoutes(router: Router<AppRequestContext>, context: AppCont
         }
         let userIDs = body.user_ids.map(deduped)
         do {
-            guard let page = try await pages.update(
-                id: id, name: name, expiresAt: expiresAt,
-                releaseMode: target.mode, pinnedReleaseID: target.pinnedReleaseID,
-                userIDs: userIDs,
-                auditRecord: (
-                    actor: .user(admin.user.id),
-                    ipAddress: clientIP(request, context: ctx),
-                    detailsJSON: pageAuditDetails(
-                        appID: current.appID, releaseMode: target.mode,
-                        pinnedReleaseID: target.pinnedReleaseID, userIDs: userIDs
+            guard
+                let page = try await pages.update(
+                    id: id, name: name, expiresAt: expiresAt,
+                    releaseMode: target.mode, pinnedReleaseID: target.pinnedReleaseID,
+                    userIDs: userIDs,
+                    auditRecord: (
+                        actor: .user(admin.user.id),
+                        ipAddress: clientIP(request, context: ctx),
+                        detailsJSON: pageAuditDetails(
+                            appID: current.appID, releaseMode: target.mode,
+                            pinnedReleaseID: target.pinnedReleaseID, userIDs: userIDs
+                        )
                     )
                 )
-            ) else {
+            else {
                 return jsonError(.notFound, "not_found", "配布ページが見つかりません")
             }
             return jsonResponse(PageResponse(page))
@@ -236,13 +240,13 @@ func registerPageAdminRoutes(router: Router<AppRequestContext>, context: AppCont
         let admin = try await requireAdmin(request, context: context)
         try checkCSRF(request, session: admin.session, config: context.config)
         guard let id = ctx.parameters.get("id", as: Int.self),
-              let page = try await pages.revoke(
+            let page = try await pages.revoke(
                 id: id,
                 auditRecord: (
                     actor: .user(admin.user.id),
                     ipAddress: clientIP(request, context: ctx)
                 )
-              )
+            )
         else {
             return jsonError(.notFound, "not_found", "配布ページが見つかりません")
         }
@@ -257,19 +261,22 @@ func registerPageAdminRoutes(router: Router<AppRequestContext>, context: AppCont
         }
         let pageToken = CryptoHelpers.randomToken(byteCount: 32)
         do {
-            guard let page = try await pages.rotateAccessToken(
-                id: id,
-                accessTokenHash: CryptoHelpers.sha256Hex(pageToken),
-                auditRecord: (
-                    actor: .user(admin.user.id),
-                    ipAddress: clientIP(request, context: ctx)
+            guard
+                let page = try await pages.rotateAccessToken(
+                    id: id,
+                    accessTokenHash: CryptoHelpers.sha256Hex(pageToken),
+                    auditRecord: (
+                        actor: .user(admin.user.id),
+                        ipAddress: clientIP(request, context: ctx)
+                    )
                 )
-            ) else {
+            else {
                 return jsonError(.notFound, "not_found", "配布ページが見つかりません")
             }
-            return jsonResponse(PageResponse(
-                page, pageToken: pageToken, publicBaseURL: context.config.publicBaseURL
-            ))
+            return jsonResponse(
+                PageResponse(
+                    page, pageToken: pageToken, publicBaseURL: context.config.publicBaseURL
+                ))
         } catch DistributionRepositoryError.revoked {
             return jsonError(.conflict, "conflict", "失効した配布ページのトークンは再発行できません")
         }

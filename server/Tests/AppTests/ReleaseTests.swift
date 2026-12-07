@@ -167,7 +167,7 @@ final class ReleaseTests: XCTestCase {
         )
         try await app.test(.router) { client in
             let (body, contentType) = multipartBody(parts: [
-                (name: "file", filename: "app.ipa", contentType: "application/octet-stream", data: try Fixtures.ipa()),
+                (name: "file", filename: "app.ipa", contentType: "application/octet-stream", data: try Fixtures.ipa())
             ])
             let result = try await testCall(
                 client, .post, "/api/apps/\(iosApp.id)/releases",
@@ -330,11 +330,13 @@ final class ReleaseTests: XCTestCase {
             let json = try XCTUnwrap(row.column("details")?.string)
             return try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
         }
-        XCTAssertEqual(details[0], [
-            "name": "Renamed",
-            "platform": "android",
-            "bundle_id": "com.example.new",
-        ])
+        XCTAssertEqual(
+            details[0],
+            [
+                "name": "Renamed",
+                "platform": "android",
+                "bundle_id": "com.example.new",
+            ])
         XCTAssertEqual(details[1], ["platform": "desktop", "bundle_id": "(cleared)"])
     }
 

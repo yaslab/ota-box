@@ -69,7 +69,7 @@ let package = Package(
                 .copy("Resources/web-ui.html"),
                 .copy("Resources/web-ui.css"),
                 .copy("Resources/web-ui.js"),
-                .copy("Resources/web-ui-qr.js")
+                .copy("Resources/web-ui-qr.js"),
             ]
         ),
         .testTarget(

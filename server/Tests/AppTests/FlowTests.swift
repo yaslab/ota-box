@@ -109,7 +109,8 @@ final class FlowTests: XCTestCase {
                 client, .get, "/api/distribution/\(ids.pageID)", cookie: session
             )
             XCTAssertEqual(distribution.status, .ok, "\(distribution.json)")
-            let artifacts = (distribution.json["release"] as? [String: Any])?["artifacts"]
+            let artifacts =
+                (distribution.json["release"] as? [String: Any])?["artifacts"]
                 as? [[String: Any]]
             let downloadURL = try XCTUnwrap(artifacts?.first?["download_url"] as? String)
             XCTAssertEqual(

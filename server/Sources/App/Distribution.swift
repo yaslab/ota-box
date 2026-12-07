@@ -169,7 +169,8 @@ struct DistributionPageRepository: Sendable {
             // changes: after the pinned release has been disabled or
             // deleted, renaming the page or changing its viewers must
             // still work (the page then reports download-unavailable).
-            let targetChanged = releaseMode != current.releaseMode
+            let targetChanged =
+                releaseMode != current.releaseMode
                 || pinnedReleaseID != current.pinnedReleaseID
             try await validateReferences(
                 appID: current.appID, releaseMode: releaseMode,
@@ -451,9 +452,10 @@ enum DeviceCompatibilityChecker {
             "SELECT udid FROM release_provisioned_devices WHERE release_artifact_id = ?",
             [.integer(artifact.id)]
         )
-        let provisioned = Set(provisionedRows.compactMap {
-            $0.column("udid")?.string.map(DeviceRepository.normalizeUDID)
-        })
+        let provisioned = Set(
+            provisionedRows.compactMap {
+                $0.column("udid")?.string.map(DeviceRepository.normalizeUDID)
+            })
         let checked = devices.map { device in
             DeviceCompatibility.Device(
                 id: device.id, product: device.product, osVersion: device.osVersion,
@@ -526,17 +528,19 @@ struct DownloadToken: Sendable, Equatable {
     static func verify(_ token: String, keys: KeyStore, now: Date = Date()) -> DownloadToken? {
         let parts = token.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4, parts[0] == "v1",
-              let generation = Int(parts[1]), generation >= 1,
-              let payloadData = strictBase64URLDecode(String(parts[2])),
-              let signature = strictBase64URLDecode(String(parts[3])),
-              let key = try? keys.signingKey(forGeneration: generation)
+            let generation = Int(parts[1]), generation >= 1,
+            let payloadData = strictBase64URLDecode(String(parts[2])),
+            let signature = strictBase64URLDecode(String(parts[3])),
+            let key = try? keys.signingKey(forGeneration: generation)
         else { return nil }
         let signed = parts[0...2].joined(separator: ".")
-        guard HMAC<SHA256>.isValidAuthenticationCode(
-            signature, authenticating: Data(signed.utf8), using: key
-        ) else { return nil }
+        guard
+            HMAC<SHA256>.isValidAuthenticationCode(
+                signature, authenticating: Data(signed.utf8), using: key
+            )
+        else { return nil }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: payloadData),
-              payload.u > 0, payload.p > 0, payload.r > 0
+            payload.u > 0, payload.p > 0, payload.r > 0
         else { return nil }
         let expiresAt = Date(timeIntervalSince1970: TimeInterval(payload.exp))
         guard expiresAt > now else { return nil }
@@ -548,7 +552,7 @@ struct DownloadToken: Sendable, Equatable {
 
     private static func strictBase64URLDecode(_ string: String) -> Data? {
         guard !string.isEmpty, string.count % 4 != 1,
-              string.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
+            string.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
         else { return nil }
         return CryptoHelpers.base64URLDecode(string)
     }
@@ -628,9 +632,11 @@ enum FallbackIcon {
     /// 「代替画像」). The artwork is simple geometric shapes generated
     /// for this repository, so it carries no third-party license.
     static func data() -> Data? {
-        guard let url = Bundle.module.url(
-            forResource: "fallback-icon", withExtension: "png"
-        ) else { return nil }
+        guard
+            let url = Bundle.module.url(
+                forResource: "fallback-icon", withExtension: "png"
+            )
+        else { return nil }
         return try? Data(contentsOf: url)
     }
 }

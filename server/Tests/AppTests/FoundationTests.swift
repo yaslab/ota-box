@@ -85,29 +85,33 @@ final class FoundationTests: XCTestCase {
         // Generations are stored as UInt32 in ciphertext headers; a value
         // above that range must be rejected here, not trap at encryption.
         XCTAssertThrowsError(try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "4294967296"]))
-        XCTAssertThrowsError(try AppConfig.load(environment: [
-            "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
-            "MASTER_KEY_PREVIOUS_GENERATION": "4294967296",
-        ]))
+        XCTAssertThrowsError(
+            try AppConfig.load(environment: [
+                "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
+                "MASTER_KEY_PREVIOUS_GENERATION": "4294967296",
+            ]))
         XCTAssertThrowsError(try AppConfig.load(environment: ["TZ": "Not/AZone"]))
         // Previous key without its generation (and vice versa) is a mistake.
-        XCTAssertThrowsError(try AppConfig.load(environment: [
-            "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
-        ]))
-        XCTAssertThrowsError(try AppConfig.load(environment: [
-            "MASTER_KEY_PREVIOUS_GENERATION": "1",
-        ]))
+        XCTAssertThrowsError(
+            try AppConfig.load(environment: [
+                "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString()
+            ]))
+        XCTAssertThrowsError(
+            try AppConfig.load(environment: [
+                "MASTER_KEY_PREVIOUS_GENERATION": "1"
+            ]))
         // Previous generation must differ from the current one.
-        XCTAssertThrowsError(try AppConfig.load(environment: [
-            "MASTER_KEY_GENERATION": "2",
-            "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
-            "MASTER_KEY_PREVIOUS_GENERATION": "2",
-        ]))
+        XCTAssertThrowsError(
+            try AppConfig.load(environment: [
+                "MASTER_KEY_GENERATION": "2",
+                "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
+                "MASTER_KEY_PREVIOUS_GENERATION": "2",
+            ]))
     }
 
     func testConfigAcceptsGenerationAtUInt32Boundary() throws {
         let config = try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "4294967295"])
-        XCTAssertEqual(config.masterKeyGeneration, 4294967295)
+        XCTAssertEqual(config.masterKeyGeneration, 4_294_967_295)
     }
 
     func testConfigTreatsEmptyValuesAsUnset() throws {
@@ -133,10 +137,11 @@ final class FoundationTests: XCTestCase {
         XCTAssertEqual(config.timeZoneIdentifier, "Asia/Tokyo")
         // One half of the rotation pair set and the other empty (unset) is
         // still a configuration mistake.
-        XCTAssertThrowsError(try AppConfig.load(environment: [
-            "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
-            "MASTER_KEY_PREVIOUS_GENERATION": "",
-        ]))
+        XCTAssertThrowsError(
+            try AppConfig.load(environment: [
+                "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
+                "MASTER_KEY_PREVIOUS_GENERATION": "",
+            ]))
     }
 
     func testConfigLoadsRotationPair() throws {
@@ -183,7 +188,7 @@ final class FoundationTests: XCTestCase {
             try await db.migrate(logger: logger)
             XCTFail("migrate should refuse a floor above the current schema version")
         } catch let error as SchemaCompatibilityError {
-            guard case let .floorAboveCurrentVersion(floor, current) = error else {
+            guard case .floorAboveCurrentVersion(let floor, let current) = error else {
                 return XCTFail("unexpected error: \(error)")
             }
             XCTAssertEqual(floor, currentSchemaVersion + 1)

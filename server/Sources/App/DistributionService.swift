@@ -210,9 +210,11 @@ struct DistributionService: Sendable {
     func authorizedPage(
         pageToken: String, user: UserRecord
     ) async throws -> (page: DistributionPageRecord, app: AppRecord) {
-        guard let page = try await pages.findByAccessTokenHash(
-            CryptoHelpers.sha256Hex(pageToken)
-        ) else {
+        guard
+            let page = try await pages.findByAccessTokenHash(
+                CryptoHelpers.sha256Hex(pageToken)
+            )
+        else {
             throw HTTPError(.notFound, message: "配布ページが見つかりません")
         }
         return (page, try await checkPageAccess(page: page, user: user))
@@ -262,7 +264,8 @@ struct DistributionService: Sendable {
         var manifestURL: String?
         var installURL: String?
         if includeLinks, available, app.platform == "ios",
-           artifacts.contains(where: { $0.kind == "ios-ipa" }) {
+            artifacts.contains(where: { $0.kind == "ios-ipa" })
+        {
             guard let keys = context.keys else {
                 throw HTTPError(.serviceUnavailable, message: "ダウンロードトークンを発行できません")
             }
@@ -271,11 +274,12 @@ struct DistributionService: Sendable {
             )
             let baseURL = trimmedBaseURL(context.config.publicBaseURL)
             manifestURL = "\(baseURL)/i/\(token)/manifest.plist"
-            let encoded = manifestURL!.addingPercentEncoding(
-                withAllowedCharacters: CharacterSet.alphanumerics.union(
-                    CharacterSet(charactersIn: "-._~")
-                )
-            ) ?? manifestURL!
+            let encoded =
+                manifestURL!.addingPercentEncoding(
+                    withAllowedCharacters: CharacterSet.alphanumerics.union(
+                        CharacterSet(charactersIn: "-._~")
+                    )
+                ) ?? manifestURL!
             installURL = "itms-services://?action=download-manifest&url=\(encoded)"
         }
         let artifactResponses = artifacts.map { artifact in
@@ -328,15 +332,17 @@ struct DistributionService: Sendable {
         var history: [DistributionReleaseResponse] = []
         for past in try await releases.list(appID: app.id)
         where past.status == "active" && page.allows(release: past) {
-            history.append(try await makeReleaseResponse(
-                page: page, app: app, release: past, user: user, pageToken: pageToken
-            ))
+            history.append(
+                try await makeReleaseResponse(
+                    page: page, app: app, release: past, user: user, pageToken: pageToken
+                ))
         }
         let iconURL: String
         if let release {
-            iconURL = pageToken.map {
-                "/d/\($0)/releases/\(release.id)/icon.png"
-            } ?? "/distribution/\(page.id)/releases/\(release.id)/icon.png"
+            iconURL =
+                pageToken.map {
+                    "/d/\($0)/releases/\(release.id)/icon.png"
+                } ?? "/distribution/\(page.id)/releases/\(release.id)/icon.png"
         } else {
             iconURL = "/assets/fallback-icon.png"
         }
@@ -355,7 +361,8 @@ struct DistributionService: Sendable {
         for page in try await pages.list() {
             if page.isRevoked || page.isExpired() { continue }
             if !user.isAdmin,
-               !(try await pages.isUserAllowed(pageID: page.id, userID: user.id)) {
+                !(try await pages.isUserAllowed(pageID: page.id, userID: user.id))
+            {
                 continue
             }
             guard let app = try await apps.findByID(page.appID) else { continue }
@@ -367,15 +374,16 @@ struct DistributionService: Sendable {
                     pageToken: nil, includeLinks: false
                 )
             }
-            homePages.append(HomePageResponse(
-                page: PageResponse(page),
-                app: DistributionAppResponse(app),
-                release: releaseResponse,
-                icon_url: release.map {
-                    "/distribution/\(page.id)/releases/\($0.id)/icon.png"
-                } ?? "/assets/fallback-icon.png",
-                distribution_url: "/distribution/\(page.id)"
-            ))
+            homePages.append(
+                HomePageResponse(
+                    page: PageResponse(page),
+                    app: DistributionAppResponse(app),
+                    release: releaseResponse,
+                    icon_url: release.map {
+                        "/distribution/\(page.id)/releases/\($0.id)/icon.png"
+                    } ?? "/assets/fallback-icon.png",
+                    distribution_url: "/distribution/\(page.id)"
+                ))
         }
         return HomeResponse(
             user: .init(
@@ -404,13 +412,13 @@ struct DistributionService: Sendable {
         // iOS files are delivered through the download-token endpoints;
         // the session path is for Android / desktop (docs/spec.md §6.2).
         guard app.platform != "ios",
-              let release = try await releases.findByID(releaseID),
-              release.appID == app.id,
-              // An inactive release of a latest page falls through to
-              // the 409 below, as does the pinned release itself once
-              // disabled; a different release of a pinned page is 404.
-              page.releaseMode != "pinned" || page.allows(release: release),
-              let artifact = try await releases.artifacts(releaseID: releaseID)
+            let release = try await releases.findByID(releaseID),
+            release.appID == app.id,
+            // An inactive release of a latest page falls through to
+            // the 409 below, as does the pinned release itself once
+            // disabled; a different release of a pinned page is 404.
+            page.releaseMode != "pinned" || page.allows(release: release),
+            let artifact = try await releases.artifacts(releaseID: releaseID)
                 .first(where: { $0.id == artifactID })
         else {
             return jsonError(.notFound, "not_found", "ファイルが見つかりません")
@@ -419,10 +427,10 @@ struct DistributionService: Sendable {
             return jsonError(.conflict, "conflict", "このリリースは配布されていません")
         }
         guard fileExists(buildsDir: context.config.buildsDir, storagePath: artifact.storagePath),
-              let response = accelResponse(
+            let response = accelResponse(
                 buildsDir: context.config.buildsDir, storagePath: artifact.storagePath,
                 contentType: artifact.contentType, fileName: artifact.fileName
-              )
+            )
         else {
             return jsonError(.notFound, "not_found", "ファイルが見つかりません")
         }
@@ -447,22 +455,23 @@ struct DistributionService: Sendable {
         page: DistributionPageRecord, app: AppRecord, releaseID: Int
     ) async throws -> Response {
         guard let release = try await releases.findByID(releaseID),
-              release.appID == app.id,
-              // allows() leaves the active check of a pinned release
-              // to the caller; without it a disabled pinned release
-              // would hand out its real icon instead of the fallback
-              // image (docs/design/api/api.md).
-              release.status == "active",
-              page.allows(release: release)
+            release.appID == app.id,
+            // allows() leaves the active check of a pinned release
+            // to the caller; without it a disabled pinned release
+            // would hand out its real icon instead of the fallback
+            // image (docs/design/api/api.md).
+            release.status == "active",
+            page.allows(release: release)
         else {
             return fallbackIconResponse(cacheControl: "private, no-store")
         }
         if let iconPath = release.iconPath,
-           fileExists(buildsDir: context.config.buildsDir, storagePath: iconPath),
-           let response = accelResponse(
-            buildsDir: context.config.buildsDir, storagePath: iconPath,
-            contentType: "image/png", fileName: "icon.png"
-           ) {
+            fileExists(buildsDir: context.config.buildsDir, storagePath: iconPath),
+            let response = accelResponse(
+                buildsDir: context.config.buildsDir, storagePath: iconPath,
+                contentType: "image/png", fileName: "icon.png"
+            )
+        {
             return response
         }
         return fallbackIconResponse(cacheControl: "private, no-store")
@@ -492,16 +501,16 @@ struct DistributionService: Sendable {
         token rawToken: String
     ) async throws -> (token: DownloadToken, page: DistributionPageRecord, app: AppRecord, release: ReleaseRecord, artifact: ArtifactRecord) {
         guard let keys = context.keys,
-              let token = DownloadToken.verify(rawToken, keys: keys)
+            let token = DownloadToken.verify(rawToken, keys: keys)
         else {
             throw HTTPError(.unauthorized, message: "ダウンロードトークンが無効です")
         }
         guard let user = try await UserRepository(db: context.db).findByID(token.userID),
-              user.isActive,
-              let page = try await pages.findByID(token.pageID),
-              let app = try await apps.findByID(page.appID),
-              let release = try await releases.findByID(token.releaseID),
-              release.appID == app.id
+            user.isActive,
+            let page = try await pages.findByID(token.pageID),
+            let app = try await apps.findByID(page.appID),
+            let release = try await releases.findByID(token.releaseID),
+            release.appID == app.id
         else {
             throw HTTPError(.forbidden, message: "このダウンロードは利用できません")
         }
@@ -514,7 +523,7 @@ struct DistributionService: Sendable {
             }
         }
         guard app.platform == "ios", release.status == "active",
-              let artifact = try await releases.artifacts(releaseID: release.id)
+            let artifact = try await releases.artifacts(releaseID: release.id)
                 .first(where: { $0.kind == "ios-ipa" })
         else {
             throw HTTPError(.forbidden, message: "このダウンロードは利用できません")
@@ -559,10 +568,10 @@ struct DistributionService: Sendable {
     ) async throws -> Response {
         let (token, page, _, release, artifact) = try await authorizedDownload(token: rawToken)
         guard fileExists(buildsDir: context.config.buildsDir, storagePath: artifact.storagePath),
-              let response = accelResponse(
+            let response = accelResponse(
                 buildsDir: context.config.buildsDir, storagePath: artifact.storagePath,
                 contentType: artifact.contentType, fileName: artifact.fileName
-              )
+            )
         else {
             return jsonError(.notFound, "not_found", "ファイルが見つかりません")
         }
@@ -579,11 +588,12 @@ struct DistributionService: Sendable {
     func tokenIcon(rawToken: String) async throws -> Response {
         let (_, _, _, release, _) = try await authorizedDownload(token: rawToken)
         if let iconPath = release.iconPath,
-           fileExists(buildsDir: context.config.buildsDir, storagePath: iconPath),
-           let response = accelResponse(
-            buildsDir: context.config.buildsDir, storagePath: iconPath,
-            contentType: "image/png", fileName: "icon.png"
-           ) {
+            fileExists(buildsDir: context.config.buildsDir, storagePath: iconPath),
+            let response = accelResponse(
+                buildsDir: context.config.buildsDir, storagePath: iconPath,
+                contentType: "image/png", fileName: "icon.png"
+            )
+        {
             return response
         }
         // No extracted icon: the fallback image, never a 404 and never

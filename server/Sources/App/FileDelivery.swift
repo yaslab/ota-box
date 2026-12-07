@@ -49,7 +49,8 @@ func fileExists(buildsDir: String, storagePath: String) -> Bool {
 func contentDisposition(fileName: String) -> String {
     let fallback = fileName.unicodeScalars.map { scalar -> Character in
         if scalar.isASCII, scalar.value >= 0x20, scalar.value != 0x7F,
-           scalar != "\"", scalar != "\\" {
+            scalar != "\"", scalar != "\\"
+        {
             return Character(scalar)
         }
         return "_"
@@ -72,16 +73,19 @@ func accelResponse(
         return nil
     }
     var headers: HTTPFields = [.contentType: contentType]
-    headers.append(HTTPField(
-        name: .cacheControl, value: "private, no-store"
-    ))
-    headers.append(HTTPField(
-        name: RouteHeaders.xAccelRedirect, value: redirect
-    ))
-    headers.append(HTTPField(
-        name: .contentDisposition,
-        value: contentDisposition(fileName: fileName)
-    ))
+    headers.append(
+        HTTPField(
+            name: .cacheControl, value: "private, no-store"
+        ))
+    headers.append(
+        HTTPField(
+            name: RouteHeaders.xAccelRedirect, value: redirect
+        ))
+    headers.append(
+        HTTPField(
+            name: .contentDisposition,
+            value: contentDisposition(fileName: fileName)
+        ))
     return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer()))
 }
 
@@ -90,13 +94,15 @@ func fallbackIconResponse(cacheControl: String) -> Response {
         return jsonError(.internalServerError, "internal_error", "代替画像を読み込めません")
     }
     var headers: HTTPFields = [.contentType: "image/png"]
-    headers.append(HTTPField(
-        name: .cacheControl, value: cacheControl
-    ))
-    headers.append(HTTPField(
-        name: .contentDisposition,
-        value: contentDisposition(fileName: "icon.png")
-    ))
+    headers.append(
+        HTTPField(
+            name: .cacheControl, value: cacheControl
+        ))
+    headers.append(
+        HTTPField(
+            name: .contentDisposition,
+            value: contentDisposition(fileName: "icon.png")
+        ))
     return Response(
         status: .ok, headers: headers,
         body: .init(byteBuffer: ByteBuffer(bytes: data))
@@ -105,9 +111,10 @@ func fallbackIconResponse(cacheControl: String) -> Response {
 
 func manifestHeaders() -> HTTPFields {
     var headers: HTTPFields = [.contentType: "text/xml; charset=utf-8"]
-    headers.append(HTTPField(
-        name: .cacheControl, value: "private, no-store"
-    ))
+    headers.append(
+        HTTPField(
+            name: .cacheControl, value: "private, no-store"
+        ))
     return headers
 }
 
