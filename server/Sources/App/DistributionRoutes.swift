@@ -792,11 +792,19 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
                 ipAddress: clientIP(request, context: ctx), kind: "manifest"
             )
         }
-        return Response(
+        let response = Response(
             status: .ok,
             headers: manifestHeaders(),
             body: .init(byteBuffer: ByteBuffer(string: plist))
         )
+        // A HEAD response must not carry a body: SwiftNIO does not send
+        // one, but writing it fails, which can break the keep-alive
+        // connection to Caddy. createHeadResponse() keeps the headers
+        // (including the Content-Length of the GET response) and drops
+        // the body. The IPA and session-download handlers already
+        // return an empty body (accelResponse); error responses to
+        // HEAD requests are stripped in JSONErrorMiddleware.
+        return request.method == .head ? response.createHeadResponse() : response
     }
     router.get("i/:downloadToken/manifest.plist", use: manifest)
     router.head("i/:downloadToken/manifest.plist", use: manifest)

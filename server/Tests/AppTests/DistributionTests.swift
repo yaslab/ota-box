@@ -1067,7 +1067,7 @@ final class DistributionTests: XCTestCase {
         XCTAssertNil(DownloadToken.verify(newToken, keys: oldKeys))
     }
 
-    func testHeadRequestsAreNotRecordedAsInstallEvents() async throws {
+    func testHeadRequestsHaveEmptyBodyAndAreNotRecordedAsInstallEvents() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -1106,14 +1106,35 @@ final class DistributionTests: XCTestCase {
                 (artifacts?.first?["manifest_url"] as! String)
                     .dropFirst("https://ota.example.com".count)
             )
+            // HEAD responses carry no body (writing one fails in
+            // SwiftNIO), but keep the GET response's Content-Length.
             let manifestHead = try await testCall(client, .head, manifestPath)
             XCTAssertEqual(manifestHead.status, .ok)
+            XCTAssertTrue(manifestHead.data.isEmpty)
+            XCTAssertGreaterThan(
+                Int(manifestHead.header("Content-Length") ?? "") ?? 0, 0
+            )
+            let ipaHead = try await testCall(
+                client, .head,
+                manifestPath.replacingOccurrences(
+                    of: "manifest.plist", with: "app.ipa"
+                )
+            )
+            XCTAssertEqual(ipaHead.status, .ok)
+            XCTAssertTrue(ipaHead.data.isEmpty)
+            // Error responses to HEAD requests are bodyless too.
+            let manifestErrorHead = try await testCall(
+                client, .head, "/i/invalid-token/manifest.plist"
+            )
+            XCTAssertEqual(manifestErrorHead.status, .unauthorized)
+            XCTAssertTrue(manifestErrorHead.data.isEmpty)
             let downloadHead = try await testCall(
                 client, .head,
                 "/d/\(androidPage.json["page_token"] as! String)/releases/\(androidRelease.release.id)/artifacts/\(androidRelease.artifact.id)",
                 cookie: testerAuth.cookie
             )
             XCTAssertEqual(downloadHead.status, .ok)
+            XCTAssertTrue(downloadHead.data.isEmpty)
         }
 
         let manifestEvents = try await installEventCount(env: env, kind: "manifest")

@@ -11,17 +11,24 @@ struct ErrorBody: ResponseCodable {
     let error: Detail
 }
 
-/// Converts thrown errors into the JSON error format.
+/// Converts thrown errors into the JSON error format. Also drops the
+/// body of HEAD responses: a HEAD response must not carry one (writing
+/// it fails in SwiftNIO and can break the keep-alive connection to
+/// Caddy), and error responses returned or thrown by the HEAD routes
+/// (manifest, IPA, session-authorized download) would otherwise carry
+/// the JSON error body. createHeadResponse() keeps the headers,
+/// including Content-Length.
 struct JSONErrorMiddleware<Context: RequestContext>: RouterMiddleware {
     func handle(_ request: Request, context: Context, next: (Request, Context) async throws -> Response) async throws -> Response {
+        let response: Response
         do {
-            return try await next(request, context)
+            response = try await next(request, context)
         } catch let error as HTTPError {
             // Carry the error's headers (e.g. Retry-After on rate limiting)
             // over to the JSON response instead of dropping them.
             var headers = error.headers
             headers[.contentType] = "application/json"
-            return Self.response(
+            response = Self.response(
                 status: error.status,
                 headers: headers,
                 code: Self.code(for: error.status),
@@ -29,8 +36,9 @@ struct JSONErrorMiddleware<Context: RequestContext>: RouterMiddleware {
             )
         } catch {
             context.logger.error("Unhandled error: \(error)")
-            return Self.response(status: .internalServerError, code: "internal_error", message: "Internal server error")
+            response = Self.response(status: .internalServerError, code: "internal_error", message: "Internal server error")
         }
+        return request.method == .head ? response.createHeadResponse() : response
     }
 
     private static func response(
