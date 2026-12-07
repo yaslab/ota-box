@@ -885,6 +885,11 @@ func registerDistributionRoutes(router: Router<AppRequestContext>, context: AppC
     ) async throws -> Response {
         guard let release = try await releases.findByID(releaseID),
               release.appID == app.id,
+              // allows() leaves the active check of a pinned release
+              // to the caller; an icon is only handed out for an
+              // active release, so a disabled pinned release gets
+              // the fallback image (docs/design/api/api.md).
+              release.status == "active",
               page.allows(release: release)
         else {
             return fallbackIconResponse(cacheControl: "private, no-store")
