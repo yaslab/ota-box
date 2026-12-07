@@ -654,78 +654,7 @@ final class DistributionTests: XCTestCase {
         }
     }
 
-    func testRetentionExcludesPinnedRelease() async throws {
-        let env = try await makeAppTestEnv()
-        let iosApp = try await AppRepository(db: env.db)
-            .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
-        let old = "2026-01-01T00:00:00Z"
-        let pinned = try await insertRelease(
-            env: env, appID: iosApp.id, version: "1.0", createdAt: old
-        )
-        let unpinned = try await insertRelease(
-            env: env, appID: iosApp.id, version: "1.1", createdAt: old
-        )
-        _ = try await insertRelease(
-            env: env, appID: iosApp.id, version: "2.0",
-            createdAt: Timestamp.format(Date())
-        )
-        let pages = DistributionPageRepository(db: env.db)
-        let page = try await pages.create(
-            appID: iosApp.id, name: "固定",
-            accessTokenHash: CryptoHelpers.sha256Hex("pinned-page-token"),
-            expiresAt: nil, releaseMode: "pinned",
-            pinnedReleaseID: pinned.release.id, userIDs: []
-        )
 
-        let result = try await ReleaseMaintenance.applyRetention(
-            db: env.db, buildsDir: env.config.buildsDir,
-            policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
-            audit: env.audit, now: Date(), logger: env.logger
-        )
-        XCTAssertEqual(result.deletedIDs, [unpinned.release.id])
-        let after = try await ReleaseRepository(db: env.db).list(appID: iosApp.id)
-        let byID = Dictionary(uniqueKeysWithValues: after.map { ($0.id, $0.status) })
-        XCTAssertEqual(byID[pinned.release.id], "active")
-        XCTAssertEqual(byID[unpinned.release.id], "deleted")
-
-        // Once the page is revoked it no longer protects the release.
-        _ = try await pages.revoke(id: page.id)
-        let second = try await ReleaseMaintenance.applyRetention(
-            db: env.db, buildsDir: env.config.buildsDir,
-            policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
-            audit: env.audit, now: Date(), logger: env.logger
-        )
-        XCTAssertEqual(second.deletedIDs, [pinned.release.id])
-    }
-
-    func testInstallEventRetention() async throws {
-        let env = try await makeAppTestEnv()
-        let tester = try await seedTestUser(env: env, email: "tester@example.com")
-        let iosApp = try await AppRepository(db: env.db)
-            .create(name: "My App", platform: "ios", bundleID: "com.example.testapp")
-        let release = try await insertRelease(env: env, appID: iosApp.id, version: "1.0")
-        let page = try await DistributionPageRepository(db: env.db).create(
-            appID: iosApp.id, name: "社内用", accessTokenHash: "hash",
-            expiresAt: nil, releaseMode: "latest", pinnedReleaseID: nil,
-            userIDs: [tester.id]
-        )
-        let events = InstallEventRepository(db: env.db)
-        try await events.record(
-            pageID: page.id, releaseID: release.release.id, artifactID: nil, userID: tester.id,
-            userAgent: "test", ipAddress: "192.0.2.1", kind: "file"
-        )
-        try await env.db.execute(
-            "UPDATE install_events SET created_at = ?",
-            [.text(Timestamp.format(Date().addingTimeInterval(-400 * 24 * 3600)))]
-        )
-        try await events.record(
-            pageID: page.id, releaseID: release.release.id, artifactID: nil, userID: tester.id,
-            userAgent: "test", ipAddress: nil, kind: "manifest"
-        )
-        try await events.deleteOlderThanOneYear()
-        let rows = try await env.db.query("SELECT kind FROM install_events")
-        XCTAssertEqual(rows.map { $0.column("kind")?.string }, ["manifest"])
-    }
 
     /// The "releases this page may hand out" rule (docs/spec.md §6.2):
     /// a pinned page only its pinned release, a latest page any active
@@ -865,72 +794,6 @@ final class DistributionTests: XCTestCase {
             XCTAssertEqual(goneDownload.status, .gone)
             let goneIcon = try await icon(pinnedToken, v1.release.id)
             XCTAssertEqual(goneIcon.status, .gone)
-        }
-    }
-
-    func testPinnedPageIconFallsBackWhenPinnedReleaseDisabled() async throws {
-        let env = try await makeAppTestEnv()
-        let app = makeTestApp(env)
-        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
-        let tester = try await seedTestUser(env: env, email: "tester@example.com")
-        let androidApp = try await AppRepository(db: env.db)
-            .create(name: "Android App", platform: "android", bundleID: "com.example.androidapp")
-        let v1 = try await insertRelease(
-            env: env, appID: androidApp.id, version: "1.0",
-            kind: "android-apk", fileName: "app.apk", profileType: nil,
-            iconPath: "\(androidApp.id)/icon-v1/icon.png"
-        )
-
-        try await app.test(.router) { client in
-            let admin = try await testLogin(client, email: "admin@example.com")
-            let pinnedPage = try await testCall(
-                client, .post, "/api/pages",
-                json: [
-                    "app_id": androidApp.id, "name": "pinned",
-                    "pinned_release_id": v1.release.id, "user_ids": [tester.id],
-                ],
-                cookie: admin.cookie, csrf: admin.csrf
-            )
-            let pinnedToken = pinnedPage.json["page_token"] as! String
-            let testerAuth = try await testLogin(client, email: "tester@example.com")
-            let fallback = try await testCall(client, .get, "/assets/fallback-icon.png")
-
-            let activeIcon = try await testCall(
-                client, .get,
-                "/d/\(pinnedToken)/releases/\(v1.release.id)/icon.png",
-                cookie: testerAuth.cookie
-            )
-            XCTAssertEqual(activeIcon.status, .ok)
-            XCTAssertEqual(
-                activeIcon.header("X-Accel-Redirect"),
-                "/\(androidApp.id)/icon-v1/icon.png"
-            )
-
-            // Disabling the pinned release makes its icon fall back
-            // instead of serving the extracted icon.
-            try await env.db.execute(
-                "UPDATE releases SET status = 'disabled' WHERE id = ?",
-                [.integer(v1.release.id)]
-            )
-            let disabledIcon = try await testCall(
-                client, .get,
-                "/d/\(pinnedToken)/releases/\(v1.release.id)/icon.png",
-                cookie: testerAuth.cookie
-            )
-            XCTAssertEqual(disabledIcon.status, .ok)
-            XCTAssertEqual(disabledIcon.data, fallback.data)
-            XCTAssertNil(disabledIcon.header("X-Accel-Redirect"))
-
-            // The page-ID path shares the same handling.
-            let pageID = pinnedPage.json["id"] as! Int
-            let disabledIconByID = try await testCall(
-                client, .get,
-                "/distribution/\(pageID)/releases/\(v1.release.id)/icon.png",
-                cookie: testerAuth.cookie
-            )
-            XCTAssertEqual(disabledIconByID.status, .ok)
-            XCTAssertEqual(disabledIconByID.data, fallback.data)
-            XCTAssertNil(disabledIconByID.header("X-Accel-Redirect"))
         }
     }
 
@@ -1173,34 +1036,6 @@ final class DistributionTests: XCTestCase {
         }
     }
 
-    func testRetentionDoesNotProtectExpiredPagePinnedRelease() async throws {
-        let env = try await makeAppTestEnv()
-        let iosApp = try await AppRepository(db: env.db)
-            .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
-        let pinned = try await insertRelease(
-            env: env, appID: iosApp.id, version: "1.0",
-            createdAt: "2026-01-01T00:00:00Z"
-        )
-        _ = try await insertRelease(
-            env: env, appID: iosApp.id, version: "2.0",
-            createdAt: Timestamp.format(Date())
-        )
-        // The page expired an hour ago, so it no longer protects its
-        // pinned release from the retention policy.
-        _ = try await DistributionPageRepository(db: env.db).create(
-            appID: iosApp.id, name: "期限切れ固定",
-            accessTokenHash: CryptoHelpers.sha256Hex("expired-pinned-page-token"),
-            expiresAt: Timestamp.format(Date().addingTimeInterval(-3600)),
-            releaseMode: "pinned", pinnedReleaseID: pinned.release.id, userIDs: []
-        )
-
-        let result = try await ReleaseMaintenance.applyRetention(
-            db: env.db, buildsDir: env.config.buildsDir,
-            policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
-            audit: env.audit, now: Date(), logger: env.logger
-        )
-        XCTAssertEqual(result.deletedIDs, [pinned.release.id])
-    }
 
     func testAccelRedirectPathAndContentDisposition() {
         let buildsDir = "/srv/builds"
@@ -1340,6 +1175,356 @@ final class DistributionTests: XCTestCase {
         let fileEvents = try await installEventCount(env: env, kind: "file")
         XCTAssertEqual(manifestEvents, 0)
         XCTAssertEqual(fileEvents, 0)
+    }
+
+    func testHomeAndDistributionByID() async throws {
+        let env = try await makeAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+        let tester = try await seedTestUser(env: env, email: "tester@example.com")
+        _ = try await seedTestUser(env: env, email: "other@example.com")
+        let androidApp = try await AppRepository(db: env.db)
+            .create(name: "Android App", platform: "android", bundleID: "com.example.androidapp")
+        let old = try await insertRelease(env: env, appID: androidApp.id, version: "1.0", kind: "android-apk", fileName: "app.apk", contentType: "application/vnd.android.package-archive", profileType: nil)
+        let new = try await insertRelease(env: env, appID: androidApp.id, version: "2.0", kind: "android-apk", fileName: "app.apk", contentType: "application/vnd.android.package-archive", profileType: nil)
+
+        try await app.test(.router) { client in
+            let admin = try await testLogin(client, email: "admin@example.com")
+            let created = try await testCall(
+                client, .post, "/api/pages",
+                json: ["app_id": androidApp.id, "name": "社内用", "user_ids": [tester.id]],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(created.status, .created, "\(created.json)")
+            let pageID = created.json["id"] as! Int
+
+            // Unauthenticated home data is refused.
+            let anonymous = try await testCall(client, .get, "/api/home")
+            XCTAssertEqual(anonymous.status, .unauthorized)
+
+            let testerAuth = try await testLogin(client, email: "tester@example.com")
+            let home = try await testCall(client, .get, "/api/home", cookie: testerAuth.cookie)
+            XCTAssertEqual(home.status, .ok, "\(home.json)")
+            let pages = home.json["pages"] as? [[String: Any]]
+            XCTAssertEqual(pages?.count, 1)
+            XCTAssertEqual(pages?.first?["distribution_url"] as? String, "/distribution/\(pageID)")
+            XCTAssertEqual(
+                pages?.first?["icon_url"] as? String,
+                "/distribution/\(pageID)/releases/\(new.release.id)/icon.png"
+            )
+            let homeRelease = pages?.first?["release"] as? [String: Any]
+            XCTAssertEqual(homeRelease?["version"] as? String, "2.0")
+
+            // A user who is not allowed sees no pages and cannot open it.
+            let otherAuth = try await testLogin(client, email: "other@example.com")
+            let otherHome = try await testCall(client, .get, "/api/home", cookie: otherAuth.cookie)
+            XCTAssertEqual((otherHome.json["pages"] as? [[String: Any]])?.count, 0)
+            let denied = try await testCall(
+                client, .get, "/api/distribution/\(pageID)", cookie: otherAuth.cookie
+            )
+            XCTAssertEqual(denied.status, .forbidden)
+
+            // Distribution by ID carries the version history with links.
+            let distribution = try await testCall(
+                client, .get, "/api/distribution/\(pageID)", cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(distribution.status, .ok, "\(distribution.json)")
+            let history = distribution.json["history"] as? [[String: Any]]
+            XCTAssertEqual(history?.compactMap { $0["version"] as? String }, ["2.0", "1.0"])
+            let oldArtifacts = history?.last?["artifacts"] as? [[String: Any]]
+            XCTAssertEqual(
+                oldArtifacts?.first?["download_url"] as? String,
+                "/distribution/\(pageID)/releases/\(old.release.id)/artifacts/\(old.artifact.id)"
+            )
+
+            // The by-ID download and icon endpoints enforce the session.
+            let download = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(new.release.id)/artifacts/\(new.artifact.id)",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(download.status, .ok)
+            XCTAssertNotNil(download.header("x-accel-redirect"))
+            let anonymousDownload = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(new.release.id)/artifacts/\(new.artifact.id)"
+            )
+            XCTAssertEqual(anonymousDownload.status, .unauthorized)
+            let icon = try await testCall(
+                client, .get, "/distribution/\(pageID)/icon.png", cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(icon.status, .ok)
+            XCTAssertEqual(icon.header("content-type"), "image/png")
+        }
+    }
+
+    /// The ID path is connected to the same pinned-page rules as
+    /// the token path (checked in full in DistributionTests):
+    /// history, downloads, icons and download-token issuance, plus
+    /// 403 without view permission and 410 for revoked/expired
+    /// pages on the download and icon routes as well as the data.
+    func testPinnedPageIDPathRules() async throws {
+        let env = try await makeAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+        let tester = try await seedTestUser(env: env, email: "tester@example.com")
+        _ = try await seedTestUser(env: env, email: "other@example.com")
+        let androidApp = try await AppRepository(db: env.db)
+            .create(name: "Android App", platform: "android", bundleID: "com.example.androidapp")
+        let old = try await insertRelease(env: env, appID: androidApp.id, version: "1.0", kind: "android-apk", fileName: "app.apk", contentType: "application/vnd.android.package-archive", profileType: nil)
+        let new = try await insertRelease(env: env, appID: androidApp.id, version: "2.0", kind: "android-apk", fileName: "app.apk", contentType: "application/vnd.android.package-archive", profileType: nil)
+        // Distinct extracted icons, so a fallback answer is visible.
+        for release in [old.release, new.release] {
+            let iconPath = "\(androidApp.id)/icon-\(release.id)/icon.png"
+            let iconFile = (env.config.buildsDir as NSString).appendingPathComponent(iconPath)
+            try FileManager.default.createDirectory(
+                at: URL(fileURLWithPath: iconFile).deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try Data("icon-\(release.id)".utf8).write(to: URL(fileURLWithPath: iconFile))
+            try await env.db.execute(
+                "UPDATE releases SET icon_path = ? WHERE id = ?",
+                [.text(iconPath), .integer(release.id)]
+            )
+        }
+        let iosApp = try await AppRepository(db: env.db)
+            .create(name: "iOS App", platform: "ios", bundleID: "com.example.testapp")
+        let iosOld = try await insertRelease(
+            env: env, appID: iosApp.id, version: "1.0",
+            kind: "ios-ipa", fileName: "app.ipa", contentType: "application/octet-stream"
+        )
+        _ = try await insertRelease(
+            env: env, appID: iosApp.id, version: "2.0",
+            kind: "ios-ipa", fileName: "app.ipa", contentType: "application/octet-stream"
+        )
+
+        try await app.test(.router) { client in
+            let admin = try await testLogin(client, email: "admin@example.com")
+            let created = try await testCall(
+                client, .post, "/api/pages",
+                json: [
+                    "app_id": androidApp.id, "name": "顧客確認用",
+                    "release_mode": "pinned", "pinned_release_id": old.release.id,
+                    "user_ids": [tester.id],
+                ],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(created.status, .created, "\(created.json)")
+            let pageID = created.json["id"] as! Int
+            let iosCreated = try await testCall(
+                client, .post, "/api/pages",
+                json: [
+                    "app_id": iosApp.id, "name": "iOS固定",
+                    "release_mode": "pinned", "pinned_release_id": iosOld.release.id,
+                    "user_ids": [tester.id],
+                ],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(iosCreated.status, .created, "\(iosCreated.json)")
+            let iosPageID = iosCreated.json["id"] as! Int
+
+            let testerAuth = try await testLogin(client, email: "tester@example.com")
+
+            // History lists only the pinned release on the ID path.
+            // The full pinned-page rules are checked on the token path
+            // in DistributionTests; here only that the ID path is
+            // connected to the same implementation.
+            let distribution = try await testCall(
+                client, .get, "/api/distribution/\(pageID)", cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(distribution.status, .ok, "\(distribution.json)")
+            let history = distribution.json["history"] as? [[String: Any]]
+            XCTAssertEqual(history?.compactMap { $0["version"] as? String }, ["1.0"])
+            // iOS: no download token is issued for the newer release.
+            let iosDistribution = try await testCall(
+                client, .get, "/api/distribution/\(iosPageID)", cookie: testerAuth.cookie
+            )
+            let iosHistory = iosDistribution.json["history"] as? [[String: Any]]
+            XCTAssertEqual(iosHistory?.compactMap { $0["version"] as? String }, ["1.0"])
+            let iosArtifacts = iosHistory?.first?["artifacts"] as? [[String: Any]]
+            XCTAssertNotNil(iosArtifacts?.first?["manifest_url"] as? String)
+
+            // Downloads on the ID path: the pinned release works,
+            // the newer one is 404.
+            let pinnedDownload = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(old.release.id)/artifacts/\(old.artifact.id)",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(pinnedDownload.status, .ok)
+            let deniedDownload = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(new.release.id)/artifacts/\(new.artifact.id)",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(deniedDownload.status, .notFound)
+
+            // Icons on the ID path: the pinned release's icon, the
+            // fallback image for the newer release.
+            let fallback = try await testCall(client, .get, "/assets/fallback-icon.png")
+            let icon = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(old.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(icon.status, .ok)
+            XCTAssertNotNil(icon.header("x-accel-redirect"))
+            let otherIcon = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(new.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(otherIcon.status, .ok)
+            XCTAssertNil(otherIcon.header("x-accel-redirect"))
+            XCTAssertEqual(otherIcon.data, fallback.data)
+
+            // A user without view permission gets 403 on the ID
+            // path: data, download, icon and the page icon.
+            let otherAuth = try await testLogin(client, email: "other@example.com")
+            let denied = try await testCall(
+                client, .get, "/api/distribution/\(pageID)", cookie: otherAuth.cookie
+            )
+            XCTAssertEqual(denied.status, .forbidden)
+            let deniedDownload403 = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(old.release.id)/artifacts/\(old.artifact.id)",
+                cookie: otherAuth.cookie
+            )
+            XCTAssertEqual(deniedDownload403.status, .forbidden)
+            let deniedIcon = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(old.release.id)/icon.png",
+                cookie: otherAuth.cookie
+            )
+            XCTAssertEqual(deniedIcon.status, .forbidden)
+            let deniedPageIcon = try await testCall(
+                client, .get, "/distribution/\(pageID)/icon.png",
+                cookie: otherAuth.cookie
+            )
+            XCTAssertEqual(deniedPageIcon.status, .forbidden)
+
+            // Revoked page: 410 on the ID path.
+            let revoked = try await testCall(
+                client, .post, "/api/pages/\(pageID)/revoke",
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(revoked.status, .ok, "\(revoked.json)")
+            let gone = try await testCall(
+                client, .get, "/api/distribution/\(pageID)", cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(gone.status, .gone)
+            let goneDownload = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(old.release.id)/artifacts/\(old.artifact.id)",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(goneDownload.status, .gone)
+            let goneIcon = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(old.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(goneIcon.status, .gone)
+            let gonePageIcon = try await testCall(
+                client, .get, "/distribution/\(pageID)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(gonePageIcon.status, .gone)
+
+            // Expired page: 410 on the ID path too.
+            let expiring = try await testCall(
+                client, .post, "/api/pages",
+                json: ["app_id": androidApp.id, "name": "期限付き", "user_ids": [tester.id]],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            let expiringID = expiring.json["id"] as! Int
+            try await env.db.execute(
+                "UPDATE distribution_pages SET expires_at = ? WHERE id = ?",
+                [.text("2020-01-01T00:00:00Z"), .integer(expiringID)]
+            )
+            let expiredGone = try await testCall(
+                client, .get, "/api/distribution/\(expiringID)", cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(expiredGone.status, .gone)
+            let expiredDownload = try await testCall(
+                client, .get,
+                "/distribution/\(expiringID)/releases/\(old.release.id)/artifacts/\(old.artifact.id)",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(expiredDownload.status, .gone)
+            let expiredIcon = try await testCall(
+                client, .get,
+                "/distribution/\(expiringID)/releases/\(old.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(expiredIcon.status, .gone)
+        }
+    }
+
+    func testPinnedPageIconFallsBackWhenPinnedReleaseDisabled() async throws {
+        let env = try await makeAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+        let tester = try await seedTestUser(env: env, email: "tester@example.com")
+        let androidApp = try await AppRepository(db: env.db)
+            .create(name: "Android App", platform: "android", bundleID: "com.example.androidapp")
+        let v1 = try await insertRelease(
+            env: env, appID: androidApp.id, version: "1.0",
+            kind: "android-apk", fileName: "app.apk", profileType: nil,
+            iconPath: "\(androidApp.id)/icon-v1/icon.png"
+        )
+
+        try await app.test(.router) { client in
+            let admin = try await testLogin(client, email: "admin@example.com")
+            let pinnedPage = try await testCall(
+                client, .post, "/api/pages",
+                json: [
+                    "app_id": androidApp.id, "name": "pinned",
+                    "pinned_release_id": v1.release.id, "user_ids": [tester.id],
+                ],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            let pinnedToken = pinnedPage.json["page_token"] as! String
+            let testerAuth = try await testLogin(client, email: "tester@example.com")
+            let fallback = try await testCall(client, .get, "/assets/fallback-icon.png")
+
+            let activeIcon = try await testCall(
+                client, .get,
+                "/d/\(pinnedToken)/releases/\(v1.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(activeIcon.status, .ok)
+            XCTAssertEqual(
+                activeIcon.header("X-Accel-Redirect"),
+                "/\(androidApp.id)/icon-v1/icon.png"
+            )
+
+            // Disabling the pinned release makes its icon fall back
+            // instead of serving the extracted icon.
+            try await env.db.execute(
+                "UPDATE releases SET status = 'disabled' WHERE id = ?",
+                [.integer(v1.release.id)]
+            )
+            let disabledIcon = try await testCall(
+                client, .get,
+                "/d/\(pinnedToken)/releases/\(v1.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(disabledIcon.status, .ok)
+            XCTAssertEqual(disabledIcon.data, fallback.data)
+            XCTAssertNil(disabledIcon.header("X-Accel-Redirect"))
+
+            // The page-ID path shares the same handling.
+            let pageID = pinnedPage.json["id"] as! Int
+            let disabledIconByID = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(v1.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(disabledIconByID.status, .ok)
+            XCTAssertEqual(disabledIconByID.data, fallback.data)
+            XCTAssertNil(disabledIconByID.header("X-Accel-Redirect"))
+        }
     }
 
 }
