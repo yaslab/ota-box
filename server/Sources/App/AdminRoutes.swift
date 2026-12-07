@@ -197,7 +197,7 @@ func registerAdminRoutes(router: Router<AppRequestContext>, context: AppContext)
             value: "attachment; filename=\"devices.txt\""
         ))
         headers.append(HTTPField(
-            name: HTTPField.Name("Cache-Control")!, value: "private, no-store"
+            name: .cacheControl, value: "private, no-store"
         ))
         return Response(
             status: .ok, headers: headers,

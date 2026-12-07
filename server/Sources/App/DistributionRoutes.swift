@@ -353,13 +353,13 @@ private func accelResponse(
     }
     var headers: HTTPFields = [.contentType: contentType]
     headers.append(HTTPField(
-        name: HTTPField.Name("Cache-Control")!, value: "private, no-store"
+        name: .cacheControl, value: "private, no-store"
     ))
     headers.append(HTTPField(
-        name: HTTPField.Name("X-Accel-Redirect")!, value: redirect
+        name: RouteHeaders.xAccelRedirect, value: redirect
     ))
     headers.append(HTTPField(
-        name: HTTPField.Name("Content-Disposition")!,
+        name: .contentDisposition,
         value: contentDisposition(fileName: fileName)
     ))
     return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer()))
@@ -371,10 +371,10 @@ private func fallbackIconResponse(cacheControl: String) -> Response {
     }
     var headers: HTTPFields = [.contentType: "image/png"]
     headers.append(HTTPField(
-        name: HTTPField.Name("Cache-Control")!, value: cacheControl
+        name: .cacheControl, value: cacheControl
     ))
     headers.append(HTTPField(
-        name: HTTPField.Name("Content-Disposition")!,
+        name: .contentDisposition,
         value: contentDisposition(fileName: "icon.png")
     ))
     return Response(
@@ -386,7 +386,7 @@ private func fallbackIconResponse(cacheControl: String) -> Response {
 private func manifestHeaders() -> HTTPFields {
     var headers: HTTPFields = [.contentType: "text/xml; charset=utf-8"]
     headers.append(HTTPField(
-        name: HTTPField.Name("Cache-Control")!, value: "private, no-store"
+        name: .cacheControl, value: "private, no-store"
     ))
     return headers
 }

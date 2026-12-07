@@ -23,11 +23,11 @@ private func webUIResponse() -> Response {
         return jsonError(.internalServerError, "internal_error", "画面を読み込めません")
     }
     var headers: HTTPFields = [.contentType: "text/html; charset=utf-8"]
-    headers.append(HTTPField(name: HTTPField.Name("Cache-Control")!, value: "no-store"))
-    headers.append(HTTPField(name: HTTPField.Name("Referrer-Policy")!, value: "no-referrer"))
-    headers.append(HTTPField(name: HTTPField.Name("X-Content-Type-Options")!, value: "nosniff"))
+    headers.append(HTTPField(name: .cacheControl, value: "no-store"))
+    headers.append(HTTPField(name: RouteHeaders.referrerPolicy, value: "no-referrer"))
+    headers.append(HTTPField(name: .xContentTypeOptions, value: "nosniff"))
     headers.append(HTTPField(
-        name: HTTPField.Name("Content-Security-Policy")!,
+        name: .contentSecurityPolicy,
         value: "default-src 'self'; script-src 'self'; style-src 'self'; "
             + "img-src 'self' data:; connect-src 'self'; "
             + "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -45,8 +45,8 @@ private func webUIAssetResponse(resource: String, contentType: String) -> Respon
         return jsonError(.internalServerError, "internal_error", "画面を読み込めません")
     }
     var headers: HTTPFields = [.contentType: contentType]
-    headers.append(HTTPField(name: HTTPField.Name("Cache-Control")!, value: "no-store"))
-    headers.append(HTTPField(name: HTTPField.Name("X-Content-Type-Options")!, value: "nosniff"))
+    headers.append(HTTPField(name: .cacheControl, value: "no-store"))
+    headers.append(HTTPField(name: .xContentTypeOptions, value: "nosniff"))
     return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: data)))
 }
 
