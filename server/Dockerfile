@@ -1,7 +1,7 @@
 # Build stage: pinned by digest for a reproducible compiler. This stage is
 # not shipped, so it does not need security patches; updates arrive as
 # Dependabot PRs that bump the digest.
-FROM swift:6.4-trixie@sha256:c19ad401b9d3c02fa92251dde56db48af06be2fcb91336eb3a5547f18d8130f1 AS build
+FROM docker.io/library/swift:6.4-trixie@sha256:c19ad401b9d3c02fa92251dde56db48af06be2fcb91336eb3a5547f18d8130f1 AS build
 WORKDIR /build
 COPY . .
 # The standard library is linked statically so the runtime image needs no
@@ -20,7 +20,7 @@ RUN swift build -c release --static-swift-stdlib \
 # the runtime image below), unlike the Android SDK zip, whose license
 # agreement does not allow redistribution. The jar is pinned by version
 # and SHA-256.
-FROM debian:trixie-slim AS aapt2
+FROM docker.io/library/debian:trixie-slim AS aapt2
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl unzip ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -40,7 +40,7 @@ RUN curl -fsSL -o /tmp/aapt2.jar \
 # host must be owned by this uid (the Ansible app role takes care of it).
 # libstdc++6 is listed explicitly: the binary dynamically links libstdc++
 # and libgcc_s, and they should not depend on the base image's defaults.
-FROM debian:trixie-slim
+FROM docker.io/library/debian:trixie-slim
 RUN apt-get update \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates tzdata libstdc++6 \
