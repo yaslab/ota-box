@@ -376,7 +376,7 @@ final class ReleaseTests: XCTestCase {
         let r3 = try await insertRelease(env: env, appID: app.id, version: "1.2", createdAt: old)
         let r4 = try await insertRelease(env: env, appID: app.id, version: "1.3", createdAt: recent)
 
-        let policy = RetentionPolicy(keepLatest: 2, maxAgeDays: 90, extraExcludedReleaseIDs: [])
+        let policy = RetentionPolicy(keepLatest: 2, maxAgeDays: 90)
         let result = try await ReleaseMaintenance.applyRetention(
             db: env.db, buildsDir: buildsDir, policy: policy,
             audit: env.audit, now: Date(), logger: env.logger
@@ -440,7 +440,7 @@ final class ReleaseTests: XCTestCase {
 
         let result = try await ReleaseMaintenance.applyRetention(
             db: env.db, buildsDir: buildsDir,
-            policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90, extraExcludedReleaseIDs: []),
+            policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
             audit: env.audit, now: Date(), logger: env.logger
         )
 
@@ -453,23 +453,6 @@ final class ReleaseTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: absoluteReleaseDir))
     }
 
-    func testRetentionExtraExclusionHook() async throws {
-        // Step 5 will pass pinned distribution-page releases through
-        // extraExcludedReleaseIDs; the hook must already work.
-        let env = try await makeAppTestEnv()
-        let app = try await AppRepository(db: env.db)
-            .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
-        let buildsDir = env.config.buildsDir
-        let old = "2026-01-01T00:00:00Z"
-        let r1 = try await insertRelease(env: env, appID: app.id, version: "1.0", createdAt: old)
-        _ = try await insertRelease(env: env, appID: app.id, version: "1.1", createdAt: Timestamp.format(Date()))
-        let policy = RetentionPolicy(keepLatest: 0, maxAgeDays: 90, extraExcludedReleaseIDs: [r1.release.id])
-        let result = try await ReleaseMaintenance.applyRetention(
-            db: env.db, buildsDir: buildsDir, policy: policy,
-            audit: env.audit, now: Date(), logger: env.logger
-        )
-        XCTAssertTrue(result.deletedIDs.isEmpty)
-    }
 
     func testProfileExpiryNotification() async throws {
         let env = try await makeAppTestEnv()

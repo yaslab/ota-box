@@ -615,7 +615,7 @@ final class DistributionTests: XCTestCase {
 
         let result = try await ReleaseMaintenance.applyRetention(
             db: env.db, buildsDir: env.config.buildsDir,
-            policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90, extraExcludedReleaseIDs: []),
+            policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
             audit: env.audit, now: Date(), logger: env.logger
         )
         XCTAssertEqual(result.deletedIDs, [unpinned.release.id])
@@ -628,7 +628,7 @@ final class DistributionTests: XCTestCase {
         _ = try await pages.revoke(id: page.id)
         let second = try await ReleaseMaintenance.applyRetention(
             db: env.db, buildsDir: env.config.buildsDir,
-            policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90, extraExcludedReleaseIDs: []),
+            policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
             audit: env.audit, now: Date(), logger: env.logger
         )
         XCTAssertEqual(second.deletedIDs, [pinned.release.id])
@@ -997,7 +997,7 @@ final class DistributionTests: XCTestCase {
 
         let result = try await ReleaseMaintenance.applyRetention(
             db: env.db, buildsDir: env.config.buildsDir,
-            policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90, extraExcludedReleaseIDs: []),
+            policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
             audit: env.audit, now: Date(), logger: env.logger
         )
         XCTAssertEqual(result.deletedIDs, [pinned.release.id])
