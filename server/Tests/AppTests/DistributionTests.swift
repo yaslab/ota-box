@@ -18,48 +18,12 @@ final class DistributionTests: XCTestCase {
         status: String = "active",
         createdAt: String? = nil
     ) async throws -> (release: ReleaseRecord, artifact: ArtifactRecord) {
-        let storagePath = "\(appID)/fixture-\(version)-\(UUID().uuidString)/\(fileName)"
-        let filePath = (env.config.buildsDir as NSString).appendingPathComponent(storagePath)
-        try FileManager.default.createDirectory(
-            at: URL(fileURLWithPath: filePath).deletingLastPathComponent(),
-            withIntermediateDirectories: true
+        try await insertTestRelease(
+            env: env, appID: appID, version: version, kind: kind,
+            fileName: fileName, contentType: contentType,
+            profileType: profileType, provisionedDevices: provisionedDevices,
+            iconPath: iconPath, status: status, createdAt: createdAt
         )
-        try Data("fixture-\(version)".utf8).write(to: URL(fileURLWithPath: filePath))
-        if let iconPath {
-            let iconFilePath = (env.config.buildsDir as NSString).appendingPathComponent(iconPath)
-            try FileManager.default.createDirectory(
-                at: URL(fileURLWithPath: iconFilePath).deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try Data("extracted-icon".utf8).write(to: URL(fileURLWithPath: iconFilePath))
-        }
-        let (release, artifacts) = try await ReleaseRepository(db: env.db).create(
-            appID: appID, version: version, buildNumber: "1", releaseNotes: nil,
-            uploadedByUserID: nil, uploadedByTokenID: nil,
-            artifacts: [NewArtifact(
-                kind: kind, abi: nil, fileName: fileName, storagePath: storagePath,
-                size: 7, sha256: "00", contentType: contentType,
-                profileType: profileType, profileExpiresAt: nil,
-                signingCertExpiresAt: nil, provisionedDevices: provisionedDevices
-            )]
-        )
-        if iconPath != nil || status != "active" || createdAt != nil {
-            try await env.db.execute(
-                """
-                UPDATE releases
-                SET icon_path = ?, status = ?, created_at = COALESCE(?, created_at)
-                WHERE id = ?
-                """,
-                [
-                    iconPath.map(SQLiteData.text) ?? .null,
-                    .text(status),
-                    createdAt.map(SQLiteData.text) ?? .null,
-                    .integer(release.id),
-                ]
-            )
-        }
-        let updated = try await ReleaseRepository(db: env.db).findByID(release.id)!
-        return (updated, artifacts[0])
     }
 
     private func auditCount(env: AppTestEnv, action: String) async throws -> Int {
@@ -76,7 +40,7 @@ final class DistributionTests: XCTestCase {
         return Int(rows.first?.column("c")?.integer ?? 0)
     }
 
-    func testPageManagementAndTokenLifecycle() async throws {
+    func testPageCreationRequiresAdminAndValidReferences() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -102,6 +66,40 @@ final class DistributionTests: XCTestCase {
             )
             XCTAssertEqual(invalid.status, .badRequest)
 
+            let created = try await testCall(
+                client, .post, "/api/pages",
+                json: [
+                    "app_id": iosApp.id, "name": "社内用",
+                    "release_mode": "pinned", "pinned_release_id": release.release.id,
+                    "user_ids": [tester.id, tester.id],
+                ],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(created.status, .created, "\(created.json)")
+            let pageID = created.json["id"] as? Int
+            let pageToken = created.json["page_token"] as? String
+            XCTAssertNotNil(pageID)
+            XCTAssertNotNil(pageToken)
+            XCTAssertEqual(
+                created.json["page_url"] as? String,
+                "https://ota.example.com/d/\(pageToken!)"
+            )
+            XCTAssertEqual(created.json["user_ids"] as? [Int], [tester.id])
+
+        }
+    }
+
+    func testPageTokenOnlyReturnedAtIssuanceAndAccessControl() async throws {
+        let fixture = try await makeDistributionFixture()
+        let env = fixture.env
+        let app = makeTestApp(env)
+        let tester = fixture.tester
+        let iosApp = fixture.app
+        let release = (release: fixture.release, artifact: fixture.artifact)
+
+        try await app.test(.router) { client in
+            let testerAuth = try await testLogin(client, email: "tester@example.com")
+            let admin = try await testLogin(client, email: "admin@example.com")
             let created = try await testCall(
                 client, .post, "/api/pages",
                 json: [
@@ -160,6 +158,35 @@ final class DistributionTests: XCTestCase {
             )
             XCTAssertEqual(adminView.status, .ok)
 
+        }
+        // The PATCH above is recorded in the audit log.
+        let updatedCount = try await auditCount(env: env, action: "distribution_page.updated")
+        XCTAssertEqual(updatedCount, 1)
+    }
+
+    func testPageTokenRotationAndRevocation() async throws {
+        let fixture = try await makeDistributionFixture()
+        let env = fixture.env
+        let app = makeTestApp(env)
+        let tester = fixture.tester
+        let iosApp = fixture.app
+        let release = (release: fixture.release, artifact: fixture.artifact)
+
+        try await app.test(.router) { client in
+            let admin = try await testLogin(client, email: "admin@example.com")
+            let created = try await testCall(
+                client, .post, "/api/pages",
+                json: [
+                    "app_id": iosApp.id, "name": "社内用",
+                    "release_mode": "pinned", "pinned_release_id": release.release.id,
+                    "user_ids": [tester.id],
+                ],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            XCTAssertEqual(created.status, .created, "\(created.json)")
+            let pageID = created.json["id"] as? Int
+            let pageToken = created.json["page_token"] as? String
+
             // Rotation: the old token stops working, the new one works.
             let rotated = try await testCall(
                 client, .post, "/api/pages/\(pageID!)/rotate-token",
@@ -207,30 +234,28 @@ final class DistributionTests: XCTestCase {
             )
             XCTAssertEqual(rotateRevoked.status, .conflict)
         }
-
         let createdCount = try await auditCount(env: env, action: "distribution_page.created")
         let updatedCount = try await auditCount(env: env, action: "distribution_page.updated")
         let rotatedCount = try await auditCount(env: env, action: "distribution_page.token_rotated")
         let revokedCount = try await auditCount(env: env, action: "distribution_page.revoked")
         XCTAssertEqual(createdCount, 1)
-        XCTAssertEqual(updatedCount, 1)
+        XCTAssertEqual(updatedCount, 0)
         XCTAssertEqual(rotatedCount, 1)
         XCTAssertEqual(revokedCount, 1)
     }
 
-    func testIOSDistributionManifestAndDownloadToken() async throws {
-        let env = try await makeAppTestEnv()
-        let app = makeTestApp(env)
-        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
-        let tester = try await seedTestUser(env: env, email: "tester@example.com")
-        let iosApp = try await AppRepository(db: env.db)
-            .create(name: "My & App", platform: "ios", bundleID: "com.example.testapp")
+    func testIOSDistributionDataAndManifest() async throws {
         // No extracted icon: icon.png must still answer 200 with the
         // fallback image, and the manifest must still list the images.
-        let release = try await insertRelease(
-            env: env, appID: iosApp.id, version: "2.0",
+        let fixture = try await makeDistributionFixture(
+            appName: "My & App", version: "2.0",
             provisionedDevices: ["00008110-000A1B2C3D4E5F60"]
         )
+        let env = fixture.env
+        let app = makeTestApp(env)
+        let tester = fixture.tester
+        let iosApp = fixture.app
+        let release = (release: fixture.release, artifact: fixture.artifact)
         _ = try await DeviceRepository(db: env.db).register(
             userID: tester.id, udid: "00008110-000a1b2c3d4e5f60",
             product: "iPhone16,1", osVersion: "18.0"
@@ -244,7 +269,6 @@ final class DistributionTests: XCTestCase {
                 cookie: admin.cookie, csrf: admin.csrf
             )
             let pageToken = created.json["page_token"] as! String
-            let pageID = created.json["id"] as! Int
 
             let testerAuth = try await testLogin(client, email: "tester@example.com")
             let distribution = try await testCall(
@@ -286,6 +310,47 @@ final class DistributionTests: XCTestCase {
             XCTAssertEqual(plist.components(separatedBy: "/icon.png</string>").count - 1, 2, plist)
             XCTAssertTrue(plist.contains("display-image"), plist)
             XCTAssertTrue(plist.contains("full-size-image"), plist)
+
+        }
+    }
+
+    func testIOSDownloadTokenIconIPAAndRevocation() async throws {
+        // No extracted icon: icon.png must still answer 200 with the
+        // fallback image.
+        let fixture = try await makeDistributionFixture(
+            appName: "My & App", version: "2.0"
+        )
+        let env = fixture.env
+        let app = makeTestApp(env)
+        let tester = fixture.tester
+        let iosApp = fixture.app
+        let release = (release: fixture.release, artifact: fixture.artifact)
+
+        try await app.test(.router) { client in
+            let admin = try await testLogin(client, email: "admin@example.com")
+            let created = try await testCall(
+                client, .post, "/api/pages",
+                json: ["app_id": iosApp.id, "name": "社内用", "user_ids": [tester.id]],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            let pageToken = created.json["page_token"] as! String
+            let pageID = created.json["id"] as! Int
+
+            let testerAuth = try await testLogin(client, email: "tester@example.com")
+            // Only the manifest URL is needed here; the distribution
+            // data and manifest contents are checked in
+            // testIOSDistributionDataAndManifest.
+            let distribution = try await testCall(
+                client, .get, "/api/distribution-pages/\(pageToken)",
+                cookie: testerAuth.cookie
+            )
+            let artifacts = (distribution.json["release"] as? [String: Any])?["artifacts"]
+                as? [[String: Any]]
+            let manifestURL = artifacts?.first?["manifest_url"] as? String
+            XCTAssertNotNil(manifestURL)
+            let manifestPath = String(manifestURL!.dropFirst("https://ota.example.com".count))
+            let manifest = try await testCall(client, .get, manifestPath)
+            XCTAssertEqual(manifest.status, .ok)
 
             let downloadToken = manifestPath
                 .split(separator: "/")[1]
@@ -334,7 +399,6 @@ final class DistributionTests: XCTestCase {
             )
             XCTAssertEqual(iconAfterRevoke.status, .gone)
         }
-
         let manifestEvents = try await installEventCount(env: env, kind: "manifest")
         let fileEvents = try await installEventCount(env: env, kind: "file")
         XCTAssertEqual(manifestEvents, 1)
@@ -672,6 +736,7 @@ final class DistributionTests: XCTestCase {
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let tester = try await seedTestUser(env: env, email: "tester@example.com")
+        _ = try await seedTestUser(env: env, email: "other@example.com")
         let androidApp = try await AppRepository(db: env.db)
             .create(name: "Android App", platform: "android", bundleID: "com.example.androidapp")
         let otherApp = try await AppRepository(db: env.db)
@@ -773,6 +838,33 @@ final class DistributionTests: XCTestCase {
             let missingIcon = try await icon(latestToken, 999_999)
             XCTAssertEqual(missingIcon.status, .ok)
             XCTAssertEqual(missingIcon.data, fallback.data)
+
+            // A user without view permission gets 403 on the
+            // download and icon routes too, not only on the data.
+            let otherAuth = try await testLogin(client, email: "other@example.com")
+            let deniedDownload = try await testCall(
+                client, .get,
+                "/d/\(pinnedToken)/releases/\(v1.release.id)/artifacts/\(v1.artifact.id)",
+                cookie: otherAuth.cookie
+            )
+            XCTAssertEqual(deniedDownload.status, .forbidden)
+            let deniedIcon = try await testCall(
+                client, .get,
+                "/d/\(pinnedToken)/releases/\(v1.release.id)/icon.png",
+                cookie: otherAuth.cookie
+            )
+            XCTAssertEqual(deniedIcon.status, .forbidden)
+
+            // After revocation the download and icon routes answer
+            // 410 as well.
+            _ = try await testCall(
+                client, .post, "/api/pages/\(pinnedPage.json["id"] as! Int)/revoke",
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            let goneDownload = try await download(pinnedToken, v1.release, v1.artifact)
+            XCTAssertEqual(goneDownload.status, .gone)
+            let goneIcon = try await icon(pinnedToken, v1.release.id)
+            XCTAssertEqual(goneIcon.status, .gone)
         }
     }
 
@@ -899,18 +991,15 @@ final class DistributionTests: XCTestCase {
     }
 
     /// A disabled pinned release: download-unavailable with no token
-    /// issued, issued tokens rejected, but the page stays editable
-    /// when the target is unchanged. Also covers PATCH validation and
-    /// that re-pinning does not invalidate an issued token.
-    func testDisabledPinnedReleaseAndPagePatchValidation() async throws {
+    /// issued, issued tokens rejected. Also covers that re-pinning
+    /// does not invalidate an issued token.
+    func testDisabledPinnedReleaseIsDownloadUnavailable() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let tester = try await seedTestUser(env: env, email: "tester@example.com")
         let iosApp = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
-        let otherApp = try await AppRepository(db: env.db)
-            .create(name: "Other", platform: "ios", bundleID: "com.example.otherapp")
         let v1 = try await insertRelease(
             env: env, appID: iosApp.id, version: "1.0",
             createdAt: "2026-01-01T00:00:00Z"
@@ -919,7 +1008,6 @@ final class DistributionTests: XCTestCase {
             env: env, appID: iosApp.id, version: "2.0",
             createdAt: "2026-02-01T00:00:00Z"
         )
-        let other = try await insertRelease(env: env, appID: otherApp.id, version: "1.0")
 
         try await app.test(.router) { client in
             let admin = try await testLogin(client, email: "admin@example.com")
@@ -984,6 +1072,51 @@ final class DistributionTests: XCTestCase {
             // The previously issued token is now rejected.
             let afterDisable = try await testCall(client, .get, manifestPath)
             XCTAssertEqual(afterDisable.status, .forbidden)
+
+        }
+    }
+
+    func testPagePatchValidationWithDisabledPinnedRelease() async throws {
+        let env = try await makeAppTestEnv()
+        let app = makeTestApp(env)
+        _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
+        let tester = try await seedTestUser(env: env, email: "tester@example.com")
+        let iosApp = try await AppRepository(db: env.db)
+            .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
+        let otherApp = try await AppRepository(db: env.db)
+            .create(name: "Other", platform: "ios", bundleID: "com.example.otherapp")
+        let v1 = try await insertRelease(
+            env: env, appID: iosApp.id, version: "1.0",
+            createdAt: "2026-01-01T00:00:00Z"
+        )
+        let v2 = try await insertRelease(
+            env: env, appID: iosApp.id, version: "2.0",
+            createdAt: "2026-02-01T00:00:00Z"
+        )
+        let other = try await insertRelease(env: env, appID: otherApp.id, version: "1.0")
+
+        try await app.test(.router) { client in
+            let admin = try await testLogin(client, email: "admin@example.com")
+            let created = try await testCall(
+                client, .post, "/api/pages",
+                json: [
+                    "app_id": iosApp.id, "name": "pinned",
+                    "pinned_release_id": v1.release.id, "user_ids": [tester.id],
+                ],
+                cookie: admin.cookie, csrf: admin.csrf
+            )
+            let pageID = created.json["id"] as! Int
+            let pageToken = created.json["page_token"] as! String
+            let testerAuth = try await testLogin(client, email: "tester@example.com")
+
+            // Disable the pinned release; PATCH validation below is
+            // about editing the page in that state. (Re-pinning and
+            // issued-token behaviour are checked in
+            // testDisabledPinnedReleaseIsDownloadUnavailable.)
+            try await env.db.execute(
+                "UPDATE releases SET status = 'disabled' WHERE id = ?",
+                [.integer(v1.release.id)]
+            )
 
             // Name / viewers only: still editable even though the
             // pinned release is disabled.
