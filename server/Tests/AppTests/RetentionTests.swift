@@ -21,7 +21,7 @@ import Testing
         )
     }
 
-    @Test func testRetentionPolicy() async throws {
+    @Test func retentionPolicy() async throws {
         let env = try await makeAppTestEnv()
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
@@ -43,16 +43,16 @@ import Testing
             db: env.db, buildsDir: buildsDir, policy: policy,
             audit: env.audit, now: Date(), logger: env.logger
         )
-        #expect((result.deletedIDs) == ([r1.release.id]))
-        #expect((result.freedBytes) == (7))
+        #expect(result.deletedIDs == [r1.release.id])
+        #expect(result.freedBytes == 7)
 
         let repo = ReleaseRepository(db: env.db)
         let after = try await repo.list(appID: app.id)
         let byID = Dictionary(uniqueKeysWithValues: after.map { ($0.id, $0.status) })
-        #expect((byID[r1.release.id]) == ("deleted"))
-        #expect((byID[r2.release.id]) == ("active"))
-        #expect((byID[r3.release.id]) == ("active"))
-        #expect((byID[r4.release.id]) == ("active"))
+        #expect(byID[r1.release.id] == "deleted")
+        #expect(byID[r2.release.id] == "active")
+        #expect(byID[r3.release.id] == "active")
+        #expect(byID[r4.release.id] == "active")
         // Files of deleted releases are gone; protected file remains.
         #expect(
             !(FileManager.default.fileExists(
@@ -63,10 +63,10 @@ import Testing
         let auditRows = try await env.db.query(
             "SELECT COUNT(*) AS c FROM audit_logs WHERE action = 'release.auto_deleted'"
         )
-        #expect((auditRows.first?.column("c")?.integer) == (1))
+        #expect(auditRows.first?.column("c")?.integer == 1)
     }
 
-    @Test func testRetentionDeletesReleaseIconAndDirectory() async throws {
+    @Test func retentionDeletesReleaseIconAndDirectory() async throws {
         let env = try await makeAppTestEnv()
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
@@ -108,8 +108,8 @@ import Testing
             audit: env.audit, now: Date(), logger: env.logger
         )
 
-        #expect((result.deletedIDs) == ([old.release.id]))
-        #expect((result.freedBytes) == (11))
+        #expect(result.deletedIDs == [old.release.id])
+        #expect(result.freedBytes == 11)
         #expect(
             !(FileManager.default.fileExists(
                 atPath: (buildsDir as NSString).appendingPathComponent(artifactPath))))
@@ -119,7 +119,7 @@ import Testing
         #expect(!(FileManager.default.fileExists(atPath: absoluteReleaseDir)))
     }
 
-    @Test func testRetentionExcludesPinnedRelease() async throws {
+    @Test func retentionExcludesPinnedRelease() async throws {
         let env = try await makeAppTestEnv()
         let iosApp = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
@@ -147,11 +147,11 @@ import Testing
             policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
             audit: env.audit, now: Date(), logger: env.logger
         )
-        #expect((result.deletedIDs) == ([unpinned.release.id]))
+        #expect(result.deletedIDs == [unpinned.release.id])
         let after = try await ReleaseRepository(db: env.db).list(appID: iosApp.id)
         let byID = Dictionary(uniqueKeysWithValues: after.map { ($0.id, $0.status) })
-        #expect((byID[pinned.release.id]) == ("active"))
-        #expect((byID[unpinned.release.id]) == ("deleted"))
+        #expect(byID[pinned.release.id] == "active")
+        #expect(byID[unpinned.release.id] == "deleted")
 
         // Once the page is revoked it no longer protects the release.
         _ = try await pages.revoke(id: page.id)
@@ -160,10 +160,10 @@ import Testing
             policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
             audit: env.audit, now: Date(), logger: env.logger
         )
-        #expect((second.deletedIDs) == ([pinned.release.id]))
+        #expect(second.deletedIDs == [pinned.release.id])
     }
 
-    @Test func testInstallEventRetention() async throws {
+    @Test func installEventRetention() async throws {
         let env = try await makeAppTestEnv()
         let tester = try await seedTestUser(env: env, email: "tester@example.com")
         let iosApp = try await AppRepository(db: env.db)
@@ -189,10 +189,10 @@ import Testing
         )
         try await events.deleteOlderThanOneYear()
         let rows = try await env.db.query("SELECT kind FROM install_events")
-        #expect((rows.map { $0.column("kind")?.string }) == (["manifest"]))
+        #expect(rows.map { $0.column("kind")?.string } == ["manifest"])
     }
 
-    @Test func testRetentionDoesNotProtectExpiredPagePinnedRelease() async throws {
+    @Test func retentionDoesNotProtectExpiredPagePinnedRelease() async throws {
         let env = try await makeAppTestEnv()
         let iosApp = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
@@ -218,6 +218,6 @@ import Testing
             policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
             audit: env.audit, now: Date(), logger: env.logger
         )
-        #expect((result.deletedIDs) == ([pinned.release.id]))
+        #expect(result.deletedIDs == [pinned.release.id])
     }
 }

@@ -9,7 +9,7 @@ import Testing
 @testable import App
 
 @Suite struct DeviceTests {
-    @Test func testDeviceDuplicateHoldApproveReject() async throws {
+    @Test func deviceDuplicateHoldApproveReject() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -24,8 +24,8 @@ import Testing
                 json: ["udid": udid, "user_id": userA.id, "product": "iPhone16,1"],
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            #expect((first.status) == (.created), "register failed: \(first.json)")
-            #expect((first.json["status"] as? String) == ("active"))
+            #expect(first.status == .created, "register failed: \(first.json)")
+            #expect(first.json["status"] as? String == "active")
 
             // Registering the same device for the same user again returns
             // the existing row with 200, not a new registration.
@@ -34,8 +34,8 @@ import Testing
                 json: ["udid": udid, "user_id": userA.id],
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            #expect((repeated.status) == (.ok))
-            #expect((repeated.json["id"] as? Int) == (first.json["id"] as? Int))
+            #expect(repeated.status == .ok)
+            #expect(repeated.json["id"] as? Int == first.json["id"] as? Int)
 
             // Same UDID for another user goes to pending, not overwritten.
             let second = try await testCall(
@@ -43,10 +43,10 @@ import Testing
                 json: ["udid": udid.lowercased(), "user_id": userB.id],
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            #expect((second.status) == (.created))
-            #expect((second.json["status"] as? String) == ("pending"))
+            #expect(second.status == .created)
+            #expect(second.json["status"] as? String == "pending")
             let pendingID = second.json["id"] as? Int
-            #expect((pendingID) != nil)
+            #expect(pendingID != nil)
 
             // Repeating the same pending registration also returns the
             // existing row with 200.
@@ -55,13 +55,13 @@ import Testing
                 json: ["udid": udid, "user_id": userB.id],
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            #expect((repeatedPending.status) == (.ok))
-            #expect((repeatedPending.json["id"] as? Int) == (pendingID))
+            #expect(repeatedPending.status == .ok)
+            #expect(repeatedPending.json["id"] as? Int == pendingID)
 
             let pendingList = try await testCall(
                 client, .get, "/api/devices?status=pending", cookie: admin.cookie
             )
-            #expect((pendingList.jsonArray.count) == (1))
+            #expect(pendingList.jsonArray.count == 1)
 
             // Reject path: a second pending registration is rejected.
             let third = try await testCall(
@@ -69,7 +69,7 @@ import Testing
                 json: ["udid": "00008101-00ABCDEF12345678", "user_id": userA.id],
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            #expect((third.json["status"] as? String) == ("active"))
+            #expect(third.json["status"] as? String == "active")
             let fourth = try await testCall(
                 client, .post, "/api/devices",
                 json: ["udid": "00008101-00ABCDEF12345678", "user_id": userB.id],
@@ -80,33 +80,33 @@ import Testing
                 client, .patch, "/api/devices/\(rejectID!)",
                 json: ["action": "reject"], cookie: admin.cookie, csrf: admin.csrf
             )
-            #expect((rejected.json["status"] as? String) == ("rejected"))
+            #expect(rejected.json["status"] as? String == "rejected")
 
             // Approve path: ownership moves to user B.
             let approved = try await testCall(
                 client, .patch, "/api/devices/\(pendingID!)",
                 json: ["action": "approve"], cookie: admin.cookie, csrf: admin.csrf
             )
-            #expect((approved.json["status"] as? String) == ("active"))
-            #expect((approved.json["user_id"] as? Int) == (userB.id))
+            #expect(approved.json["status"] as? String == "active")
+            #expect(approved.json["user_id"] as? Int == userB.id)
         }
         let devices = try await DeviceRepository(db: env.db).list(status: "active")
         let moved = devices.filter { $0.udid == udid }
-        #expect((moved.count) == (1))
-        #expect((moved.first?.userID) == (userB.id))
+        #expect(moved.count == 1)
+        #expect(moved.first?.userID == userB.id)
         // The repeated registrations above created no audit entries: two
         // active registrations and two pending registrations were new.
         let registeredAudits = try await env.db.query(
             "SELECT COUNT(*) AS c FROM audit_logs WHERE action = 'device.registered'"
         )
-        #expect((registeredAudits.first?.column("c")?.integer) == (2))
+        #expect(registeredAudits.first?.column("c")?.integer == 2)
         let pendingAudits = try await env.db.query(
             "SELECT COUNT(*) AS c FROM audit_logs WHERE action = 'device.registration_pending'"
         )
-        #expect((pendingAudits.first?.column("c")?.integer) == (2))
+        #expect(pendingAudits.first?.column("c")?.integer == 2)
     }
 
-    @Test func testDeviceRegistrationRequiresUserID() async throws {
+    @Test func deviceRegistrationRequiresUserID() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -120,26 +120,26 @@ import Testing
                     client, .post, "/api/devices",
                     json: json, cookie: admin.cookie, csrf: admin.csrf
                 )
-                #expect((result.status) == (.badRequest), "\(json): \(result.json)")
+                #expect(result.status == .badRequest, "\(json): \(result.json)")
             }
         }
         let devices = try await DeviceRepository(db: env.db).list(status: nil)
-        #expect((devices.count) == (0))
+        #expect(devices.count == 0)
     }
 
-    @Test func testDeviceCSVQuotedFields() {
+    @Test func deviceCSVQuotedFields() {
         // A doubled quote inside a quoted field is a literal quote, and
         // commas inside quotes do not split the field.
         let csv = "00008101-0000000000000001,1,\"iPhone \"\"Pro\"\", Max\",26.0"
         let rows = DeviceCSV.parse(csv)
-        #expect((rows.count) == (1))
-        #expect((rows.first?.error) == nil)
-        #expect((rows.first?.userID) == (1))
-        #expect((rows.first?.product) == ("iPhone \"Pro\", Max"))
-        #expect((rows.first?.osVersion) == ("26.0"))
+        #expect(rows.count == 1)
+        #expect(rows.first?.error == nil)
+        #expect(rows.first?.userID == 1)
+        #expect(rows.first?.product == "iPhone \"Pro\", Max")
+        #expect(rows.first?.osVersion == "26.0")
     }
 
-    @Test func testDeviceConcurrentRegistration() async throws {
+    @Test func deviceConcurrentRegistration() async throws {
         let env = try await makeAppTestEnv()
         let userA = try await seedTestUser(env: env, email: "a@example.com")
         let userB = try await seedTestUser(env: env, email: "b@example.com")
@@ -157,13 +157,13 @@ import Testing
             case .existing, .existingPending: Issue.record("unexpected existing outcome")
             }
         }
-        #expect((registered) == (1))
-        #expect((pending) == (1))
+        #expect(registered == 1)
+        #expect(pending == 1)
         let rows = try await devices.list(status: nil)
-        #expect((rows.count) == (2))
+        #expect(rows.count == 2)
     }
 
-    @Test func testDeviceCSVImport() async throws {
+    @Test func deviceCSVImport() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -180,12 +180,12 @@ import Testing
                 rawBody: Data(csv.utf8), contentType: "text/csv",
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            #expect((result.status) == (.ok), "csv import failed: \(result.json)")
+            #expect(result.status == .ok, "csv import failed: \(result.json)")
             let lines = result.json["results"] as? [[String: Any]]
-            #expect((lines?.count) == (2))
-            #expect((lines?.first?["outcome"] as? String) == ("registered"))
+            #expect(lines?.count == 2)
+            #expect(lines?.first?["outcome"] as? String == "registered")
             // The owner is required: the row without user_id is an error.
-            #expect((lines?.last?["outcome"] as? String) == ("error"))
+            #expect(lines?.last?["outcome"] as? String == "error")
 
             // Importing the same rows again creates nothing new: the
             // registered row is reported as existing, and the ownerless
@@ -195,27 +195,27 @@ import Testing
                 rawBody: Data(csv.utf8), contentType: "text/csv",
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            #expect((repeated.status) == (.ok), "csv re-import failed: \(repeated.json)")
+            #expect(repeated.status == .ok, "csv re-import failed: \(repeated.json)")
             let repeatedLines = repeated.json["results"] as? [[String: Any]]
-            #expect((repeatedLines?.count) == (2))
-            #expect((repeatedLines?.map { $0["outcome"] as? String }) == (["existing", "error"]))
+            #expect(repeatedLines?.count == 2)
+            #expect(repeatedLines?.map { $0["outcome"] as? String } == ["existing", "error"])
         }
         let devices = try await DeviceRepository(db: env.db).list(status: nil)
-        #expect((devices.count) == (1))
+        #expect(devices.count == 1)
         let importAudits = try await env.db.query(
             "SELECT details FROM audit_logs WHERE action = 'device.csv_imported' ORDER BY id"
         )
-        #expect((importAudits.count) == (2))
+        #expect(importAudits.count == 2)
         let latestDetails = try #require(importAudits.last?.column("details")?.string)
         let details = try #require(JSONSerialization.jsonObject(with: Data(latestDetails.utf8)) as? [String: Any])
-        #expect((details["registered"] as? Int) == (0))
-        #expect((details["pending"] as? Int) == (0))
-        #expect((details["existing"] as? Int) == (1))
+        #expect(details["registered"] as? Int == 0)
+        #expect(details["pending"] as? Int == 0)
+        #expect(details["existing"] as? Int == 1)
     }
 
     // MARK: - PR #17 review fixes
 
-    @Test func testCSVImportRowErrorsAndCRLFLineNumbers() async throws {
+    @Test func cSVImportRowErrorsAndCRLFLineNumbers() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -232,17 +232,17 @@ import Testing
                 rawBody: Data(csv.utf8), contentType: "text/csv",
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            #expect((result.status) == (.ok), "csv import failed: \(result.json)")
+            #expect(result.status == .ok, "csv import failed: \(result.json)")
             let lines = result.json["results"] as? [[String: Any]]
-            #expect((lines?.count) == (3))
-            #expect((lines?[0]["line"] as? Int) == (2))
-            #expect((lines?[0]["outcome"] as? String) == ("error"))
-            #expect((lines?[1]["line"] as? Int) == (3))
-            #expect((lines?[1]["outcome"] as? String) == ("error"))
-            #expect((lines?[2]["line"] as? Int) == (4))
-            #expect((lines?[2]["outcome"] as? String) == ("registered"))
+            #expect(lines?.count == 3)
+            #expect(lines?[0]["line"] as? Int == 2)
+            #expect(lines?[0]["outcome"] as? String == "error")
+            #expect(lines?[1]["line"] as? Int == 3)
+            #expect(lines?[1]["outcome"] as? String == "error")
+            #expect(lines?[2]["line"] as? Int == 4)
+            #expect(lines?[2]["outcome"] as? String == "registered")
         }
         let devices = try await DeviceRepository(db: env.db).list(status: nil)
-        #expect((devices.count) == (1))
+        #expect(devices.count == 1)
     }
 }

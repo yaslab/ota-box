@@ -25,7 +25,7 @@ import Testing
         return created.release
     }
 
-    @Test func testDisplayTargetAndHistoryRules() async throws {
+    @Test func displayTargetAndHistoryRules() async throws {
         let env = try await makeAppTestEnv()
         let user = try await seedTestUser(env: env, email: "tester@example.com")
         let app = try await AppRepository(db: env.db)
@@ -45,8 +45,8 @@ import Testing
         let latest = try await service.makeDistributionResponse(
             page: latestPage, app: app, user: user, pageToken: nil
         )
-        #expect((latest.release?.id) == (v2.id))
-        #expect((latest.history.map(\.id)) == ([v2.id, v1.id]))
+        #expect(latest.release?.id == v2.id)
+        #expect(latest.history.map(\.id) == [v2.id, v1.id])
 
         // Pinned page: only the pinned release is the display target
         // and the only history entry, even though a newer release
@@ -59,11 +59,11 @@ import Testing
         let pinned = try await service.makeDistributionResponse(
             page: pinnedPage, app: app, user: user, pageToken: nil
         )
-        #expect((pinned.release?.id) == (v1.id))
-        #expect((pinned.history.map(\.id)) == ([v1.id]))
+        #expect(pinned.release?.id == v1.id)
+        #expect(pinned.history.map(\.id) == [v1.id])
     }
 
-    @Test func testLinklessReleaseResponseHasNoArtifacts() async throws {
+    @Test func linklessReleaseResponseHasNoArtifacts() async throws {
         let env = try await makeAppTestEnv()
         let user = try await seedTestUser(env: env, email: "tester@example.com")
         let app = try await AppRepository(db: env.db)
@@ -91,7 +91,7 @@ import Testing
             page: page, app: app, release: v1, user: user, pageToken: nil,
             artifacts: artifacts, includeLinks: true
         )
-        #expect((linked.artifacts.count) == (artifacts.count))
-        #expect((linked.artifacts.first?.download_url) != nil)
+        #expect(linked.artifacts.count == artifacts.count)
+        #expect(linked.artifacts.first?.download_url != nil)
     }
 }

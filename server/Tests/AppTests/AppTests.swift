@@ -7,7 +7,7 @@ import Testing
 @testable import App
 
 @Suite struct AppTests {
-    @Test func testHealthzReturnsOK() async throws {
+    @Test func healthzReturnsOK() async throws {
         let config = AppConfig(
             host: "127.0.0.1",
             port: 0,
@@ -30,13 +30,13 @@ import Testing
         let app = try await buildApplication(config: config)
         try await app.test(.router) { client in
             try await client.execute(uri: "/healthz", method: .get) { response in
-                #expect((response.status) == (.ok))
+                #expect(response.status == .ok)
                 // docs/spec.md §6.5: a fixed short string, no internal state.
                 let body = String(buffer: response.body)
-                #expect((body) == ("ok"))
+                #expect(body == "ok")
             }
             try await client.execute(uri: "/no-such-route", method: .get) { response in
-                #expect((response.status) == (.notFound))
+                #expect(response.status == .notFound)
                 let body = String(buffer: response.body)
                 #expect(body.contains("\"error\""), "Errors should be JSON: \(body)")
             }
@@ -45,7 +45,7 @@ import Testing
 
     /// Headers set on an HTTPError (e.g. Retry-After from rate limiting)
     /// must survive the conversion to the JSON error format.
-    @Test func testErrorMiddlewareCarriesHeaders() async throws {
+    @Test func errorMiddlewareCarriesHeaders() async throws {
         let router = Router()
         router.addMiddleware {
             JSONErrorMiddleware()
@@ -60,8 +60,8 @@ import Testing
         )
         try await app.test(.router) { client in
             try await client.execute(uri: "/limited", method: .get) { response in
-                #expect((response.status) == (.tooManyRequests))
-                #expect((response.headers[.retryAfter]) == ("30"))
+                #expect(response.status == .tooManyRequests)
+                #expect(response.headers[.retryAfter] == "30")
                 let body = String(buffer: response.body)
                 #expect(body.contains("\"error\""), "Errors should be JSON: \(body)")
             }

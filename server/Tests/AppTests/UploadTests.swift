@@ -9,7 +9,7 @@ import Testing
 @testable import App
 
 @Suite struct UploadTests {
-    @Test func testUploadIPAHappyPath() async throws {
+    @Test func uploadIPAHappyPath() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -29,29 +29,29 @@ import Testing
                 client, .post, "/api/apps/\(appRecord.id)/releases",
                 rawBody: body, contentType: contentType, authorization: "Bearer \(token.value)"
             )
-            #expect((result.status) == (.created), "upload failed: \(result.json)")
-            #expect((result.json["version"] as? String) == ("2.0"))
-            #expect((result.json["build_number"] as? String) == ("77"))
+            #expect(result.status == .created, "upload failed: \(result.json)")
+            #expect(result.json["version"] as? String == "2.0")
+            #expect(result.json["build_number"] as? String == "77")
             let artifacts = result.json["artifacts"] as? [[String: Any]]
-            #expect((artifacts?.count) == (1))
-            #expect((artifacts?.first?["kind"] as? String) == ("ios-ipa"))
-            #expect((artifacts?.first?["profile_type"] as? String) == ("adhoc"))
-            #expect((artifacts?.first?["profile_expires_at"] as? String) == ("2027-05-01T12:00:00Z"))
-            #expect((artifacts?.first?["signing_cert_expires_at"] as? String) == nil)
+            #expect(artifacts?.count == 1)
+            #expect(artifacts?.first?["kind"] as? String == "ios-ipa")
+            #expect(artifacts?.first?["profile_type"] as? String == "adhoc")
+            #expect(artifacts?.first?["profile_expires_at"] as? String == "2027-05-01T12:00:00Z")
+            #expect(artifacts?.first?["signing_cert_expires_at"] as? String == nil)
         }
         // The file landed under the data dir and the release icon was set.
         let releases = try await ReleaseRepository(db: env.db).list(appID: appRecord.id)
-        #expect((releases.count) == (1))
+        #expect(releases.count == 1)
         let artifacts = try await ReleaseRepository(db: env.db).artifacts(releaseID: releases[0].id)
         let storedPath = (env.config.buildsDir as NSString)
             .appendingPathComponent(artifacts[0].storagePath)
         #expect(FileManager.default.fileExists(atPath: storedPath))
         let stored = try Data(contentsOf: URL(fileURLWithPath: storedPath))
-        #expect((stored) == (ipa))
+        #expect(stored == ipa)
         let iconPath = try #require(releases[0].iconPath)
         #expect(iconPath.hasPrefix("\(appRecord.id)/"), "\(iconPath)")
         #expect(iconPath.hasSuffix("/icon.png"), "\(iconPath)")
-        #expect((iconPath) != ("\(appRecord.id)/icon.png"))
+        #expect(iconPath != "\(appRecord.id)/icon.png")
         let storedIconPath = (env.config.buildsDir as NSString).appendingPathComponent(iconPath)
         #expect(FileManager.default.fileExists(atPath: storedIconPath))
         // Provisioned devices were registered with the release.
@@ -59,18 +59,18 @@ import Testing
             "SELECT udid FROM release_provisioned_devices WHERE release_artifact_id = ? ORDER BY udid",
             [.integer(artifacts[0].id)]
         )
-        #expect((deviceRows.count) == (2))
+        #expect(deviceRows.count == 2)
         // Audit trail.
         let auditRows = try await env.db.query(
             "SELECT ip_address FROM audit_logs WHERE action = 'release.uploaded'"
         )
-        #expect((auditRows.count) == (1))
+        #expect(auditRows.count == 1)
         // In-process test requests have no peer address, so the client IP
         // resolution records "unknown" rather than leaving the column null.
-        #expect((auditRows.first?.column("ip_address")?.string) == ("unknown"))
+        #expect(auditRows.first?.column("ip_address")?.string == "unknown")
     }
 
-    @Test func testUploadRejectsOversizeAndOutOfScope() async throws {
+    @Test func uploadRejectsOversizeAndOutOfScope() async throws {
         let env = try await makeAppTestEnv(uploadMaxFileBytes: 1024, uploadMaxTotalBytes: 2048)
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -96,31 +96,31 @@ import Testing
                 client, .post, "/api/apps/\(appA.id)/releases",
                 rawBody: body, contentType: contentType
             )
-            #expect((noToken.status) == (.unauthorized))
+            #expect(noToken.status == .unauthorized)
             // Token scoped to app A used against app B.
             let wrongApp = try await testCall(
                 client, .post, "/api/apps/\(appB.id)/releases",
                 rawBody: body, contentType: contentType, authorization: "Bearer \(tokenA.value)"
             )
-            #expect((wrongApp.status) == (.forbidden))
+            #expect(wrongApp.status == .forbidden)
             // A version-check token cannot upload.
             let wrongKind = try await testCall(
                 client, .post, "/api/apps/\(appA.id)/releases",
                 rawBody: body, contentType: contentType, authorization: "Bearer \(versionToken.value)"
             )
-            #expect((wrongKind.status) == (.forbidden))
+            #expect(wrongKind.status == .forbidden)
             // Correct scope but the file exceeds the per-file limit.
             let oversize = try await testCall(
                 client, .post, "/api/apps/\(appA.id)/releases",
                 rawBody: body, contentType: contentType, authorization: "Bearer \(tokenA.value)"
             )
-            #expect((oversize.status) == (.contentTooLarge), "expected 413, got \(oversize.status): \(oversize.json)")
+            #expect(oversize.status == .contentTooLarge, "expected 413, got \(oversize.status): \(oversize.json)")
         }
         let releases = try await ReleaseRepository(db: env.db).list(appID: appA.id)
-        #expect((releases.count) == (0))
+        #expect(releases.count == 0)
     }
 
-    @Test func testUploadBundleIDMismatch() async throws {
+    @Test func uploadBundleIDMismatch() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -138,11 +138,11 @@ import Testing
                 client, .post, "/api/apps/\(appRecord.id)/releases",
                 rawBody: body, contentType: contentType, authorization: "Bearer \(token.value)"
             )
-            #expect((result.status) == (.badRequest), "expected 400, got \(result.status): \(result.json)")
+            #expect(result.status == .badRequest, "expected 400, got \(result.status): \(result.json)")
         }
     }
 
-    @Test func testAndroidAndDesktopUploadFlows() async throws {
+    @Test func androidAndDesktopUploadFlows() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -166,12 +166,12 @@ import Testing
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: apkBody, contentType: apkCT, authorization: "Bearer \(androidToken.value)"
             )
-            #expect((apkResult.status) == (.created), "android upload failed: \(apkResult.json)")
-            #expect((apkResult.json["version"] as? String) == ("1.2.3"))
-            #expect((apkResult.json["build_number"] as? String) == ("42"))
+            #expect(apkResult.status == .created, "android upload failed: \(apkResult.json)")
+            #expect(apkResult.json["version"] as? String == "1.2.3")
+            #expect(apkResult.json["build_number"] as? String == "42")
             let apkArtifacts = apkResult.json["artifacts"] as? [[String: Any]]
-            #expect((apkArtifacts?.count) == (1))
-            #expect((apkArtifacts?.first?["kind"] as? String) == ("android-apk"))
+            #expect(apkArtifacts?.count == 1)
+            #expect(apkArtifacts?.first?["kind"] as? String == "android-apk")
 
             let (deskBody, deskCT) = multipartBody(parts: [
                 (name: "version", filename: nil, contentType: nil, data: Data("3.1".utf8)),
@@ -182,13 +182,13 @@ import Testing
                 client, .post, "/api/apps/\(desktopApp.id)/releases",
                 rawBody: deskBody, contentType: deskCT, authorization: "Bearer \(desktopToken.value)"
             )
-            #expect((deskResult.status) == (.created), "desktop upload failed: \(deskResult.json)")
-            #expect((deskResult.json["version"] as? String) == ("3.1"))
-            #expect(((deskResult.json["artifacts"] as? [[String: Any]])?.first?["kind"] as? String) == ("macos"))
+            #expect(deskResult.status == .created, "desktop upload failed: \(deskResult.json)")
+            #expect(deskResult.json["version"] as? String == "3.1")
+            #expect((deskResult.json["artifacts"] as? [[String: Any]])?.first?["kind"] as? String == "macos")
         }
     }
 
-    @Test func testSplitAPKAndPartValidation() async throws {
+    @Test func splitAPKAndPartValidation() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -208,16 +208,16 @@ import Testing
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: splitBody, contentType: splitCT, authorization: "Bearer \(token.value)"
             )
-            #expect((split.status) == (.created), "split upload failed: \(split.json)")
+            #expect(split.status == .created, "split upload failed: \(split.json)")
             let artifacts = split.json["artifacts"] as? [[String: Any]]
-            #expect((artifacts?.count) == (2))
-            #expect((Set(artifacts?.compactMap { $0["abi"] as? String } ?? [])) == (["arm64-v8a", "armeabi-v7a"]))
+            #expect(artifacts?.count == 2)
+            #expect(Set(artifacts?.compactMap { $0["abi"] as? String } ?? []) == ["arm64-v8a", "armeabi-v7a"])
             // file_name keeps the original name (it becomes the download
             // name); only the storage paths are made unique.
-            #expect((artifacts?.compactMap { $0["file_name"] as? String }) == (["app.apk", "app.apk"]))
+            #expect(artifacts?.compactMap { $0["file_name"] as? String } == ["app.apk", "app.apk"])
             let releaseID = split.json["id"] as? Int ?? 0
             let stored = try await ReleaseRepository(db: env.db).artifacts(releaseID: releaseID)
-            #expect((Set(stored.map(\.storagePath)).count) == (2))
+            #expect(Set(stored.map(\.storagePath)).count == 2)
             #expect(stored.allSatisfy { $0.fileName == "app.apk" })
 
             // file and file_<abi> must not be mixed.
@@ -229,7 +229,7 @@ import Testing
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: mixBody, contentType: mixCT, authorization: "Bearer \(token.value)"
             )
-            #expect((mixed.status) == (.badRequest))
+            #expect(mixed.status == .badRequest)
 
             // The same part name twice is ambiguous.
             let (dupBody, dupCT) = multipartBody(parts: [
@@ -240,7 +240,7 @@ import Testing
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: dupBody, contentType: dupCT, authorization: "Bearer \(token.value)"
             )
-            #expect((duplicate.status) == (.badRequest))
+            #expect(duplicate.status == .badRequest)
 
             // Empty and unknown ABIs in split-APK part names are rejected.
             for partName in ["file_", "file_mips64"] {
@@ -251,7 +251,7 @@ import Testing
                     client, .post, "/api/apps/\(androidApp.id)/releases",
                     rawBody: invalidBody, contentType: invalidCT, authorization: "Bearer \(token.value)"
                 )
-                #expect((invalid.status) == (.badRequest), "\(partName): \(invalid.json)")
+                #expect(invalid.status == .badRequest, "\(partName): \(invalid.json)")
             }
 
             // No token against a nonexistent app: authentication comes
@@ -260,11 +260,11 @@ import Testing
                 client, .post, "/api/apps/999999/releases",
                 rawBody: splitBody, contentType: splitCT
             )
-            #expect((probe.status) == (.unauthorized))
+            #expect(probe.status == .unauthorized)
         }
     }
 
-    @Test func testAndroidPartABIMustMatchNativeCode() async throws {
+    @Test func androidPartABIMustMatchNativeCode() async throws {
         // A fake aapt2 reporting an arm64-v8a APK. Uploading it under a
         // different split-APK part name must be rejected; the matching
         // part name is accepted.
@@ -300,7 +300,7 @@ import Testing
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: mismatchBody, contentType: mismatchCT, authorization: "Bearer \(token.value)"
             )
-            #expect((mismatch.status) == (.badRequest), "mismatched ABI: \(mismatch.json)")
+            #expect(mismatch.status == .badRequest, "mismatched ABI: \(mismatch.json)")
 
             let (matchBody, matchCT) = multipartBody(parts: [
                 (name: "file_arm64-v8a", filename: "app.apk", contentType: nil, data: Fixtures.apk)
@@ -309,13 +309,13 @@ import Testing
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: matchBody, contentType: matchCT, authorization: "Bearer \(token.value)"
             )
-            #expect((match.status) == (.created), "matching ABI: \(match.json)")
+            #expect(match.status == .created, "matching ABI: \(match.json)")
             let artifacts = match.json["artifacts"] as? [[String: Any]]
-            #expect((artifacts?.first?["abi"] as? String) == ("arm64-v8a"))
+            #expect(artifacts?.first?["abi"] as? String == "arm64-v8a")
         }
     }
 
-    @Test func testBrokenUploadsReturn400() async throws {
+    @Test func brokenUploadsReturn400() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -359,7 +359,7 @@ import Testing
                 client, .post, "/api/apps/\(iosApp.id)/releases",
                 rawBody: garbageIPA, contentType: garbageIPACT, authorization: "Bearer \(iosToken.value)"
             )
-            #expect((badIPA.status) == (.badRequest), "broken IPA: \(badIPA.json)")
+            #expect(badIPA.status == .badRequest, "broken IPA: \(badIPA.json)")
 
             let (expiredBody, expiredCT) = multipartBody(parts: [
                 (name: "file", filename: "app.ipa", contentType: nil, data: expiredIPA)
@@ -368,7 +368,7 @@ import Testing
                 client, .post, "/api/apps/\(iosApp.id)/releases",
                 rawBody: expiredBody, contentType: expiredCT, authorization: "Bearer \(iosToken.value)"
             )
-            #expect((expired.status) == (.badRequest), "expired profile: \(expired.json)")
+            #expect(expired.status == .badRequest, "expired profile: \(expired.json)")
 
             let (garbageAPK, garbageAPKCT) = multipartBody(parts: [
                 (name: "file", filename: "app.apk", contentType: nil, data: Data("this is not a zip".utf8))
@@ -377,15 +377,15 @@ import Testing
                 client, .post, "/api/apps/\(androidApp.id)/releases",
                 rawBody: garbageAPK, contentType: garbageAPKCT, authorization: "Bearer \(androidToken.value)"
             )
-            #expect((badAPK.status) == (.badRequest), "broken APK: \(badAPK.json)")
+            #expect(badAPK.status == .badRequest, "broken APK: \(badAPK.json)")
         }
         let iosReleases = try await ReleaseRepository(db: env.db).list(appID: iosApp.id)
         let androidReleases = try await ReleaseRepository(db: env.db).list(appID: androidApp.id)
-        #expect((iosReleases.count) == (0))
-        #expect((androidReleases.count) == (0))
+        #expect(iosReleases.count == 0)
+        #expect(androidReleases.count == 0)
     }
 
-    @Test func testUploadTempCleanup() async throws {
+    @Test func uploadTempCleanup() async throws {
         let env = try await makeAppTestEnv()
         let tempDir = (env.config.uploadTempDir as NSString).appendingPathComponent("stale")
         try FileManager.default.createDirectory(atPath: tempDir, withIntermediateDirectories: true)
@@ -394,11 +394,11 @@ import Testing
         let removed = ReleaseMaintenance.cleanupUploadTemp(
             uploadTempDir: env.config.uploadTempDir, olderThan: 0, logger: env.logger
         )
-        #expect((removed) == (1))
+        #expect(removed == 1)
         #expect(!(FileManager.default.fileExists(atPath: file)))
     }
 
-    @Test func testAdminSessionUpload() async throws {
+    @Test func adminSessionUpload() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -417,7 +417,7 @@ import Testing
                 client, .post, "/api/apps/\(desktopApp.id)/releases",
                 rawBody: body, contentType: contentType
             )
-            #expect((anonymous.status) == (.unauthorized))
+            #expect(anonymous.status == .unauthorized)
 
             // Tester session: 403.
             let testerAuth = try await testLogin(client, email: "tester@example.com")
@@ -426,7 +426,7 @@ import Testing
                 rawBody: body, contentType: contentType,
                 cookie: testerAuth.cookie, csrf: testerAuth.csrf
             )
-            #expect((testerUpload.status) == (.forbidden))
+            #expect(testerUpload.status == .forbidden)
 
             // Admin session without CSRF: 403.
             let adminAuth = try await testLogin(client, email: "admin@example.com")
@@ -434,25 +434,25 @@ import Testing
                 client, .post, "/api/apps/\(desktopApp.id)/releases",
                 rawBody: body, contentType: contentType, cookie: adminAuth.cookie
             )
-            #expect((noCSRF.status) == (.forbidden))
+            #expect(noCSRF.status == .forbidden)
 
             let uploaded = try await testCall(
                 client, .post, "/api/apps/\(desktopApp.id)/releases",
                 rawBody: body, contentType: contentType,
                 cookie: adminAuth.cookie, csrf: adminAuth.csrf
             )
-            #expect((uploaded.status) == (.created), "\(uploaded.json)")
-            #expect((uploaded.json["version"] as? String) == ("3.1"))
+            #expect(uploaded.status == .created, "\(uploaded.json)")
+            #expect(uploaded.json["version"] as? String == "3.1")
         }
 
         let releases = try await ReleaseRepository(db: env.db).list(appID: desktopApp.id)
-        #expect((releases.count) == (1))
-        #expect((releases.first?.uploadedByUserID) == (admin.id))
-        #expect((releases.first?.uploadedByTokenID) == nil)
+        #expect(releases.count == 1)
+        #expect(releases.first?.uploadedByUserID == admin.id)
+        #expect(releases.first?.uploadedByTokenID == nil)
         let auditRows = try await env.db.query(
             "SELECT actor_type, actor_id FROM audit_logs WHERE action = 'release.uploaded'"
         )
-        #expect((auditRows.first?.column("actor_type")?.string) == ("user"))
-        #expect((auditRows.first?.column("actor_id")?.integer) == (admin.id))
+        #expect(auditRows.first?.column("actor_type")?.string == "user")
+        #expect(auditRows.first?.column("actor_id")?.integer == admin.id)
     }
 }

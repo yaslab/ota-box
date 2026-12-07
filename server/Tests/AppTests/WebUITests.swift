@@ -7,7 +7,7 @@ import Testing
 @testable import App
 
 @Suite struct WebUITests {
-    @Test func testWebUIShellAndHeaders() async throws {
+    @Test func webUIShellAndHeaders() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         try await app.test(.router) { client in
@@ -20,10 +20,10 @@ import Testing
                 "/totp-reset/token", "/password-reset/token",
             ] {
                 let result = try await testCall(client, .get, path)
-                #expect((result.status) == (.ok), "\(path)")
-                #expect((result.header("content-type")) == ("text/html; charset=utf-8"), "\(path)")
-                #expect((result.header("referrer-policy")) == ("no-referrer"), "\(path)")
-                #expect((result.header("cache-control")) == ("no-store"), "\(path)")
+                #expect(result.status == .ok, "\(path)")
+                #expect(result.header("content-type") == "text/html; charset=utf-8", "\(path)")
+                #expect(result.header("referrer-policy") == "no-referrer", "\(path)")
+                #expect(result.header("cache-control") == "no-store", "\(path)")
                 let csp = result.header("content-security-policy") ?? ""
                 #expect(csp.contains("script-src 'self'"), "\(path)")
                 #expect(csp.contains("style-src 'self'"), "\(path)")
@@ -45,9 +45,9 @@ import Testing
                 ("/assets/web-ui-qr.js", "text/javascript; charset=utf-8"),
             ] {
                 let asset = try await testCall(client, .get, path)
-                #expect((asset.status) == (.ok), "\(path)")
-                #expect((asset.header("content-type")) == (contentType), "\(path)")
-                #expect((asset.header("cache-control")) == ("no-store"), "\(path)")
+                #expect(asset.status == .ok, "\(path)")
+                #expect(asset.header("content-type") == contentType, "\(path)")
+                #expect(asset.header("cache-control") == "no-store", "\(path)")
             }
             let script = try await testCall(client, .get, "/assets/web-ui.js")
             let js = String(decoding: script.data, as: UTF8.self)

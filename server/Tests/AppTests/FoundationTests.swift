@@ -14,12 +14,12 @@ import Testing
         )
     }
 
-    @Test func testKeyDerivationAndEncryptionRoundtrip() throws {
+    @Test func keyDerivationAndEncryptionRoundtrip() throws {
         let keys = try makeKeyStore()
         let plaintext = Data("activation link".utf8)
         let encrypted = try keys.encrypt(plaintext, for: .outboxEncryption)
-        #expect((encrypted) != (plaintext))
-        #expect((try keys.decrypt(encrypted, for: .outboxEncryption)) == (plaintext))
+        #expect(encrypted != plaintext)
+        #expect(try keys.decrypt(encrypted, for: .outboxEncryption) == plaintext)
         // A different purpose derives a different key and must not decrypt.
         #expect(throws: (any Error).self) { try keys.decrypt(encrypted, for: .totpEncryption) }
         // A different generation also derives a different key.
@@ -27,36 +27,36 @@ import Testing
         #expect(throws: (any Error).self) { try otherGeneration.decrypt(encrypted, for: .outboxEncryption) }
     }
 
-    @Test func testMissingMasterKeyThrows() {
+    @Test func missingMasterKeyThrows() {
         #expect(throws: (any Error).self) { try KeyStore(masterKeyBase64: nil, generation: 1) }
         #expect(throws: (any Error).self) { try KeyStore(masterKeyBase64: "!!!", generation: 1) }
     }
 
-    @Test func testCiphertextCarriesGenerationAndSurvivesRotation() throws {
+    @Test func ciphertextCarriesGenerationAndSurvivesRotation() throws {
         let oldKey = Data(repeating: 3, count: 32).base64EncodedString()
         let newKey = Data(repeating: 4, count: 32).base64EncodedString()
         let plaintext = Data("totp secret".utf8)
 
         let before = try KeyStore(masterKeyBase64: oldKey, generation: 1)
         let encrypted = try before.encrypt(plaintext, for: .totpEncryption)
-        #expect((try KeyStore.generation(of: encrypted)) == (1))
+        #expect(try KeyStore.generation(of: encrypted) == 1)
 
         // Rotation: generation 2 is current, generation 1 is still held.
         let after = try KeyStore(masterKeys: [1: oldKey, 2: newKey], currentGeneration: 2)
-        #expect((after.currentGeneration) == (2))
-        #expect((try after.decrypt(encrypted, for: .totpEncryption)) == (plaintext))
+        #expect(after.currentGeneration == 2)
+        #expect(try after.decrypt(encrypted, for: .totpEncryption) == plaintext)
 
         // New values are written with the new generation.
         let newEncrypted = try after.encrypt(plaintext, for: .totpEncryption)
-        #expect((try KeyStore.generation(of: newEncrypted)) == (2))
-        #expect((try after.decrypt(newEncrypted, for: .totpEncryption)) == (plaintext))
+        #expect(try KeyStore.generation(of: newEncrypted) == 2)
+        #expect(try after.decrypt(newEncrypted, for: .totpEncryption) == plaintext)
 
         // Without the old generation configured, the old value is unreadable.
         let newOnly = try KeyStore(masterKeyBase64: newKey, generation: 2)
         #expect(throws: (any Error).self) { try newOnly.decrypt(encrypted, for: .totpEncryption) }
     }
 
-    @Test func testSigningKeyIsGenerationAware() throws {
+    @Test func signingKeyIsGenerationAware() throws {
         let oldKey = Data(repeating: 3, count: 32).base64EncodedString()
         let newKey = Data(repeating: 4, count: 32).base64EncodedString()
         let message = Data("42.7.99.9999999999".utf8)
@@ -73,7 +73,7 @@ import Testing
         #expect(throws: (any Error).self) { try after.signingKey(forGeneration: 99) }
     }
 
-    @Test func testConfigRejectsInvalidValues() {
+    @Test func configRejectsInvalidValues() {
         #expect(throws: (any Error).self) { try AppConfig.load(environment: ["PORT": "abc"]) }
         #expect(throws: (any Error).self) { try AppConfig.load(environment: ["PORT": "70000"]) }
         #expect(throws: (any Error).self) { try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "zero"]) }
@@ -109,12 +109,12 @@ import Testing
         }
     }
 
-    @Test func testConfigAcceptsGenerationAtUInt32Boundary() throws {
+    @Test func configAcceptsGenerationAtUInt32Boundary() throws {
         let config = try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "4294967295"])
-        #expect((config.masterKeyGeneration) == (4_294_967_295))
+        #expect(config.masterKeyGeneration == 4_294_967_295)
     }
 
-    @Test func testConfigTreatsEmptyValuesAsUnset() throws {
+    @Test func configTreatsEmptyValuesAsUnset() throws {
         let config = try AppConfig.load(environment: [
             "HOST": "",
             "PORT": "",
@@ -126,15 +126,15 @@ import Testing
             "PUBLIC_BASE_URL": "",
             "TZ": "",
         ])
-        #expect((config.host) == ("0.0.0.0"))
-        #expect((config.port) == (8080))
-        #expect((config.dataDir) == ("./data"))
-        #expect((config.masterKeyBase64) == nil)
-        #expect((config.masterKeyGeneration) == (1))
-        #expect((config.masterKeyPreviousBase64) == nil)
-        #expect((config.masterKeyPreviousGeneration) == nil)
-        #expect((config.publicBaseURL) == ("http://localhost:8080"))
-        #expect((config.timeZoneIdentifier) == ("Asia/Tokyo"))
+        #expect(config.host == "0.0.0.0")
+        #expect(config.port == 8080)
+        #expect(config.dataDir == "./data")
+        #expect(config.masterKeyBase64 == nil)
+        #expect(config.masterKeyGeneration == 1)
+        #expect(config.masterKeyPreviousBase64 == nil)
+        #expect(config.masterKeyPreviousGeneration == nil)
+        #expect(config.publicBaseURL == "http://localhost:8080")
+        #expect(config.timeZoneIdentifier == "Asia/Tokyo")
         // One half of the rotation pair set and the other empty (unset) is
         // still a configuration mistake.
         #expect(throws: (any Error).self) {
@@ -145,31 +145,31 @@ import Testing
         }
     }
 
-    @Test func testConfigLoadsRotationPair() throws {
+    @Test func configLoadsRotationPair() throws {
         let config = try AppConfig.load(environment: [
             "MASTER_KEY": Data(repeating: 4, count: 32).base64EncodedString(),
             "MASTER_KEY_GENERATION": "2",
             "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
             "MASTER_KEY_PREVIOUS_GENERATION": "1",
         ])
-        #expect((config.masterKeyGeneration) == (2))
-        #expect((config.masterKeyPreviousGeneration) == (1))
-        #expect((config.port) == (8080))
-        #expect((config.timeZoneIdentifier) == ("Asia/Tokyo"))
+        #expect(config.masterKeyGeneration == 2)
+        #expect(config.masterKeyPreviousGeneration == 1)
+        #expect(config.port == 8080)
+        #expect(config.timeZoneIdentifier == "Asia/Tokyo")
     }
 
-    @Test func testCompatibilityFloorIsRecorded() async throws {
+    @Test func compatibilityFloorIsRecorded() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.migrate(logger: logger)
         let floor = try await db.recordedCompatibilityFloor()
-        #expect((floor) == (1))
+        #expect(floor == 1)
         let rows = try await db.query("SELECT min_compatible_version FROM schema_migrations WHERE version = 1")
-        #expect((rows.first?.column("min_compatible_version")?.integer) == (1))
+        #expect(rows.first?.column("min_compatible_version")?.integer == 1)
         try await db.close()
     }
 
-    @Test func testMigrateRefusesWhenFloorIsAboveCurrentVersion() async throws {
+    @Test func migrateRefusesWhenFloorIsAboveCurrentVersion() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.execute(
@@ -193,23 +193,23 @@ import Testing
                 Issue.record("unexpected error: \(error)")
                 return
             }
-            #expect((floor) == (currentSchemaVersion + 1))
-            #expect((current) == (currentSchemaVersion))
+            #expect(floor == currentSchemaVersion + 1)
+            #expect(current == currentSchemaVersion)
         }
         try await db.close()
     }
 
-    @Test func testSchemaVersionCommandSucceeds() async throws {
+    @Test func schemaVersionCommandSucceeds() async throws {
         let config = try AppConfig.load(environment: [:])
         let code = await runAdminCommand(arguments: ["schema-version"], config: config)
-        #expect((code) == (0))
+        #expect(code == 0)
     }
 
-    @Test func testCurrentSchemaVersionMatchesMigrations() {
-        #expect((currentSchemaVersion) == (allMigrations.map(\.version).max()))
+    @Test func currentSchemaVersionMatchesMigrations() {
+        #expect(currentSchemaVersion == allMigrations.map(\.version).max())
     }
 
-    @Test func testLegacyDatabaseFileIsMovedToCanonicalName() throws {
+    @Test func legacyDatabaseFileIsMovedToCanonicalName() throws {
         let dataDir = (NSTemporaryDirectory() as NSString)
             .appendingPathComponent("ota-box-legacy-db-\(UUID().uuidString)")
         let dbDir = (dataDir as NSString).appendingPathComponent("db")
@@ -246,11 +246,11 @@ import Testing
             to: URL(fileURLWithPath: config.legacyDatabasePath)
         )
         try config.prepareDatabasePath()
-        #expect((try String(contentsOfFile: config.databasePath, encoding: .utf8)) == ("x"))
+        #expect(try String(contentsOfFile: config.databasePath, encoding: .utf8) == "x")
         #expect(FileManager.default.fileExists(atPath: config.legacyDatabasePath))
     }
 
-    @Test func testTransactionIsolatesConcurrentWrites() async throws {
+    @Test func transactionIsolatesConcurrentWrites() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.execute("CREATE TABLE items (name TEXT)")
@@ -274,11 +274,11 @@ import Testing
         try await transactionTask.value
 
         let rows = try await db.query("SELECT name FROM items ORDER BY rowid")
-        #expect((rows.map { $0.column("name")?.string }) == (["a", "b", "outside"]))
+        #expect(rows.map { $0.column("name")?.string } == ["a", "b", "outside"])
         try await db.close()
     }
 
-    @Test func testOutboxFailsUndecryptableMailAndContinues() async throws {
+    @Test func outboxFailsUndecryptableMailAndContinues() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.migrate(logger: logger)
@@ -298,13 +298,13 @@ import Testing
         await sender.drainOnce()
 
         let sentMails = await collector.sent
-        #expect((sentMails.map(\.recipient)) == (["good@example.com"]))
+        #expect(sentMails.map(\.recipient) == ["good@example.com"])
         let sentCount = try await outbox.count(status: "sent")
-        #expect((sentCount) == (1))
+        #expect(sentCount == 1)
         let failedCount = try await outbox.count(status: "failed")
-        #expect((failedCount) == (1))
+        #expect(failedCount == 1)
         let pendingCount = try await outbox.count(status: "pending")
-        #expect((pendingCount) == (0))
+        #expect(pendingCount == 0)
         // The failed mail's body is erased.
         let rows = try await db.query("SELECT body_encrypted FROM email_outbox WHERE status = 'failed'")
         #expect(rows.first?.column("body_encrypted")?.isNull ?? false)
@@ -312,7 +312,7 @@ import Testing
         try await db.close()
     }
 
-    @Test func testOutboxRetriesMailWhoseKeyGenerationIsMissing() async throws {
+    @Test func outboxRetriesMailWhoseKeyGenerationIsMissing() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.migrate(logger: logger)
@@ -336,8 +336,8 @@ import Testing
         let afterRetry = try await db.query(
             "SELECT status, attempts, body_encrypted FROM email_outbox WHERE recipient = 'a@example.com'"
         )
-        #expect((afterRetry.first?.column("status")?.string) == ("pending"))
-        #expect((afterRetry.first?.column("attempts")?.integer) == (1))
+        #expect(afterRetry.first?.column("status")?.string == "pending")
+        #expect(afterRetry.first?.column("attempts")?.integer == 1)
         #expect(!(afterRetry.first?.column("body_encrypted")?.isNull ?? true))
         let sentWhileBroken = await collector.sent
         #expect(sentWhileBroken.isEmpty)
@@ -348,14 +348,14 @@ import Testing
         let sender = MailSender(outbox: outbox, transport: collector, logger: logger)
         await sender.drainOnce()
         let sentMails = await collector.sent
-        #expect((sentMails.map(\.recipient)) == (["a@example.com"]))
+        #expect(sentMails.map(\.recipient) == ["a@example.com"])
         let sentCount = try await outbox.count(status: "sent")
-        #expect((sentCount) == (1))
+        #expect(sentCount == 1)
 
         try await db.close()
     }
 
-    @Test func testOutboxFailsCorruptedCiphertextImmediately() async throws {
+    @Test func outboxFailsCorruptedCiphertextImmediately() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.migrate(logger: logger)
@@ -380,16 +380,16 @@ import Testing
         await sender.drainOnce()
 
         let failedCount = try await outbox.count(status: "failed")
-        #expect((failedCount) == (1))
+        #expect(failedCount == 1)
         let pendingCount = try await outbox.count(status: "pending")
-        #expect((pendingCount) == (0))
+        #expect(pendingCount == 0)
         let failedRows = try await db.query("SELECT body_encrypted FROM email_outbox WHERE status = 'failed'")
         #expect(failedRows.first?.column("body_encrypted")?.isNull ?? false)
 
         try await db.close()
     }
 
-    @Test func testOutboxRetriesMailWhenAuthenticationFails() async throws {
+    @Test func outboxRetriesMailWhenAuthenticationFails() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.migrate(logger: logger)
@@ -417,8 +417,8 @@ import Testing
         await sender.drainOnce()
 
         let afterRetry = try await db.query("SELECT status, attempts, body_encrypted FROM email_outbox")
-        #expect((afterRetry.first?.column("status")?.string) == ("pending"))
-        #expect((afterRetry.first?.column("attempts")?.integer) == (1))
+        #expect(afterRetry.first?.column("status")?.string == "pending")
+        #expect(afterRetry.first?.column("attempts")?.integer == 1)
         #expect(!(afterRetry.first?.column("body_encrypted")?.isNull ?? true))
         let sentWhileBroken = await collector.sent
         #expect(sentWhileBroken.isEmpty)
@@ -431,23 +431,23 @@ import Testing
         )
         await sender.drainOnce()
         let sentMails = await collector.sent
-        #expect((sentMails.map(\.recipient)) == (["a@example.com"]))
+        #expect(sentMails.map(\.recipient) == ["a@example.com"])
         let sentCount = try await outbox.count(status: "sent")
-        #expect((sentCount) == (1))
+        #expect(sentCount == 1)
 
         try await db.close()
     }
 
-    @Test func testDailyJobRunsAt0300InConfiguredTimeZone() throws {
+    @Test func dailyJobRunsAt0300InConfiguredTimeZone() throws {
         // 2026-12-06 00:00 UTC is 09:00 in Asia/Tokyo; the next 03:00 there
         // is 18 hours later (2026-12-07 03:00 JST = 2026-12-06 18:00 UTC).
         let now = try #require(Timestamp.parse("2026-12-06T00:00:00Z"))
         let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
         let seconds = DailyJobService.secondsUntilNextRun(now: now, timeZone: tokyo)
-        #expect(abs((seconds) - (18 * 3600)) <= (1))
+        #expect(abs((seconds) - (18 * 3600)) <= 1)
     }
 
-    @Test func testMigrationsAuditAndOutbox() async throws {
+    @Test func migrationsAuditAndOutbox() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.migrate(logger: logger)
@@ -458,23 +458,23 @@ import Testing
         try await audit.record(actor: .system, action: "test.event")
         try await audit.record(actor: .user(42), action: "user.created", targetType: "user", targetId: 42)
         let count = try await audit.count()
-        #expect((count) == (2))
+        #expect(count == 2)
 
         let keys = try makeKeyStore()
         let outbox = EmailOutboxRepository(db: db, keys: keys)
         try await outbox.enqueue(recipient: "a@example.com", kind: "invitation", subject: "Invite", body: "secret link")
         let pendingCount = try await outbox.count(status: "pending")
-        #expect((pendingCount) == (1))
+        #expect(pendingCount == 1)
 
         // Successful delivery: sent, and the encrypted body is erased.
         let collector = CollectingTransport()
         let sender = MailSender(outbox: outbox, transport: collector, logger: logger)
         await sender.drainOnce()
         let sentMails = await collector.sent
-        #expect((sentMails.count) == (1))
-        #expect((sentMails.first?.body) == ("secret link"))
+        #expect(sentMails.count == 1)
+        #expect(sentMails.first?.body == "secret link")
         let sentCount = try await outbox.count(status: "sent")
-        #expect((sentCount) == (1))
+        #expect(sentCount == 1)
         let rows = try await db.query("SELECT body_encrypted FROM email_outbox WHERE status = 'sent'")
         #expect(rows.first?.column("body_encrypted")?.isNull ?? false)
 
@@ -483,14 +483,14 @@ import Testing
         let failingSender = MailSender(outbox: outbox, transport: FailingTransport(), logger: logger)
         await failingSender.drainOnce()
         let attemptRows = try await db.query("SELECT attempts FROM email_outbox WHERE recipient = 'b@example.com'")
-        #expect((attemptRows.first?.column("attempts")?.integer) == (1))
+        #expect(attemptRows.first?.column("attempts")?.integer == 1)
         let stillPending = try await outbox.count(status: "pending")
-        #expect((stillPending) == (1))
+        #expect(stillPending == 1)
 
         try await db.close()
     }
 
-    @Test func testMigrationV5CarriesAppIconToNewestNonDeletedReleaseOnly() async throws {
+    @Test func migrationV5CarriesAppIconToNewestNonDeletedReleaseOnly() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
 
@@ -543,21 +543,21 @@ import Testing
         try await db.migrate(logger: logger)
 
         let rows = try await db.query("SELECT id, icon_path FROM releases ORDER BY id")
-        #expect((rows.count) == (4))
-        #expect((rows[0].column("icon_path")?.string) == nil)
-        #expect((rows[1].column("icon_path")?.string) == ("1/icon.png"))
-        #expect((rows[2].column("icon_path")?.string) == nil)
-        #expect((rows[3].column("icon_path")?.string) == nil)
+        #expect(rows.count == 4)
+        #expect(rows[0].column("icon_path")?.string == nil)
+        #expect(rows[1].column("icon_path")?.string == "1/icon.png")
+        #expect(rows[2].column("icon_path")?.string == nil)
+        #expect(rows[3].column("icon_path")?.string == nil)
 
         try await db.close()
     }
 
-    @Test func testFileDatabaseUsesWAL() async throws {
+    @Test func fileDatabaseUsesWAL() async throws {
         let logger = Logger(label: "test")
         let dir = NSTemporaryDirectory() + "ota-box-wal-\(UUID().uuidString)"
         let db = try await Database.open(path: dir + "/test.sqlite", logger: logger)
         let rows = try await db.query("PRAGMA journal_mode")
-        #expect((rows.first?.columns.first?.data.string) == ("wal"))
+        #expect(rows.first?.columns.first?.data.string == "wal")
         try await db.close()
     }
 }

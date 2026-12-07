@@ -9,62 +9,62 @@ import Testing
 @testable import App
 
 @Suite struct ArchiveParsingTests {
-    @Test func testUniqueStorageName() {
-        #expect((UploadService.uniqueStorageName(for: "app.apk", avoiding: [])) == ("app.apk"))
-        #expect((UploadService.uniqueStorageName(for: "app.apk", avoiding: ["app.apk"])) == ("app-2.apk"))
+    @Test func uniqueStorageName() {
+        #expect(UploadService.uniqueStorageName(for: "app.apk", avoiding: []) == "app.apk")
+        #expect(UploadService.uniqueStorageName(for: "app.apk", avoiding: ["app.apk"]) == "app-2.apk")
         // A suffixed name that is itself taken by another part is skipped.
-        #expect((UploadService.uniqueStorageName(for: "app.apk", avoiding: ["app.apk", "app-2.apk"])) == ("app-3.apk"))
-        #expect((UploadService.uniqueStorageName(for: "build", avoiding: ["build"])) == ("build-2"))
+        #expect(UploadService.uniqueStorageName(for: "app.apk", avoiding: ["app.apk", "app-2.apk"]) == "app-3.apk")
+        #expect(UploadService.uniqueStorageName(for: "build", avoiding: ["build"]) == "build-2")
     }
 
-    @Test func testMobileProvisionParsing() throws {
+    @Test func mobileProvisionParsing() throws {
         let profile = try MobileProvisionParser.parse(Fixtures.mobileprovision)
-        #expect((profile.type) == ("adhoc"))
-        #expect((Timestamp.format(profile.expiresAt)) == ("2027-05-01T12:00:00Z"))
-        #expect((profile.provisionedDevices.count) == (2))
+        #expect(profile.type == "adhoc")
+        #expect(Timestamp.format(profile.expiresAt) == "2027-05-01T12:00:00Z")
+        #expect(profile.provisionedDevices.count == 2)
         #expect(profile.provisionedDevices.contains("00008110-000A1B2C3D4E501E"))
         // The fixture plist has no DeveloperCertificates. The CMS signer
         // certificate must not be substituted for the developer's, so the
         // signing-certificate expiry stays nil.
-        #expect((profile.signingCertExpiresAt) == nil)
+        #expect(profile.signingCertExpiresAt == nil)
     }
 
-    @Test func testCgBIPNGConversion() throws {
+    @Test func cgBIPNGConversion() throws {
         let converted = try #require(PNGConverter.convertCgBIToStandard(Fixtures.cgbiPNG))
         let chunks = pngChunks(converted)
         #expect(!(chunks.contains { $0.type == "CgBI" }))
         let ihdr = try #require(chunks.first { $0.type == "IHDR" })
-        #expect(([UInt8](ihdr.data)[0..<4]) == ([0, 0, 0, 4])) // width 4
-        #expect(([UInt8](ihdr.data)[4..<8]) == ([0, 0, 0, 2])) // height 2
+        #expect([UInt8](ihdr.data)[0..<4] == [0, 0, 0, 4]) // width 4
+        #expect([UInt8](ihdr.data)[4..<8] == [0, 0, 0, 2]) // height 2
         // The IDAT is a zlib stream of stored blocks: strip the 2-byte
         // header and the 4-byte Adler-32 trailer to get the raw deflate
         // stream, then inflate and check un-premultiplied RGBA pixels.
         let idat = Data(chunks.filter { $0.type == "IDAT" }.flatMap { [UInt8]($0.data) })
         let raw = [UInt8](try Inflate.inflate(Data(idat.dropFirst(2).dropLast(4)), maxOutput: 1024))
         let stride = 1 + 4 * 4
-        #expect((raw.count) == (stride * 2))
+        #expect(raw.count == stride * 2)
         func pixel(_ x: Int, _ y: Int) -> [UInt8] {
             let base = y * stride + 1 + x * 4
             return [raw[base], raw[base + 1], raw[base + 2], raw[base + 3]]
         }
-        #expect((pixel(0, 0)) == ([255, 0, 0, 255]))
-        #expect((pixel(1, 0)) == ([0, 255, 0, 128]))
-        #expect((pixel(2, 0)) == ([0, 0, 255, 64]))
-        #expect((pixel(3, 0)) == ([0, 0, 0, 0]))
-        #expect((pixel(0, 1)) == ([100, 150, 200, 255]))
-        #expect((pixel(3, 1)) == ([50, 60, 70, 200]))
+        #expect(pixel(0, 0) == [255, 0, 0, 255])
+        #expect(pixel(1, 0) == [0, 255, 0, 128])
+        #expect(pixel(2, 0) == [0, 0, 255, 64])
+        #expect(pixel(3, 0) == [0, 0, 0, 0])
+        #expect(pixel(0, 1) == [100, 150, 200, 255])
+        #expect(pixel(3, 1) == [50, 60, 70, 200])
     }
 
-    @Test func testAPKFallbackParser() async throws {
+    @Test func aPKFallbackParser() async throws {
         let metadata = try await withTemporaryFile(Fixtures.apk) { url in
             try await APKMetadataExtractor.extract(
                 from: ZipArchive(fileURL: url), apkFileURL: url, aapt2Path: nil
             )
         }
-        #expect((metadata.packageName) == ("com.example.androidapp"))
-        #expect((metadata.versionCode) == (42))
-        #expect((metadata.versionName) == ("1.2.3"))
-        #expect((metadata.iconPNG) != nil)
+        #expect(metadata.packageName == "com.example.androidapp")
+        #expect(metadata.versionCode == 42)
+        #expect(metadata.versionName == "1.2.3")
+        #expect(metadata.iconPNG != nil)
     }
 
     @Test(
@@ -75,19 +75,19 @@ import Testing
             "aapt2 not available"
         )
     )
-    func testAPKViaAapt2() async throws {
+    func aPKViaAapt2() async throws {
         let aapt2 = ProcessInfo.processInfo.environment["AAPT2_TEST_PATH"] ?? "/tmp/aapt2"
         let metadata = try await withTemporaryFile(Fixtures.apk) { url in
             try await APKMetadataExtractor.extract(
                 from: ZipArchive(fileURL: url), apkFileURL: url, aapt2Path: aapt2
             )
         }
-        #expect((metadata.packageName) == ("com.example.androidapp"))
-        #expect((metadata.versionCode) == (42))
-        #expect((metadata.versionName) == ("1.2.3"))
+        #expect(metadata.packageName == "com.example.androidapp")
+        #expect(metadata.versionCode == 42)
+        #expect(metadata.versionName == "1.2.3")
     }
 
-    @Test func testAapt2StderrIsDiscarded() async throws {
+    @Test func aapt2StderrIsDiscarded() async throws {
         // A fake aapt2 that emits far more than a pipe buffer of stderr
         // before its badging output. If stderr were connected to an
         // undrained pipe, the process would block and hit the timeout.
@@ -112,24 +112,24 @@ import Testing
             aapt2Path: script.path,
             timeout: 5
         )
-        #expect((badging.packageName) == ("com.example.androidapp"))
-        #expect((badging.versionCode) == (42))
-        #expect((badging.versionName) == ("1.2.3"))
+        #expect(badging.packageName == "com.example.androidapp")
+        #expect(badging.versionCode == 42)
+        #expect(badging.versionName == "1.2.3")
     }
 
-    @Test func testIPAExtraction() throws {
+    @Test func iPAExtraction() throws {
         let metadata = try withTemporaryFile(Fixtures.ipa()) { try IPAMetadataExtractor.extract(from: ZipArchive(fileURL: $0)) }
-        #expect((metadata.bundleID) == ("com.example.testapp"))
-        #expect((metadata.version) == ("2.0"))
-        #expect((metadata.buildNumber) == ("77"))
-        #expect((metadata.profile.type) == ("adhoc"))
-        #expect((Timestamp.format(metadata.profile.expiresAt)) == ("2027-05-01T12:00:00Z"))
-        #expect((metadata.profile.provisionedDevices.count) == (2))
+        #expect(metadata.bundleID == "com.example.testapp")
+        #expect(metadata.version == "2.0")
+        #expect(metadata.buildNumber == "77")
+        #expect(metadata.profile.type == "adhoc")
+        #expect(Timestamp.format(metadata.profile.expiresAt) == "2027-05-01T12:00:00Z")
+        #expect(metadata.profile.provisionedDevices.count == 2)
         let icon = try #require(metadata.iconPNG)
         #expect(!(pngChunks(icon).contains { $0.type == "CgBI" }))
     }
 
-    @Test func testIPAWithoutProfileIsRejected() throws {
+    @Test func iPAWithoutProfileIsRejected() throws {
         let info: [String: Any] = [
             "CFBundleIdentifier": "com.example.testapp",
             "CFBundleShortVersionString": "2.0",
@@ -147,7 +147,7 @@ import Testing
             }
         }
     }
-    @Test func testMalformedZip64ExtraThrows() {
+    @Test func malformedZip64ExtraThrows() {
         // A central entry whose sizes stay saturated (0xFFFFFFFF) because
         // its ZIP64 extra field ends early must throw, not crash or read
         // out of bounds.
@@ -202,7 +202,7 @@ import Testing
         #expect(throws: (any Error).self) { try withTemporaryFile(data) { try ZipArchive(fileURL: $0) } }
     }
 
-    @Test func testZip64HugeLocalHeaderOffsetThrowsOnRead() throws {
+    @Test func zip64HugeLocalHeaderOffsetThrowsOnRead() throws {
         // A ZIP64 entry whose local header offset is Int.max passes the
         // central-directory checks (the value fits an Int) but must not
         // overflow when read() adds the local header length to it: the
@@ -245,7 +245,7 @@ import Testing
         a16(0)
         let zip = try withTemporaryFile(data) { try ZipArchive(fileURL: $0) }
         let entry = try #require(zip.entries.first)
-        #expect((entry.localHeaderOffset) == (Int.max))
+        #expect(entry.localHeaderOffset == Int.max)
         do {
             _ = try zip.read(entry, maxSize: 1 << 20)
             Issue.record("expected an error to be thrown")
@@ -257,7 +257,7 @@ import Testing
         }
     }
 
-    @Test func testDeflateEntryWithZeroCompressedSizeThrowsOnRead() throws {
+    @Test func deflateEntryWithZeroCompressedSizeThrowsOnRead() throws {
         // A deflate entry claiming a compressed size of zero hands an
         // empty input to the inflater. That must throw, not stop the
         // process on a nil base address.
@@ -307,8 +307,8 @@ import Testing
         a16(0)
         let zip = try withTemporaryFile(data) { try ZipArchive(fileURL: $0) }
         let entry = try #require(zip.entries.first)
-        #expect((entry.method) == (8))
-        #expect((entry.compressedSize) == (0))
+        #expect(entry.method == 8)
+        #expect(entry.compressedSize == 0)
         do {
             _ = try zip.read(entry, maxSize: 1 << 20)
             Issue.record("expected an error to be thrown")
@@ -320,7 +320,7 @@ import Testing
         }
     }
 
-    @Test func testOversizedPNGDimensionsRejected() {
+    @Test func oversizedPNGDimensionsRejected() {
         func chunk(_ type: String, _ payload: [UInt8]) -> Data {
             var out = Data()
             let body = [UInt8](type.utf8) + payload
@@ -341,10 +341,10 @@ import Testing
         png.append(chunk("IHDR", ihdr))
         png.append(chunk("IDAT", [0x78, 0x9C, 0x63, 0x60, 0x00, 0x00, 0x00, 0x04, 0x00, 0x01]))
         png.append(chunk("IEND", []))
-        #expect((PNGConverter.convertCgBIToStandard(png)) == nil)
+        #expect(PNGConverter.convertCgBIToStandard(png) == nil)
     }
 
-    @Test func testStringPoolCountBombIsClamped() throws {
+    @Test func stringPoolCountBombIsClamped() throws {
         let zip = try withTemporaryFile(Fixtures.apk) { try ZipArchive(fileURL: $0) }
         let manifestEntry = try #require(zip.entries.first { $0.name == "AndroidManifest.xml" })
         var manifest = [UInt8](try zip.read(manifestEntry, maxSize: 1 << 20))
@@ -353,22 +353,22 @@ import Testing
         // parser must clamp the count to what the offset table could
         // actually hold instead of reserving gigabytes.
         let poolStart = 8
-        #expect((Int(manifest[poolStart]) | Int(manifest[poolStart + 1]) << 8) == (0x0001))
+        #expect(Int(manifest[poolStart]) | Int(manifest[poolStart + 1]) << 8 == 0x0001)
         manifest[poolStart + 8] = 0xFF
         manifest[poolStart + 9] = 0xFF
         manifest[poolStart + 10] = 0xFF
         manifest[poolStart + 11] = 0x7F
         let strings = StringPool.parse(manifest, chunkOffset: poolStart)
-        #expect((strings.count) <= ((manifest.count - (poolStart + 28)) / 4))
+        #expect(strings.count <= (manifest.count - (poolStart + 28)) / 4)
         // The full manifest parse also survives the doctored header.
         _ = try BinaryManifestParser.parse(Data(manifest), resources: nil)
     }
 
-    @Test func testTruncatedResourcesResolveToNil() {
-        #expect((BinaryResources.resolveString(id: 0x7F01_0000, in: Data([0x02, 0x00, 0x0C, 0x00]))) == nil)
+    @Test func truncatedResourcesResolveToNil() {
+        #expect(BinaryResources.resolveString(id: 0x7F01_0000, in: Data([0x02, 0x00, 0x0C, 0x00])) == nil)
     }
 
-    @Test func testTruncatedTypeChunkHeaderResolvesToNil() {
+    @Test func truncatedTypeChunkHeaderResolvesToNil() {
         // A resources.arsc whose type chunk is cut off after 12 bytes:
         // the caller can see the chunk starts inside the package, but
         // the entry count and entries start sit at +12/+16, past the
@@ -400,10 +400,10 @@ import Testing
         w16(302, 20)
         w32(304, 12)
         bytes[308] = 1 // type ID 0x01 (with the zero type-ID offset)
-        #expect((BinaryResources.resolveString(id: 0x7F01_0000, in: Data(bytes))) == nil)
+        #expect(BinaryResources.resolveString(id: 0x7F01_0000, in: Data(bytes)) == nil)
     }
 
-    @Test func testProfileTypesAndPlainPlistFallback() throws {
+    @Test func profileTypesAndPlainPlistFallback() throws {
         func profilePlist(
             devices: [String]?,
             getTaskAllow: Bool?,
@@ -422,7 +422,7 @@ import Testing
         let udid = "00008110-000A1B2C3D4E501E"
         // A plain plist (no CMS wrapper) parses via the fallback path.
         let adhoc = try MobileProvisionParser.parse(profilePlist(devices: [udid], getTaskAllow: nil))
-        #expect((adhoc.type) == ("adhoc"))
+        #expect(adhoc.type == "adhoc")
         // The signing-certificate expiry comes from the first
         // DeveloperCertificates entry in the plist. This certificate's
         // expiry differs from the CMS signer certificate in the fixture
@@ -434,13 +434,13 @@ import Testing
                 getTaskAllow: nil,
                 developerCertificates: [Fixtures.developerCertificate]
             ))
-        #expect((Timestamp.format(try #require(withDeveloperCertificate.signingCertExpiresAt))) == ("2031-01-14T06:57:33Z"))
+        #expect(Timestamp.format(try #require(withDeveloperCertificate.signingCertExpiresAt)) == "2031-01-14T06:57:33Z")
         // BER-style bytes around the plist defeat DER parsing; the
         // plaintext span extraction must still find the plist.
         var berish = Data([0x30, 0x82, 0xFF, 0xFF, 0x30, 0x0A, 0x06, 0x08])
         berish.append(profilePlist(devices: [udid], getTaskAllow: nil))
         berish.append(Data([0x00, 0x00]))
-        #expect((try MobileProvisionParser.parse(berish).type) == ("adhoc"))
+        #expect(try MobileProvisionParser.parse(berish).type == "adhoc")
         // App Store and Development profiles cannot be distributed.
         do {
             _ = try MobileProvisionParser.parse(profilePlist(devices: nil, getTaskAllow: nil))
