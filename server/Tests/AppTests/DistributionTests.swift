@@ -828,6 +828,17 @@ final class DistributionTests: XCTestCase {
             XCTAssertEqual(disabledIcon.status, .ok)
             XCTAssertEqual(disabledIcon.data, fallback.data)
             XCTAssertNil(disabledIcon.header("X-Accel-Redirect"))
+
+            // The page-ID path shares the same handling.
+            let pageID = pinnedPage.json["id"] as! Int
+            let disabledIconByID = try await testCall(
+                client, .get,
+                "/distribution/\(pageID)/releases/\(v1.release.id)/icon.png",
+                cookie: testerAuth.cookie
+            )
+            XCTAssertEqual(disabledIconByID.status, .ok)
+            XCTAssertEqual(disabledIconByID.data, fallback.data)
+            XCTAssertNil(disabledIconByID.header("X-Accel-Redirect"))
         }
     }
 
