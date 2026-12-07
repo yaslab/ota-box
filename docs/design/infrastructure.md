@@ -13,6 +13,7 @@
   - ビルド段階: Swift の公式イメージの Debian 13 版を使い、Dockerfile でタグとダイジェストを指定して固定する。更新は Dependabot の PR で取り込む
   - 実行段階: 素の Debian 13（trixie-slim）を固定せず、ビルドのたびに `apt-get upgrade` でセキュリティ更新を取り込む。標準ライブラリは `--static-swift-stdlib` で静的に組み込むため、実行段階に Swift のランタイムは置かない。「何が動いているか」は、できあがったイメージのダイジェストで追跡する（ADR-0004）
 - ホストの OS: Ansible の初期設定で Debian 13 であることを確かめ、違えば止める
+- Dev Container の Features: `.devcontainer/devcontainer.json` でメジャーバージョンを指定し、`.devcontainer/devcontainer-lock.json` をリポジトリに含めて正確なバージョンとダイジェストを固定する。更新は Dependabot（`devcontainers`）の PR で取り込む。ただし Node.js Feature が入れる Node.js 本体のバージョンは固定されない（下記「Dev Container（開発環境）」）
 
 固定したものの更新は Dependabot の PR で確認してから取り込む（仕様書 セクション10）。Swift のマイナーバージョンや Hummingbird のメジャーバージョンを上げる場合は、PR で動作を確認する。
 
@@ -146,7 +147,8 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 
 - ベースイメージは `server/Dockerfile` のビルド段階と同じイメージ（タグとダイジェストで固定）を `.devcontainer/Dockerfile` で指定する。CI の `devcontainer-check` ジョブが2つの Dockerfile のイメージの一致と `devcontainer.json` が JSON として読めることを確かめ、ずれていれば失敗する。Dev Container 自体のビルドは CI では確かめない
 - 道具は、公式の Dev Container Features（common-utils、git、Node.js）と、`.devcontainer/Dockerfile` の apt（shellcheck、sqlite3）で入れる。Node.js は OpenAPI lint（上記「OpenAPI 定義の検査」）と Web UI の QR テストに、shellcheck と sqlite3 はシェルスクリプトのテストに使う。エディタの拡張は Swift（`swiftlang.swift-vscode`）を指定する
-- 更新は Dependabot で追従する。Features は `devcontainers`（ディレクトリは `/`）、ベースイメージは `docker`（ディレクトリは `/.devcontainer`）。Dependabot は `server/Dockerfile` と `.devcontainer/Dockerfile` を別々の PR で更新するため、Swift イメージの更新は両方の Dockerfile を同じ PR で揃える（揃うまで CI の `devcontainer-check` が失敗する）
+- 更新は Dependabot で追従する。Features は `devcontainers`（ディレクトリは `/`）で、`devcontainer.json` と `devcontainer-lock.json` の両方を更新する。ベースイメージは `docker` の1つの設定で `/server` と `/.devcontainer` の両方を対象にし、`group-by: dependency-name` と `patterns: ["*swift*"]` で Swift イメージの更新を両方の Dockerfile を含む1つの PR にまとめる想定とする（`docs/notes/dependabot-cross-directory-grouping.md`）。実際に1つの PR になるかは未確認で、デフォルトブランチに入った後の最初の Dependabot の実行で確かめる。別々の PR になった場合は、揃うまで CI の `devcontainer-check` が失敗するので、手で両方を揃えてから取り込む
+- Node.js のバージョンは固定していない。Node.js Feature の既定は LTS で、CI はランナーに入っている Node.js を使うため、Dev Container と CI でバージョンがずれることがある（Features 自体のバージョンは lockfile で固定されるが、入る Node.js 本体は固定されない）
 - 使い方: Dev Container 対応のエディタ（VS Code など）でリポジトリを開き、コンテナで開き直す。コンテナの中では `server/` で `swift build` / `swift test` / `swift format lint --strict -r Sources Tests Package.swift`、`tools/openapi-lint/` で `npm ci` と `npm run lint` がそのまま実行できる。API サーバーを直接起動して確かめる場合はポート 8080 が転送される
 - `compose.dev.yaml`（API + Mailpit）とは別々に使う。Dev Container は編集・ビルド・テスト・lint のためのもので、Docker-in-Docker は入れない。`compose.dev.yaml` はホスト側で起動し、Web UI・認証・メールの確認に使う。両方を同時に使う場合、API サーバーのポート 8080 が重ならないようにする
 

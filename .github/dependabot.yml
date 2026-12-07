@@ -4,10 +4,24 @@ updates:
     directory: /server
     schedule:
       interval: weekly
+  # server/Dockerfile (build stage) and .devcontainer/Dockerfile must use
+  # the same Swift image (CI checks this). One entry covering both
+  # directories, grouped by dependency name, so a Swift image bump is
+  # expected to arrive as a single pull request updating both files.
+  # The pattern is "*swift*" because the dependency name Dependabot uses
+  # for a Docker image is the full repository name (for
+  # docker.io/library/swift that is presumably "library/swift", not
+  # "swift"); see docs/notes/dependabot-cross-directory-grouping.md.
+  # Whether this actually produces one pull request is unconfirmed until
+  # the first Dependabot run after this lands on the default branch.
   - package-ecosystem: docker
-    directory: /server
+    directories: [/server, /.devcontainer]
     schedule:
       interval: weekly
+    groups:
+      swift-image:
+        group-by: dependency-name
+        patterns: ["*swift*"]
   # Redocly CLI for the OpenAPI lint in CI (docs/design/infrastructure.md).
   - package-ecosystem: npm
     directory: /tools/openapi-lint
@@ -32,12 +46,5 @@ updates:
   # Dependabot looks for devcontainer.json from the root directory.
   - package-ecosystem: devcontainers
     directory: /
-    schedule:
-      interval: weekly
-  # The Dev Container base image. It must match the build stage of
-  # server/Dockerfile; CI fails when the two drift apart, so a Swift
-  # image bump has to update both Dockerfiles in one pull request.
-  - package-ecosystem: docker
-    directory: /.devcontainer
     schedule:
       interval: weekly

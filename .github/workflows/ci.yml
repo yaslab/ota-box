@@ -47,9 +47,10 @@ jobs:
 
   # The Dev Container (.devcontainer/) must use the same Swift image as
   # the Dockerfile build stage, or development and CI drift apart
-  # (docs/design/infrastructure.md). Dependabot updates the two
-  # Dockerfiles in separate PRs, so this check fails until both are
-  # bumped together. It also checks that devcontainer.json parses as
+  # (docs/design/infrastructure.md). Dependabot is configured to bump
+  # the Swift image in both Dockerfiles in a single PR, so this check
+  # is a safety net: if they drift apart anyway, it fails until both
+  # are bumped together. It also checks that devcontainer.json parses as
   # JSON. Building the Dev Container itself is not checked here.
   devcontainer-check:
     name: Check Dev Container image matches build stage
