@@ -119,7 +119,9 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 - `rules` には既定の一覧をすべて書き、`AlwaysUseLowerCamelCase` だけを false にする。`rules` を書くと、書いていないルールが無効になるため（`docs/notes/swift-format-configuration.md`）。Swift を上げたときは、`swift format dump-configuration` の `rules` と見比べ、増えたルールを足す
 - `swift format` は Swift のツールチェーンに含まれるものを使い、別にバージョンを固定しない
 - 手元で整形するには、`server/` で `swift format -i -r Sources Tests Package.swift` を実行する。整形せずに確かめるだけなら `swift format lint -r Sources Tests Package.swift` を使う
-- 既存のコードの一括整形と、CI での検査はまだ行っていない
+- CI で、ビルドのジョブとは別のジョブ（`swift-format-lint`）を並行して動かし、`server/` で `swift format lint --parallel -r Sources Tests Package.swift` を実行する。Swift は `server/Dockerfile` のビルド段階のイメージ（ダイジェスト固定）を Dockerfile から読み取って使う。こうすると、ビルドと同じ Swift のバージョンになり、Dependabot が Dockerfile を更新すると lint の Swift も一緒に上がる
+- 警告は表示するだけで、ジョブを失敗させない（`--strict` を付けない）。既存のコードの一括整形はまだ行っていない
+- 手元の Swift が CI（ビルド段階のイメージ）と違うバージョンだと、整形や lint の結果が CI と違うことがある
 
 ## GHCR の掃除
 
