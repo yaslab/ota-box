@@ -173,7 +173,7 @@ struct RequestLoggingMiddleware<Context: RequestContext>: RouterMiddleware {
             do {
                 var response = try await next(request, context)
                 response.headers.append(HTTPField(
-                    name: HTTPField.Name("X-Request-ID")!, value: requestID
+                    name: RouteHeaders.xRequestID, value: requestID
                 ))
                 logger.info("request", metadata: [
                     "request_id": .string(requestID),
