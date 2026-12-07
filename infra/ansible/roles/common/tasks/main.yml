@@ -28,7 +28,11 @@
       - unattended-upgrades
       - ufw
       - msmtp
-      # The deploy script takes an online backup of the database with it.
+      # Daily backup to S3-compatible storage (step 7).
+      - restic
+      - openssl
+      # The deploy and backup scripts take an online backup of the
+      # database with it.
       - sqlite3
       - ca-certificates
       - curl

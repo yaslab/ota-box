@@ -4,6 +4,8 @@ import Foundation
 // may assemble an app without a master key, with mail disabled), running the
 // server requires valid configuration and a master key: without one, TOTP
 // secrets and queued mail bodies cannot be protected at all.
+bootstrapJSONLogging()
+
 let config: AppConfig
 do {
     config = try AppConfig.load()

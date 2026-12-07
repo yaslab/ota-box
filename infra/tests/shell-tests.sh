@@ -1,0 +1,326 @@
+#!/usr/bin/env bash
+# Tests for the host-side shell scripts (backup / check / notify /
+# reboot-check / deploy schema check), run in CI with shellcheck.
+# Everything external (docker, restic, msmtp, the notify command) is
+# replaced with mocks through the scripts' OTA_BOX_* overrides and PATH.
+set -uo pipefail
+
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# Keep the ambient environment from leaking into the scripts under test.
+unset RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID \
+  AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION BACKUP_PING_URL \
+  OTA_ALERT_EMAIL OTA_SMTP_FROM OTA_DOMAIN
+
+pass=0
+fail=0
+ok() {
+  pass=$((pass + 1))
+  echo "ok - $1"
+}
+not_ok() {
+  fail=$((fail + 1))
+  echo "FAIL - $1" >&2
+}
+assert_eq() { # description expected actual
+  if [ "$2" = "$3" ]; then ok "$1"; else
+    not_ok "$1 (expected [$2], got [$3])"
+  fi
+}
+assert_contains() { # description file needle
+  if grep -qF -- "$3" "$2" 2>/dev/null; then ok "$1"; else
+    not_ok "$1 ([$3] not found in $2)"
+  fi
+}
+assert_not_contains() { # description file needle
+  if grep -qF -- "$3" "$2" 2>/dev/null; then
+    not_ok "$1 ([$3] unexpectedly found in $2)"
+  else
+    ok "$1"
+  fi
+}
+
+mockbin="$work/mockbin"
+mkdir -p "$mockbin"
+
+# Mock notify command: records "subject|body" lines.
+export NOTIFY_LOG="$work/notify.log"
+cat >"$mockbin/notify" <<'EOF'
+#!/usr/bin/env bash
+printf '%s|%s\n' "${1:-}" "${2:-}" >>"$NOTIFY_LOG"
+EOF
+
+# Mock msmtp: captures the mail on stdin.
+export MSMTP_CAPTURE="$work/msmtp.capture"
+cat >"$mockbin/msmtp" <<'EOF'
+#!/usr/bin/env bash
+cat >"$MSMTP_CAPTURE"
+EOF
+
+# Mock restic: records its arguments, fails when MOCK_RESTIC_EXIT is set.
+export RESTIC_LOG="$work/restic.log"
+cat >"$mockbin/restic" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RESTIC_LOG"
+exit "${MOCK_RESTIC_EXIT:-0}"
+EOF
+
+# Mock docker for the deploy script. The schema label comes from
+# MOCK_SCHEMA_LABEL; unset means the label is absent ("<no value>",
+# which is what `docker image inspect` prints for a missing label).
+cat >"$mockbin/docker" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in
+  "image inspect")
+    format=""
+    prev=""
+    for arg in "$@"; do
+      if [ "$prev" = "--format" ]; then format="$arg"; fi
+      prev="$arg"
+    done
+    case "$format" in
+      *schema-version*) printf '%s\n' "${MOCK_SCHEMA_LABEL-<no value>}" ;;
+      *created*) printf '%s\n' "${MOCK_CREATED:-2026-12-07T00:00:00Z}" ;;
+    esac
+    ;;
+  "image ls") ;;
+  pull) exit "${MOCK_PULL_EXIT:-0}" ;;
+  *) ;;
+esac
+exit 0
+EOF
+
+# Mock setpriv: drop its options and run the command as-is (the deploy
+# script uses it to run sqlite3 as uid 10001; tests are not root).
+cat >"$mockbin/setpriv" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --*) shift ;;
+    *) break ;;
+  esac
+done
+exec "$@"
+EOF
+chmod +x "$mockbin"/*
+export PATH="$mockbin:$PATH"
+
+reset_notify() { : >"$NOTIFY_LOG"; }
+
+# --- ota-box-notify ----------------------------------------------------
+
+notify_dir="$work/notify"
+mkdir -p "$notify_dir"
+printf 'OTA_ALERT_EMAIL=admin@example.com\nOTA_SMTP_FROM=OTA Box <no-reply@example.com>\n' \
+  >"$notify_dir/monitoring.env"
+: >"$notify_dir/msmtprc"
+OTA_BOX_MONITORING_ENV="$notify_dir/monitoring.env" \
+  OTA_BOX_MSMTPRC="$notify_dir/msmtprc" \
+  OTA_BOX_MSMTP_BIN="$mockbin/msmtp" \
+  "$repo_root/infra/monitoring/ota-box-notify.sh" \
+  "バックアップに失敗しました" "本文です"
+assert_eq "notify: exit status" 0 $?
+assert_contains "notify: MIME-Version header" "$MSMTP_CAPTURE" "MIME-Version: 1.0"
+assert_contains "notify: Content-Transfer-Encoding header" "$MSMTP_CAPTURE" \
+  "Content-Transfer-Encoding: 8bit"
+encoded="$(sed -n 's/^Subject: =?UTF-8?B?\(.*\)?=$/\1/p' "$MSMTP_CAPTURE")"
+decoded="$(printf '%s' "$encoded" | base64 -d)"
+assert_eq "notify: Subject is RFC 2047 encoded" \
+  "[OTA Box] バックアップに失敗しました" "$decoded"
+assert_contains "notify: body is passed through" "$MSMTP_CAPTURE" "本文です"
+
+rm -f "$MSMTP_CAPTURE"
+OTA_BOX_MONITORING_ENV="$notify_dir/absent.env" \
+  OTA_BOX_MSMTPRC="$notify_dir/absent-msmtprc" \
+  OTA_BOX_MSMTP_BIN="$mockbin/msmtp" \
+  "$repo_root/infra/monitoring/ota-box-notify.sh" "件名" "本文" 2>/dev/null
+assert_eq "notify: unconfigured is a no-op success" 0 $?
+if [ -e "$MSMTP_CAPTURE" ]; then
+  not_ok "notify: unconfigured sends nothing"
+else
+  ok "notify: unconfigured sends nothing"
+fi
+
+# --- ota-box-check -----------------------------------------------------
+
+run_check() { # disk_percent now_epoch
+  OTA_BOX_MONITORING_ENV="$work/absent-monitoring.env" \
+    OTA_DOMAIN="ota.example.com" \
+    OTA_BOX_NOTIFY_BIN="$mockbin/notify" \
+    OTA_BOX_CHECK_DF_PERCENT="$1" \
+    OTA_BOX_TLS_NOT_BEFORE="@0" \
+    OTA_BOX_TLS_NOT_AFTER="@34560000" \
+    OTA_BOX_NOW_EPOCH="$2" \
+    "$repo_root/infra/monitoring/ota-box-check.sh" >/dev/null 2>&1
+}
+
+# Certificate validity is 400 days (34560000s); a quarter remaining is
+# now = 34560000 - 8640000 = 25920000. Exactly a quarter is not an alert.
+reset_notify
+run_check 80 25920000
+assert_eq "check: disk at threshold and TLS at exactly 1/4 passes" 0 $?
+assert_eq "check: no notification when passing" "" "$(cat "$NOTIFY_LOG")"
+
+reset_notify
+run_check 81 25920000
+assert_eq "check: disk over threshold alerts" 1 $?
+assert_contains "check: disk alert is notified" "$NOTIFY_LOG" "ディスク使用率"
+
+reset_notify
+run_check 10 25920001
+assert_eq "check: TLS under 1/4 remaining alerts" 1 $?
+assert_contains "check: TLS alert is notified" "$NOTIFY_LOG" "TLS 証明書"
+
+reset_notify
+OTA_BOX_MONITORING_ENV="$work/absent-monitoring.env" \
+  OTA_DOMAIN="ota.example.com" \
+  OTA_BOX_NOTIFY_BIN="$mockbin/notify" \
+  OTA_BOX_CHECK_DF_PERCENT=10 \
+  OTA_BOX_TLS_NOT_BEFORE="not a date" \
+  OTA_BOX_TLS_NOT_AFTER="also not a date" \
+  "$repo_root/infra/monitoring/ota-box-check.sh" >/dev/null 2>&1
+assert_eq "check: unparsable TLS dates alert" 1 $?
+
+# --- ota-box-reboot-check ----------------------------------------------
+
+reboot_dir="$work/reboot"
+mkdir -p "$reboot_dir"
+run_reboot_check() { # now_epoch boot_id
+  OTA_BOX_REBOOT_STATE="$reboot_dir/state" \
+    OTA_BOX_REBOOT_REQUIRED="$reboot_dir/reboot-required" \
+    OTA_BOX_NOTIFY_BIN="$mockbin/notify" \
+    OTA_BOX_BOOT_ID="$2" \
+    OTA_BOX_NOW_EPOCH="$1" \
+    "$repo_root/infra/monitoring/ota-box-reboot-check.sh"
+}
+
+reset_notify
+: >"$reboot_dir/reboot-required"
+run_reboot_check 1000000 boot-a
+assert_eq "reboot-check: pending reboot under 3 days is quiet" \
+  "" "$(cat "$NOTIFY_LOG")"
+run_reboot_check $((1000000 + 3 * 86400 - 1)) boot-a
+assert_eq "reboot-check: still quiet just before 3 days" \
+  "" "$(cat "$NOTIFY_LOG")"
+run_reboot_check $((1000000 + 3 * 86400)) boot-a
+assert_contains "reboot-check: pending reboot of 3 days alerts" \
+  "$NOTIFY_LOG" "再起動待ち"
+run_reboot_check $((1000000 + 4 * 86400)) boot-a
+assert_eq "reboot-check: pending alert is sent only once" \
+  1 "$(grep -c '再起動待ち' "$NOTIFY_LOG")"
+
+reset_notify
+rm -f "$reboot_dir/reboot-required"
+run_reboot_check $((1000000 + 5 * 86400)) boot-b
+assert_contains "reboot-check: a reboot is notified" \
+  "$NOTIFY_LOG" "再起動が実行されました"
+
+# --- ota-box-backup ----------------------------------------------------
+
+backup_dir="$work/backup"
+mkdir -p "$backup_dir/data/db" "$backup_dir/data/builds"
+sqlite3 "$backup_dir/data/db/ota-box.sqlite3" "CREATE TABLE t (x);"
+printf 'build file\n' >"$backup_dir/data/builds/app.ipa"
+printf 'RESTIC_REPOSITORY=s3:example.invalid/bucket\nRESTIC_PASSWORD=test\n' \
+  >"$backup_dir/.env"
+run_backup() {
+  OTA_BOX_BASE_DIR="$backup_dir" \
+    OTA_BOX_NOTIFY_BIN="$mockbin/notify" \
+    OTA_BOX_RESTIC_BIN="$mockbin/restic" \
+    OTA_BOX_APP_UID="" \
+    "$repo_root/infra/backup/ota-box-backup.sh" >/dev/null 2>&1
+}
+
+reset_notify
+: >"$RESTIC_LOG"
+run_backup
+assert_eq "backup: exit status" 0 $?
+if [ -f "$backup_dir/backups/snapshot/db/ota-box.sqlite3" ]; then
+  ok "backup: SQLite snapshot is created"
+else
+  not_ok "backup: SQLite snapshot is created"
+fi
+assert_contains "backup: restic backup runs" "$RESTIC_LOG" "backup --tag ota-box"
+assert_contains "backup: restic forget keeps GFS generations" "$RESTIC_LOG" \
+  "forget --tag ota-box --keep-daily 14 --keep-weekly 4 --keep-monthly 6 --prune"
+
+reset_notify
+MOCK_RESTIC_EXIT=1 run_backup
+assert_eq "backup: restic failure fails the backup" 1 $?
+assert_contains "backup: failure is notified" "$NOTIFY_LOG" "バックアップに失敗"
+
+# --- ota-box-deploy schema compatibility -------------------------------
+
+digest="sha256:$(printf 'a%.0s' $(seq 1 64))"
+setup_deploy() { # name
+  deploy_base="$work/deploy-$1"
+  mkdir -p "$deploy_base/compose" "$deploy_base/data/db" \
+    "$deploy_base/state" "$deploy_base/backups/pre-deploy"
+  : >"$deploy_base/.env"
+  reset_notify
+}
+make_db() { # floor, or "empty" for a table with no rows, or "corrupt"
+  case "$1" in
+    corrupt) printf 'this is not a database\n' >"$deploy_base/data/db/ota-box.sqlite3" ;;
+    empty)
+      sqlite3 "$deploy_base/data/db/ota-box.sqlite3" \
+        "CREATE TABLE schema_migrations (version INTEGER, min_compatible_version INTEGER);"
+      ;;
+    *)
+      sqlite3 "$deploy_base/data/db/ota-box.sqlite3" \
+        "CREATE TABLE schema_migrations (version INTEGER, min_compatible_version INTEGER);
+         INSERT INTO schema_migrations VALUES (5, $1);"
+      ;;
+  esac
+}
+run_deploy() {
+  OTA_BOX_BASE_DIR="$deploy_base" \
+    OTA_BOX_NOTIFY_BIN="$mockbin/notify" \
+    "$repo_root/infra/deploy/ota-box-deploy.sh" "$digest" >/dev/null 2>&1
+}
+setup_deploy label-missing
+make_db 3
+history="$deploy_base/state/deploy-history.tsv"
+run_deploy
+assert_eq "deploy: missing schema label is refused" 1 $?
+assert_contains "deploy: refusal is recorded" "$history" "refused"
+assert_contains "deploy: refusal is notified" "$NOTIFY_LOG" "デプロイに失敗"
+
+setup_deploy label-invalid
+make_db 3
+MOCK_SCHEMA_LABEL="abc" run_deploy
+assert_eq "deploy: invalid schema label is refused" 1 $?
+
+setup_deploy label-too-old
+make_db 3
+MOCK_SCHEMA_LABEL=2 run_deploy
+assert_eq "deploy: schema older than the floor is refused" 1 $?
+
+setup_deploy label-ok
+make_db 3
+MOCK_SCHEMA_LABEL=3 run_deploy
+assert_eq "deploy: schema at the floor deploys" 0 $?
+history="$deploy_base/state/deploy-history.tsv"
+assert_contains "deploy: success is recorded" "$history" "success"
+
+setup_deploy db-corrupt
+make_db corrupt
+MOCK_SCHEMA_LABEL=5 run_deploy
+assert_eq "deploy: unreadable database is refused, not skipped" 1 $?
+assert_contains "deploy: unreadable database is notified" \
+  "$NOTIFY_LOG" "デプロイに失敗"
+
+setup_deploy db-absent
+run_deploy
+assert_eq "deploy: no database yet skips the schema check" 0 $?
+
+setup_deploy db-empty
+make_db empty
+run_deploy
+assert_eq "deploy: no migration record yet skips the schema check" 0 $?
+
+echo
+echo "shell tests: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

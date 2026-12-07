@@ -12,3 +12,14 @@
     cmd: docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
     chdir: "{{ ota_base_dir }}/compose"
     removes: "{{ ota_base_dir }}/compose/.env"
+
+- name: Reload systemd and enable the OTA Box timers
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop:
+    - ota-box-backup.timer
+    - ota-box-check.timer
+    - ota-box-reboot-check.timer

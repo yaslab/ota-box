@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the OTA Box reboot check at boot and daily
+
+[Timer]
+OnBootSec=5min
+OnCalendar=daily
+Persistent=true
+Unit=ota-box-reboot-check.service
+
+[Install]
+WantedBy=timers.target

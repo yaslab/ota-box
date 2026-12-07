@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the OTA Box backup daily
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+Persistent=true
+Unit=ota-box-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -27,6 +27,8 @@
     - { path: data/db, mode: "0755" }
     - { path: data/builds, mode: "0755" }
     - { path: backups/pre-deploy, mode: "0700" }
+    - { path: backups/snapshot, mode: "0700" }
+    - { path: backups/snapshot/db, mode: "0700" }
 
 - name: Install the production compose file
   ansible.builtin.copy:
@@ -88,3 +90,101 @@
       playbook: .env holds the [host] values, app.env the [app] values.
   loop: "{{ env_files.results }}"
   when: not item.stat.exists
+
+- name: Install the backup and monitoring scripts
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../{{ item.src }}"
+    dest: "/usr/local/sbin/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - { src: backup/ota-box-backup.sh, dest: ota-box-backup }
+    - { src: monitoring/ota-box-notify.sh, dest: ota-box-notify }
+    - { src: monitoring/ota-box-check.sh, dest: ota-box-check }
+    - { src: monitoring/ota-box-reboot-check.sh, dest: ota-box-reboot-check }
+
+- name: Install the monitoring environment
+  ansible.builtin.template:
+    src: monitoring.env.j2
+    dest: "{{ ota_base_dir }}/monitoring.env"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the systemd units for backup and monitoring
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - ota-box-backup.service
+    - ota-box-backup.timer
+    - ota-box-check.service
+    - ota-box-check.timer
+    - ota-box-reboot-check.service
+    - ota-box-reboot-check.timer
+  notify: Reload systemd and enable the OTA Box timers
+
+- name: Enable the backup and monitoring timers
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop:
+    - ota-box-backup.timer
+    - ota-box-check.timer
+    - ota-box-reboot-check.timer
+
+# Host-side alert mail: /etc/msmtprc is generated from the inventory
+# relay settings plus SMTP_PASSWORD in the host .env. The password is
+# never written into the repository or the inventory.
+- name: Read the host env file for the SMTP password
+  ansible.builtin.slurp:
+    src: "{{ ota_base_dir }}/.env"
+  register: host_env_file
+  # The whole host .env (GHCR_TOKEN, RESTIC_PASSWORD, ...) would otherwise
+  # show up base64-encoded in -v output.
+  no_log: true
+  when: env_files.results[0].stat.exists
+
+- name: Extract the SMTP password from the host env file
+  ansible.builtin.set_fact:
+    ota_smtp_password: >-
+      {{ (host_env_file.content | b64decode).splitlines()
+         | select('match', '^SMTP_PASSWORD=')
+         | map('regex_replace', '^SMTP_PASSWORD=', '')
+         | list | last | default('') }}
+  no_log: true
+  when: env_files.results[0].stat.exists
+
+- name: Install the msmtp configuration for host alert mail
+  ansible.builtin.template:
+    src: msmtprc.j2
+    dest: /etc/msmtprc
+    owner: root
+    group: root
+    mode: "0600"
+  # --diff would otherwise print the SMTP password.
+  no_log: true
+  when:
+    - ota_alert_email | default('') | length > 0
+    - ota_smtp_host | default('') | length > 0
+    - ota_smtp_from | default('') | length > 0
+    - ota_smtp_user | default('') | length > 0
+    - ota_smtp_password | default('') | length > 0
+
+- name: Warn when host alert mail or backup is not configured yet
+  ansible.builtin.debug:
+    msg: >-
+      Host alert mail / backup may not be configured yet: set
+      ota_alert_email and the ota_smtp_* inventory values plus
+      SMTP_PASSWORD, RESTIC_REPOSITORY, RESTIC_PASSWORD and the AWS_*
+      values in {{ ota_base_dir }}/.env, then run `restic init` once
+      against the contracted storage (docs/design/infrastructure.md).
+  when: >-
+    (ota_alert_email | default('') | length == 0)
+    or (ota_smtp_password | default('') | length == 0)

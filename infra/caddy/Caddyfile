@@ -70,6 +70,20 @@
 	# it (size-capped in the compose file) and Vector collects it from Docker
 	# in phase 1.5 (docs/spec.md §10).
 	log {
-		format json
+		# Redact token-bearing path segments (and drop the query string
+		# on those paths),
+		# matching the API server's own request log (docs/spec.md §10,
+		# docs/design/infrastructure.md). Cookie / Authorization /
+		# Referer headers are dropped as well: they can carry the session
+		# ID, an API token, or a token-bearing URL.
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "^((?:/(?:d|i|activate|password-reset|totp-reset)|/auth/(?:activate|password-reset|totp-reset)|/api/distribution-pages)/)[^/?]+(/[^?]*)?(?:\?.*)?$" "$1***$2"
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				request>headers>Referer delete
+			}
+		}
 	}
 }
