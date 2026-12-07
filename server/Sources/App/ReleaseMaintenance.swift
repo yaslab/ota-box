@@ -9,11 +9,9 @@ import SQLiteNIO
 /// `maxAgeDays`. Protected releases and each app's newest active release
 /// are always excluded, as are releases pinned by a distribution page
 /// that is neither revoked nor expired (docs/spec.md §10).
-/// `extraExcludedReleaseIDs` remains as an additional exclusion hook.
 struct RetentionPolicy: Sendable {
     var keepLatest = 10
     var maxAgeDays = 90
-    var extraExcludedReleaseIDs: Set<Int> = []
 }
 
 enum ReleaseMaintenance {
@@ -59,7 +57,6 @@ enum ReleaseMaintenance {
                       release.status == "active" || release.status == "disabled",
                       !release.isProtected,
                       release.id != newestActiveID,
-                      !policy.extraExcludedReleaseIDs.contains(release.id),
                       !pinnedReleaseIDs.contains(release.id)
                 else { continue }
 
