@@ -35,6 +35,7 @@ OTA Box（テストビルドの自前配布サーバー）の開発ガイド。�
 ota-box/
 ├── README.md / AGENTS.md / LICENSE
 ├── compose.dev.yaml        # ローカル開発用
+├── .devcontainer/          # Dev Container（開発環境）
 ├── .env.example            # .env の雛形（実物は置かない）
 ├── .gitignore
 ├── docs/                   # spec.md、adr/、design/、plan/、notes/

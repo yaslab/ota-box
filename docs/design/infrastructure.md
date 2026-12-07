@@ -1,6 +1,6 @@
 # インフラ・運用設計
 
-仕様書（`docs/spec.md` セクション4、10）の要件を実現するための詳細を書く。バージョンの固定と更新、ホストの構成とデプロイ、OpenAPI 定義の検査、Swift のコードの整形、大きなファイルの受け取りと送出、SQLite の設定、バックアップ、MVP の最小限の監視、構造化ログを書く。
+仕様書（`docs/spec.md` セクション4、10）の要件を実現するための詳細を書く。バージョンの固定と更新、ホストの構成とデプロイ、OpenAPI 定義の検査、Swift のコードの整形、開発環境（Dev Container）、大きなファイルの受け取りと送出、SQLite の設定、バックアップ、MVP の最小限の監視、構造化ログを書く。
 
 ## バージョンの固定と更新
 
@@ -139,6 +139,16 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
   image=$(sed -n 's/^FROM \(.*swift:[^ ]*\) AS build$/\1/p' server/Dockerfile)
   docker run --rm -v "$PWD/server:/src" -w /src "$image" swift format -i --parallel -r Sources Tests Package.swift
   ```
+
+## Dev Container（開発環境）
+
+開発環境を CI と揃えるため、Dev Container（`.devcontainer/`）を用意する。手元やクラウドの環境ごとに Swift のバージョンや道具が違い、ビルド・テスト・lint の結果が変わることを防ぐ。
+
+- ベースイメージは `server/Dockerfile` のビルド段階と同じイメージ（タグとダイジェストで固定）を `.devcontainer/Dockerfile` で指定する。CI の `devcontainer-check` ジョブが2つの Dockerfile のイメージの一致と `devcontainer.json` が JSON として読めることを確かめ、ずれていれば失敗する。Dev Container 自体のビルドは CI では確かめない
+- 道具は、公式の Dev Container Features（common-utils、git、Node.js）と、`.devcontainer/Dockerfile` の apt（shellcheck、sqlite3）で入れる。Node.js は OpenAPI lint（上記「OpenAPI 定義の検査」）と Web UI の QR テストに、shellcheck と sqlite3 はシェルスクリプトのテストに使う。エディタの拡張は Swift（`swiftlang.swift-vscode`）を指定する
+- 更新は Dependabot で追従する。Features は `devcontainers`（ディレクトリは `/`）、ベースイメージは `docker`（ディレクトリは `/.devcontainer`）。Dependabot は `server/Dockerfile` と `.devcontainer/Dockerfile` を別々の PR で更新するため、Swift イメージの更新は両方の Dockerfile を同じ PR で揃える（揃うまで CI の `devcontainer-check` が失敗する）
+- 使い方: Dev Container 対応のエディタ（VS Code など）でリポジトリを開き、コンテナで開き直す。コンテナの中では `server/` で `swift build` / `swift test` / `swift format lint --strict -r Sources Tests Package.swift`、`tools/openapi-lint/` で `npm ci` と `npm run lint` がそのまま実行できる。API サーバーを直接起動して確かめる場合はポート 8080 が転送される
+- `compose.dev.yaml`（API + Mailpit）とは別々に使う。Dev Container は編集・ビルド・テスト・lint のためのもので、Docker-in-Docker は入れない。`compose.dev.yaml` はホスト側で起動し、Web UI・認証・メールの確認に使う。両方を同時に使う場合、API サーバーのポート 8080 が重ならないようにする
 
 ## GHCR の掃除
 

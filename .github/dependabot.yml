@@ -28,3 +28,16 @@ updates:
     directory: /infra/compose
     schedule:
       interval: weekly
+  # Dev Container Features in .devcontainer/devcontainer.json.
+  # Dependabot looks for devcontainer.json from the root directory.
+  - package-ecosystem: devcontainers
+    directory: /
+    schedule:
+      interval: weekly
+  # The Dev Container base image. It must match the build stage of
+  # server/Dockerfile; CI fails when the two drift apart, so a Swift
+  # image bump has to update both Dockerfiles in one pull request.
+  - package-ecosystem: docker
+    directory: /.devcontainer
+    schedule:
+      interval: weekly
