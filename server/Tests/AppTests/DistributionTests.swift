@@ -179,10 +179,11 @@ final class DistributionTests: XCTestCase {
                 json: [
                     "app_id": iosApp.id, "name": "社内用",
                     "release_mode": "pinned", "pinned_release_id": release.release.id,
-                    "user_ids": [tester.id, tester.id],
+                    "user_ids": [tester.id],
                 ],
                 cookie: admin.cookie, csrf: admin.csrf
             )
+            XCTAssertEqual(created.status, .created, "\(created.json)")
             let pageID = created.json["id"] as? Int
             let pageToken = created.json["page_token"] as? String
 
@@ -315,20 +316,15 @@ final class DistributionTests: XCTestCase {
 
     func testIOSDownloadTokenIconIPAAndRevocation() async throws {
         // No extracted icon: icon.png must still answer 200 with the
-        // fallback image, and the manifest must still list the images.
+        // fallback image.
         let fixture = try await makeDistributionFixture(
-            appName: "My & App", version: "2.0",
-            provisionedDevices: ["00008110-000A1B2C3D4E5F60"]
+            appName: "My & App", version: "2.0"
         )
         let env = fixture.env
         let app = makeTestApp(env)
         let tester = fixture.tester
         let iosApp = fixture.app
         let release = (release: fixture.release, artifact: fixture.artifact)
-        _ = try await DeviceRepository(db: env.db).register(
-            userID: tester.id, udid: "00008110-000a1b2c3d4e5f60",
-            product: "iPhone16,1", osVersion: "18.0"
-        )
 
         try await app.test(.router) { client in
             let admin = try await testLogin(client, email: "admin@example.com")
@@ -929,9 +925,8 @@ final class DistributionTests: XCTestCase {
     }
 
     /// A disabled pinned release: download-unavailable with no token
-    /// issued, issued tokens rejected, but the page stays editable
-    /// when the target is unchanged. Also covers PATCH validation and
-    /// that re-pinning does not invalidate an issued token.
+    /// issued, issued tokens rejected. Also covers that re-pinning
+    /// does not invalidate an issued token.
     func testDisabledPinnedReleaseIsDownloadUnavailable() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)

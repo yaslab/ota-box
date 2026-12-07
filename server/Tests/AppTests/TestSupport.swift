@@ -388,10 +388,8 @@ func insertTestRelease(
     iconPath: String? = nil,
     status: String = "active",
     createdAt: String? = nil,
-    isProtected: Bool = false,
     releaseNotes: String? = nil,
-    storagePrefix: String = "fixture",
-    fixtureContent: String? = nil
+    storagePrefix: String = "fixture"
 ) async throws -> (release: ReleaseRecord, artifact: ArtifactRecord) {
     let storagePath = "\(appID)/\(storagePrefix)-\(version)-\(UUID().uuidString)/\(fileName)"
     let filePath = (env.config.buildsDir as NSString).appendingPathComponent(storagePath)
@@ -399,7 +397,7 @@ func insertTestRelease(
         at: URL(fileURLWithPath: filePath).deletingLastPathComponent(),
         withIntermediateDirectories: true
     )
-    try Data((fixtureContent ?? "fixture-\(version)").utf8).write(to: URL(fileURLWithPath: filePath))
+    try Data("fixture-\(version)".utf8).write(to: URL(fileURLWithPath: filePath))
     if let iconPath {
         let iconFilePath = (env.config.buildsDir as NSString).appendingPathComponent(iconPath)
         try FileManager.default.createDirectory(
@@ -418,19 +416,17 @@ func insertTestRelease(
             signingCertExpiresAt: nil, provisionedDevices: provisionedDevices
         )]
     )
-    if iconPath != nil || status != "active" || createdAt != nil || isProtected {
+    if iconPath != nil || status != "active" || createdAt != nil {
         try await env.db.execute(
             """
             UPDATE releases
-            SET icon_path = ?, status = ?, created_at = COALESCE(?, created_at),
-                is_protected = ?
+            SET icon_path = ?, status = ?, created_at = COALESCE(?, created_at)
             WHERE id = ?
             """,
             [
                 iconPath.map(SQLiteData.text) ?? .null,
                 .text(status),
                 createdAt.map(SQLiteData.text) ?? .null,
-                .integer(isProtected ? 1 : 0),
                 .integer(release.id),
             ]
         )
@@ -466,15 +462,5 @@ func makeDistributionFixture(
     return DistributionFixture(
         env: env, tester: tester, app: app,
         release: inserted.release, artifact: inserted.artifact
-    )
-}
-
-/// Creates a distribution page as the admin and returns the response.
-func createTestPage<C: TestClientProtocol>(
-    _ client: C, admin: (cookie: String, csrf: String), json: [String: Any]
-) async throws -> TestHTTPResult {
-    try await testCall(
-        client, .post, "/api/pages", json: json,
-        cookie: admin.cookie, csrf: admin.csrf
     )
 }
