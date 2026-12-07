@@ -1,5 +1,19 @@
 # Local development stack: API server + a mock SMTP server (Mailpit).
-# Usage: docker compose -f compose.dev.yaml up --build
+#
+# Usage:
+#   echo "MASTER_KEY=$(openssl rand -base64 32)" > .env
+#   docker compose -f compose.dev.yaml up --build
+#   docker compose -f compose.dev.yaml exec api \
+#     /app/ota-box create-admin --email you@example.com --name YourName
+#
+# The Web UI is at http://localhost:8080 and captured mail (including the
+# admin invitation) at http://localhost:8025. Keep the same MASTER_KEY
+# across restarts: existing data cannot be decrypted with a different key.
+#
+# There is no Caddy in this stack, so authorized build downloads return
+# an X-Accel-Redirect header with an empty body. Use this stack to check
+# the UI, authentication, and uploads; real downloads and iOS OTA
+# installation need the production stack behind an HTTPS domain.
 services:
   api:
     build:
@@ -8,10 +22,17 @@ services:
       HOST: 0.0.0.0
       PORT: "8080"
       TZ: ${OTA_TIMEZONE:-Asia/Tokyo}
+      DATA_DIR: /data
+      MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY in .env (see the usage note above)}
+      MASTER_KEY_GENERATION: ${MASTER_KEY_GENERATION:-1}
+      PUBLIC_BASE_URL: http://localhost:8080
       SMTP_HOST: mail
       SMTP_PORT: "1025"
+      SMTP_SECURITY: none
     ports:
       - "8080:8080"
+    volumes:
+      - api-data:/data
     depends_on:
       - mail
 
@@ -22,3 +43,6 @@ services:
       - "8025:8025"
       # SMTP
       - "1025:1025"
+
+volumes:
+  api-data:
