@@ -290,9 +290,9 @@ final class AuthService: Sendable {
 
     func verifySecondFactor(preAuthRawID: String, code: String, ip: String, userAgent: String?) async throws -> TOTPVerification {
         guard let peeked = try await sessions.peek(rawID: preAuthRawID), !peeked.totpVerified,
-              let user = try await users.findByID(peeked.userID), user.isActive,
-              let session = try await sessions.validate(rawID: preAuthRawID, role: user.role),
-              !session.totpVerified
+            let user = try await users.findByID(peeked.userID), user.isActive,
+            let session = try await sessions.validate(rawID: preAuthRawID, role: user.role),
+            !session.totpVerified
         else { return .preAuthInvalid }
         try await checkSecondFactorRateLimit(ip: ip, email: user.email)
 
@@ -376,9 +376,9 @@ final class AuthService: Sendable {
     /// Validates a full session cookie and returns the user and session.
     func authenticateSession(rawID: String) async throws -> (UserRecord, SessionRecord)? {
         guard let peeked = try await sessions.peek(rawID: rawID), peeked.totpVerified,
-              let user = try await users.findByID(peeked.userID), user.isActive,
-              let session = try await sessions.validate(rawID: rawID, role: user.role),
-              session.totpVerified
+            let user = try await users.findByID(peeked.userID), user.isActive,
+            let session = try await sessions.validate(rawID: rawID, role: user.role),
+            session.totpVerified
         else { return nil }
         return (user, session)
     }
@@ -397,7 +397,7 @@ final class AuthService: Sendable {
     func beginActivation(rawToken: String, password: String, ip: String) async throws -> BeginSetupResult {
         try await checkRateLimit(ip: ip, email: nil)
         guard let token = try await oneTimeTokens.findValid(raw: rawToken, kind: "activation"),
-              let user = try await users.findByID(token.userID), user.status == "invited"
+            let user = try await users.findByID(token.userID), user.status == "invited"
         else { return .invalidToken }
         do {
             try Passwords.validate(password, email: user.email)
@@ -425,7 +425,7 @@ final class AuthService: Sendable {
     /// the account and issues recovery codes.
     func confirmActivation(rawToken: String, code: String, ip: String) async throws -> ConfirmSetupResult {
         guard let token = try await oneTimeTokens.findValid(raw: rawToken, kind: "activation"),
-              let user = try await users.findByID(token.userID), user.status == "invited"
+            let user = try await users.findByID(token.userID), user.status == "invited"
         else { return .invalidToken }
         // Confirming a setup is a code-guessing surface of its own: rate
         // limit it per IP and per account, separately from (and in
@@ -483,7 +483,7 @@ final class AuthService: Sendable {
     /// compromised mailbox alone cannot take over the account.
     func completePasswordReset(rawToken: String, password: String, code: String, ip: String) async throws -> CompleteResetResult {
         guard let token = try await oneTimeTokens.findValid(raw: rawToken, kind: "password_reset"),
-              let user = try await users.findByID(token.userID), user.isActive
+            let user = try await users.findByID(token.userID), user.isActive
         else { return .invalidToken }
         try await checkRateLimit(ip: ip, email: user.email)
         do {
@@ -518,9 +518,11 @@ final class AuthService: Sendable {
     private func verifyTOTP(user: UserRecord, code: String) async throws -> Bool {
         guard let encrypted = user.totpSecretEncrypted else { return false }
         let secret = try keys.decrypt(encrypted, for: .totpEncryption)
-        guard let matchedStep = TOTP.verify(
-            secret: secret, code: code, at: Date(), lastUsedStep: user.totpLastUsedStep.map(Int64.init)
-        ) else { return false }
+        guard
+            let matchedStep = TOTP.verify(
+                secret: secret, code: code, at: Date(), lastUsedStep: user.totpLastUsedStep.map(Int64.init)
+            )
+        else { return false }
         return try await users.consumeTOTPStep(userID: user.id, step: Int(matchedStep))
     }
 
@@ -545,8 +547,8 @@ final class AuthService: Sendable {
     /// compromised mailbox alone cannot register a new TOTP device.
     func beginTOTPReset(rawToken: String, password: String, ip: String) async throws -> BeginTOTPResetResult {
         guard let token = try await oneTimeTokens.findValid(raw: rawToken, kind: "totp_reset"),
-              let user = try await users.findByID(token.userID), user.isActive,
-              let hash = user.passwordHash
+            let user = try await users.findByID(token.userID), user.isActive,
+            let hash = user.passwordHash
         else { return .invalidToken }
         try await checkRateLimit(ip: ip, email: user.email)
         guard await PasswordExecutor.verify(password, against: hash) else {
@@ -562,7 +564,7 @@ final class AuthService: Sendable {
 
     func confirmTOTPReset(rawToken: String, code: String, ip: String) async throws -> ConfirmSetupResult {
         guard let token = try await oneTimeTokens.findValid(raw: rawToken, kind: "totp_reset"),
-              let user = try await users.findByID(token.userID), user.isActive
+            let user = try await users.findByID(token.userID), user.isActive
         else { return .invalidToken }
         try await checkSecondFactorRateLimit(ip: ip, email: user.email)
         let key = CryptoHelpers.sha256Hex(rawToken)
@@ -656,7 +658,7 @@ final class AuthService: Sendable {
         }
         let disabling = status == "disabled" && user.status != "disabled"
         let demoting = role != nil && role != "admin" && user.role == "admin"
-        if (disabling || demoting), user.isActive, user.isAdmin {
+        if disabling || demoting, user.isActive, user.isAdmin {
             let admins = try await users.activeAdmins()
             if admins.count <= 1 {
                 throw AuthFlowError.conflict("最後の有効な管理者は無効化・降格できません")

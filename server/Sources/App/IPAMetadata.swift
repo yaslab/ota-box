@@ -34,10 +34,12 @@ enum IPAMetadataExtractor {
     static let iconCap = 30 * 1024 * 1024
 
     static func extract(from zip: ZipArchive) throws -> IPAMetadata {
-        guard let infoEntry = zip.firstEntry(matching: { name in
-            name.hasPrefix("Payload/") && name.hasSuffix(".app/Info.plist")
-                && name.dropFirst("Payload/".count).dropLast(".app/Info.plist".count).contains("/") == false
-        }) else {
+        guard
+            let infoEntry = zip.firstEntry(matching: { name in
+                name.hasPrefix("Payload/") && name.hasSuffix(".app/Info.plist")
+                    && name.dropFirst("Payload/".count).dropLast(".app/Info.plist".count).contains("/") == false
+            })
+        else {
             throw ExtractError.infoPlistNotFound
         }
         let appPrefix = String(infoEntry.name.dropLast("Info.plist".count)) // Payload/<name>.app/
@@ -103,7 +105,8 @@ enum IPAMetadataExtractor {
         var baseNames: [String] = []
         func collectIconNames(from dict: [String: Any]) {
             if let primary = dict["CFBundlePrimaryIcon"] as? [String: Any],
-               let files = primary["CFBundleIconFiles"] as? [String] {
+                let files = primary["CFBundleIconFiles"] as? [String]
+            {
                 baseNames.append(contentsOf: files)
             }
             if let files = dict["CFBundleIconFiles"] as? [String] {
@@ -124,7 +127,7 @@ enum IPAMetadataExtractor {
         }
         let matches = zip.entries.filter { candidates.contains($0.name) }
         guard let largest = matches.max(by: { $0.uncompressedSize < $1.uncompressedSize }),
-              let iconData = try? zip.read(largest, maxSize: iconCap)
+            let iconData = try? zip.read(largest, maxSize: iconCap)
         else { return nil }
         return PNGConverter.convertCgBIToStandard(iconData)
     }

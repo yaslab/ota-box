@@ -24,7 +24,8 @@ enum TOTP {
         let mac = HMAC<Insecure.SHA1>.authenticationCode(for: counterData, using: SymmetricKey(data: secret))
         let hash = [UInt8](mac)
         let offset = Int(hash[hash.count - 1] & 0x0f)
-        let binary = (UInt32(hash[offset] & 0x7f) << 24)
+        let binary =
+            (UInt32(hash[offset] & 0x7f) << 24)
             | (UInt32(hash[offset + 1]) << 16)
             | (UInt32(hash[offset + 2]) << 8)
             | UInt32(hash[offset + 3])

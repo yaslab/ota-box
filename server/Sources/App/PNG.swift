@@ -46,7 +46,7 @@ enum PNGConverter {
         // on unchecked values can overflow and trap. 4096 per side is far
         // beyond any app icon (the largest are a few hundred pixels).
         guard bitDepth == 8, interlace == 0,
-              width > 0, height > 0, width <= 4096, height <= 4096
+            width > 0, height > 0, width <= 4096, height <= 4096
         else { return nil }
         let bytesPerPixel: Int
         switch colorType {
@@ -63,7 +63,7 @@ enum PNGConverter {
         let rowBytes = width * bytesPerPixel
         let expectedSize = height * (rowBytes + 1)
         guard let inflated = try? Inflate.inflate(idat, maxOutput: expectedSize),
-              inflated.count == expectedSize
+            inflated.count == expectedSize
         else { return nil }
 
         guard let unfiltered = unfilter([UInt8](inflated), width: width, height: height, bytesPerPixel: bytesPerPixel) else {

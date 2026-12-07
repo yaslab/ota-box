@@ -8,7 +8,6 @@ import XCTest
 
 @testable import App
 
-
 final class DeviceTests: XCTestCase {
     func testDeviceDuplicateHoldApproveReject() async throws {
         let env = try await makeAppTestEnv()
@@ -172,10 +171,10 @@ final class DeviceTests: XCTestCase {
         try await app.test(.router) { client in
             let admin = try await testLogin(client, email: "admin@example.com")
             let csv = """
-            udid,user_id,product,os_version
-            00008101-0000000000000001,\(user.id),"iPhone16,1",18.0
-            00008101-0000000000000002,,,
-            """
+                udid,user_id,product,os_version
+                00008101-0000000000000001,\(user.id),"iPhone16,1",18.0
+                00008101-0000000000000002,,,
+                """
             let result = try await testCall(
                 client, .post, "/api/devices",
                 rawBody: Data(csv.utf8), contentType: "text/csv",
@@ -225,7 +224,8 @@ final class DeviceTests: XCTestCase {
         let user = try await seedTestUser(env: env, email: "a@example.com")
         try await app.test(.router) { client in
             let admin = try await testLogin(client, email: "admin@example.com")
-            let csv = "udid,user_id,product,os_version\r\n"
+            let csv =
+                "udid,user_id,product,os_version\r\n"
                 + "00008101-0000000000000001,abc,,\r\n"
                 + "NOT-A-UDID,,,\r\n"
                 + "00008101-0000000000000002,\(user.id),,\r\n"

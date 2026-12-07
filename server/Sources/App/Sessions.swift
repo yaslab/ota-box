@@ -41,7 +41,8 @@ struct SessionRepository: Sendable {
     func create(userID: Int, role: String, totpVerified: Bool, ipAddress: String?, userAgent: String?, now: Date = Date()) async throws -> CreatedSession {
         let rawID = CryptoHelpers.randomToken()
         let csrf = CryptoHelpers.randomToken()
-        let lifetime = totpVerified
+        let lifetime =
+            totpVerified
             ? min(Self.idleLifetime(role: role), Self.absoluteLifetime(role: role))
             : Self.preAuthLifetime
         let expires = now.addingTimeInterval(lifetime)
@@ -142,8 +143,8 @@ struct SessionRepository: Sendable {
 
     static func record(from row: SQLiteRow) -> SessionRecord? {
         guard let created = Timestamp.parse(row.column("created_at")?.string ?? ""),
-              let last = Timestamp.parse(row.column("last_accessed_at")?.string ?? ""),
-              let expires = Timestamp.parse(row.column("expires_at")?.string ?? "")
+            let last = Timestamp.parse(row.column("last_accessed_at")?.string ?? ""),
+            let expires = Timestamp.parse(row.column("expires_at")?.string ?? "")
         else { return nil }
         return SessionRecord(
             id: Int(row.column("id")?.integer ?? 0),

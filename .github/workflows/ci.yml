@@ -28,9 +28,8 @@ jobs:
       - name: Lint docs/design/api/openapi.yaml
         run: npm run lint
 
-  # swift format lint with server/.swift-format (ADR-0012). Findings are
-  # warnings only and do not fail the job until the existing code has been
-  # formatted. Runs in the Swift image of the Dockerfile build stage, read
+  # swift format lint with server/.swift-format (ADR-0012). --strict makes
+  # any finding fail the job, so unformatted code cannot be merged. Runs in the Swift image of the Dockerfile build stage, read
   # from the Dockerfile so the version stays the build's one and follows
   # its Dependabot updates. A job of its own so it runs alongside the long
   # build.
@@ -44,7 +43,7 @@ jobs:
           image=$(sed -n 's/^FROM \(.*swift:[^ ]*\) AS build$/\1/p' server/Dockerfile)
           test -n "$image"
           docker run --rm -v "$PWD/server:/src:ro" -w /src "$image" \
-            swift format lint --parallel -r Sources Tests Package.swift
+            swift format lint --strict --parallel -r Sources Tests Package.swift
 
   # The Web UI's hand-written QR encoder, checked against known output
   # matrices. A job of its own so a QR failure is not reported as an
@@ -136,9 +135,10 @@ jobs:
         # (docs/spec.md §4). Derived from the migrations here, then
         # checked against the binary's own `schema-version` output
         # after the image build, so the label cannot drift from the
-        # code that ships.
+        # code that ships. Newlines are folded first so the match does not
+        # depend on how swift format wraps the Migration( arguments.
         run: |
-          version=$(grep -Eo 'Migration\(version: [0-9]+' server/Sources/App/Migrations.swift | grep -Eo '[0-9]+' | sort -n | tail -n 1)
+          version=$(tr '\n' ' ' < server/Sources/App/Migrations.swift | grep -Eo 'Migration\([[:space:]]*version: [0-9]+' | grep -Eo '[0-9]+' | sort -n | tail -n 1)
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR

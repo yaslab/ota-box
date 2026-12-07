@@ -35,7 +35,8 @@ enum ClientAddress {
     /// returned only when there is no peer at all (in-process tests).
     static func resolve(peerAddress: String?, forwardedFor: String?) -> String {
         if let peerAddress, isTrustedProxyPeer(peerAddress), let forwardedFor {
-            let first = forwardedFor.split(separator: ",").first?
+            let first =
+                forwardedFor.split(separator: ",").first?
                 .trimmingCharacters(in: .whitespaces) ?? ""
             if !first.isEmpty {
                 return first
@@ -50,7 +51,8 @@ enum ClientAddress {
         if ip == "::1" { return true }
         let lower = ip.lowercased()
         if lower.hasPrefix("fe8") || lower.hasPrefix("fe9")
-            || lower.hasPrefix("fea") || lower.hasPrefix("feb") {
+            || lower.hasPrefix("fea") || lower.hasPrefix("feb")
+        {
             return true // fe80::/10 link-local
         }
         if lower.hasPrefix("fc") || lower.hasPrefix("fd") {
@@ -58,7 +60,7 @@ enum ClientAddress {
         }
         let parts = ip.split(separator: ".")
         guard parts.count == 4, let first = Int(parts[0]), let second = Int(parts[1]),
-              parts.allSatisfy({ Int($0) != nil && (0...255).contains(Int($0)!) })
+            parts.allSatisfy({ Int($0) != nil && (0...255).contains(Int($0)!) })
         else { return false }
         if first == 127 || first == 10 { return true }
         if first == 172, (16...31).contains(second) { return true }

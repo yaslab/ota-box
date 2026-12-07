@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import App
 
 /// Unit tests for DistributionService's display-target and history
@@ -10,14 +11,16 @@ final class DistributionServiceTests: XCTestCase {
         let created = try await ReleaseRepository(db: env.db).create(
             appID: appID, version: version, buildNumber: "1",
             releaseNotes: nil, uploadedByUserID: nil, uploadedByTokenID: nil,
-            artifacts: [NewArtifact(
-                kind: "android-apk", abi: nil, fileName: "app.apk",
-                storagePath: "\(appID)/fixture-\(version)/app.apk",
-                size: 3, sha256: String(repeating: "0", count: 64),
-                contentType: "application/octet-stream",
-                profileType: nil, profileExpiresAt: nil,
-                signingCertExpiresAt: nil, provisionedDevices: []
-            )]
+            artifacts: [
+                NewArtifact(
+                    kind: "android-apk", abi: nil, fileName: "app.apk",
+                    storagePath: "\(appID)/fixture-\(version)/app.apk",
+                    size: 3, sha256: String(repeating: "0", count: 64),
+                    contentType: "application/octet-stream",
+                    profileType: nil, profileExpiresAt: nil,
+                    signingCertExpiresAt: nil, provisionedDevices: []
+                )
+            ]
         )
         return created.release
     }

@@ -40,9 +40,10 @@ enum ReleaseMaintenance {
             """,
             [.text(Timestamp.format(now))]
         )
-        let pinnedReleaseIDs = Set(pinnedRows.compactMap {
-            $0.column("pinned_release_id")?.integer.map { Int($0) }
-        })
+        let pinnedReleaseIDs = Set(
+            pinnedRows.compactMap {
+                $0.column("pinned_release_id")?.integer.map { Int($0) }
+            })
         var deletedIDs: [Int] = []
         var freedBytes = 0
 
@@ -53,11 +54,11 @@ enum ReleaseMaintenance {
             let newestActiveID = releases.first { $0.status == "active" }?.id
             for (index, release) in releases.enumerated() {
                 guard index >= policy.keepLatest,
-                      release.createdAt < cutoff,
-                      release.status == "active" || release.status == "disabled",
-                      !release.isProtected,
-                      release.id != newestActiveID,
-                      !pinnedReleaseIDs.contains(release.id)
+                    release.createdAt < cutoff,
+                    release.status == "active" || release.status == "disabled",
+                    !release.isProtected,
+                    release.id != newestActiveID,
+                    !pinnedReleaseIDs.contains(release.id)
                 else { continue }
 
                 let artifacts = try await ReleaseRepository(db: db).artifacts(releaseID: release.id)
@@ -88,7 +89,8 @@ enum ReleaseMaintenance {
                 // be empty — it would otherwise delete recursively.)
                 for dir in parentDirs {
                     if let contents = try? FileManager.default.contentsOfDirectory(atPath: dir),
-                       contents.isEmpty {
+                        contents.isEmpty
+                    {
                         try? FileManager.default.removeItem(atPath: dir)
                     }
                 }
@@ -143,22 +145,24 @@ enum ReleaseMaintenance {
         for row in rows {
             let artifactID = Int(row.column("artifact_id")?.integer ?? 0)
             if let expires = row.column("profile_expires_at")?.string, expires <= horizon {
-                items.append(ExpiringItem(
-                    artifactID: artifactID,
-                    appName: row.column("app_name")?.string ?? "",
-                    version: row.column("version")?.string ?? "",
-                    buildNumber: row.column("build_number")?.string ?? "",
-                    kind: "profile", expiresAt: expires
-                ))
+                items.append(
+                    ExpiringItem(
+                        artifactID: artifactID,
+                        appName: row.column("app_name")?.string ?? "",
+                        version: row.column("version")?.string ?? "",
+                        buildNumber: row.column("build_number")?.string ?? "",
+                        kind: "profile", expiresAt: expires
+                    ))
             }
             if let expires = row.column("signing_cert_expires_at")?.string, expires <= horizon {
-                items.append(ExpiringItem(
-                    artifactID: artifactID,
-                    appName: row.column("app_name")?.string ?? "",
-                    version: row.column("version")?.string ?? "",
-                    buildNumber: row.column("build_number")?.string ?? "",
-                    kind: "signing_cert", expiresAt: expires
-                ))
+                items.append(
+                    ExpiringItem(
+                        artifactID: artifactID,
+                        appName: row.column("app_name")?.string ?? "",
+                        version: row.column("version")?.string ?? "",
+                        buildNumber: row.column("build_number")?.string ?? "",
+                        kind: "signing_cert", expiresAt: expires
+                    ))
             }
         }
         return items

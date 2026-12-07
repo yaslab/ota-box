@@ -72,7 +72,7 @@ struct AppConfig: Sendable {
     func prepareDatabasePath() throws {
         let fileManager = FileManager.default
         guard !fileManager.fileExists(atPath: databasePath),
-              fileManager.fileExists(atPath: legacyDatabasePath)
+            fileManager.fileExists(atPath: legacyDatabasePath)
         else { return }
         for suffix in ["", "-wal", "-shm"] {
             let source = legacyDatabasePath + suffix

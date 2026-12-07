@@ -18,7 +18,7 @@ import NIOCore
 
 private func webUIResponse() -> Response {
     guard let url = Bundle.module.url(forResource: "web-ui", withExtension: "html"),
-          let data = try? Data(contentsOf: url)
+        let data = try? Data(contentsOf: url)
     else {
         return jsonError(.internalServerError, "internal_error", "画面を読み込めません")
     }
@@ -26,12 +26,13 @@ private func webUIResponse() -> Response {
     headers.append(HTTPField(name: .cacheControl, value: "no-store"))
     headers.append(HTTPField(name: RouteHeaders.referrerPolicy, value: "no-referrer"))
     headers.append(HTTPField(name: .xContentTypeOptions, value: "nosniff"))
-    headers.append(HTTPField(
-        name: .contentSecurityPolicy,
-        value: "default-src 'self'; script-src 'self'; style-src 'self'; "
-            + "img-src 'self' data:; connect-src 'self'; "
-            + "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-    ))
+    headers.append(
+        HTTPField(
+            name: .contentSecurityPolicy,
+            value: "default-src 'self'; script-src 'self'; style-src 'self'; "
+                + "img-src 'self' data:; connect-src 'self'; "
+                + "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        ))
     return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: data)))
 }
 
@@ -40,7 +41,7 @@ private func webUIResponse() -> Response {
 /// shell with stale script.
 private func webUIAssetResponse(resource: String, contentType: String) -> Response {
     guard let url = Bundle.module.url(forResource: resource, withExtension: nil),
-          let data = try? Data(contentsOf: url)
+        let data = try? Data(contentsOf: url)
     else {
         return jsonError(.internalServerError, "internal_error", "画面を読み込めません")
     }

@@ -37,7 +37,8 @@ private struct UpdateAppRequest: Decodable {
         name = try container.decodeIfPresent(String.self, forKey: .name)
         platform = try container.decodeIfPresent(String.self, forKey: .platform)
         if container.contains(.bundle_id) {
-            bundle_id = try container.decodeNil(forKey: .bundle_id)
+            bundle_id =
+                try container.decodeNil(forKey: .bundle_id)
                 ? .some(nil)
                 : .some(try container.decode(String.self, forKey: .bundle_id))
         } else {
@@ -60,7 +61,8 @@ private struct UpdateReleaseRequest: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         if container.contains(.release_notes) {
-            release_notes = try container.decodeNil(forKey: .release_notes)
+            release_notes =
+                try container.decodeNil(forKey: .release_notes)
                 ? .some(nil)
                 : .some(try container.decode(String.self, forKey: .release_notes))
         } else {
@@ -232,7 +234,7 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
     router.get("api/apps/:id") { request, ctx -> Response in
         _ = try await requireAdmin(request, context: context)
         guard let id = ctx.parameters.get("id", as: Int.self),
-              let app = try await apps.findByID(id)
+            let app = try await apps.findByID(id)
         else {
             return jsonError(.notFound, "not_found", "アプリが見つかりません")
         }
@@ -243,7 +245,7 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         let admin = try await requireAdmin(request, context: context)
         try checkCSRF(request, session: admin.session, config: context.config)
         guard let id = ctx.parameters.get("id", as: Int.self),
-              let current = try await apps.findByID(id)
+            let current = try await apps.findByID(id)
         else {
             return jsonError(.notFound, "not_found", "アプリが見つかりません")
         }
@@ -259,7 +261,8 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         // §6.1). The repository re-checks this in the UPDATE itself.
         let platformChangeMessage = "リリースがあるアプリのプラットフォームは変更できません"
         if let platform = body.platform, platform != current.platform,
-           try await apps.hasReleases(appID: id) {
+            try await apps.hasReleases(appID: id)
+        {
             return jsonError(.conflict, "conflict", platformChangeMessage)
         }
         // Validate the app as it will be after the change: switching an
@@ -270,9 +273,11 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         ) {
             return jsonError(.badRequest, "bad_request", message)
         }
-        guard let app = try await apps.update(
-            id: id, name: body.name, platform: body.platform, bundleID: body.bundle_id
-        ) else {
+        guard
+            let app = try await apps.update(
+                id: id, name: body.name, platform: body.platform, bundleID: body.bundle_id
+            )
+        else {
             return jsonError(.notFound, "not_found", "アプリが見つかりません")
         }
         if let platform = body.platform, app.platform != platform {
@@ -295,7 +300,7 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
     router.get("api/apps/:id/releases") { request, ctx -> Response in
         _ = try await requireAdmin(request, context: context)
         guard let id = ctx.parameters.get("id", as: Int.self),
-              try await apps.findByID(id) != nil
+            try await apps.findByID(id) != nil
         else {
             return jsonError(.notFound, "not_found", "アプリが見つかりません")
         }
@@ -314,7 +319,8 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         }
         let service = UploadService(context: context, logger: logger)
         if let authorization = request.headers[.authorization],
-           authorization.hasPrefix("Bearer ") {
+            authorization.hasPrefix("Bearer ")
+        {
             // CI upload. Authentication comes first: without a valid
             // token the response must not reveal whether the app exists
             // (404 vs 401).
@@ -361,7 +367,7 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         let admin = try await requireAdmin(request, context: context)
         try checkCSRF(request, session: admin.session, config: context.config)
         guard let id = ctx.parameters.get("id", as: Int.self),
-              let current = try await releases.findByID(id)
+            let current = try await releases.findByID(id)
         else {
             return jsonError(.notFound, "not_found", "リリースが見つかりません")
         }
@@ -377,9 +383,11 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         if body.status != nil, current.status == "deleted" {
             return jsonError(.conflict, "conflict", deletedMessage)
         }
-        guard let release = try await releases.update(
-            id: id, releaseNotes: body.release_notes, status: body.status, isProtected: body.is_protected
-        ) else {
+        guard
+            let release = try await releases.update(
+                id: id, releaseNotes: body.release_notes, status: body.status, isProtected: body.is_protected
+            )
+        else {
             return jsonError(.notFound, "not_found", "リリースが見つかりません")
         }
         if let status = body.status, release.status != status {
@@ -493,7 +501,7 @@ func registerAppRoutes(router: Router<AppRequestContext>, context: AppContext, l
         let admin = try await requireAdmin(request, context: context)
         try checkCSRF(request, session: admin.session, config: context.config)
         guard let id = ctx.parameters.get("id", as: Int.self),
-              let device = try await devices.findByID(id)
+            let device = try await devices.findByID(id)
         else {
             return jsonError(.notFound, "not_found", "端末が見つかりません")
         }

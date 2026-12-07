@@ -72,7 +72,8 @@ struct JSONLogHandler: LogHandler {
         // line uses one field name; when the middleware's ID is already
         // present it wins, as that is the ID returned to the client.
         if let hummingbirdID = fields.removeValue(forKey: "hb.request.id"),
-           fields["request_id"] == nil {
+            fields["request_id"] == nil
+        {
             fields["request_id"] = hummingbirdID
         }
         if let error = event.error {
@@ -144,7 +145,8 @@ enum LogRedaction {
             // /totp-reset/{token}, /auth/activate/{token}/...,
             // /api/distribution-pages/{page_token}
             if ["d", "i", "activate", "password-reset", "totp-reset", "distribution-pages"]
-                .contains(String(segment)) {
+                .contains(String(segment))
+            {
                 redactNext = true
             }
         }
@@ -172,25 +174,30 @@ struct RequestLoggingMiddleware<Context: RequestContext>: RouterMiddleware {
         return try await RequestIDContext.$current.withValue(requestID) {
             do {
                 var response = try await next(request, context)
-                response.headers.append(HTTPField(
-                    name: RouteHeaders.xRequestID, value: requestID
-                ))
-                logger.info("request", metadata: [
-                    "request_id": .string(requestID),
-                    "method": .string(request.method.rawValue),
-                    "path": .string(LogRedaction.path(request.uri.path)),
-                    "status": .stringConvertible(response.status.code),
-                    "duration_ms": .stringConvertible(Self.durationMS(since: start)),
-                    "response_bytes": .stringConvertible(response.body.contentLength ?? 0),
-                ])
+                response.headers.append(
+                    HTTPField(
+                        name: RouteHeaders.xRequestID, value: requestID
+                    ))
+                logger.info(
+                    "request",
+                    metadata: [
+                        "request_id": .string(requestID),
+                        "method": .string(request.method.rawValue),
+                        "path": .string(LogRedaction.path(request.uri.path)),
+                        "status": .stringConvertible(response.status.code),
+                        "duration_ms": .stringConvertible(Self.durationMS(since: start)),
+                        "response_bytes": .stringConvertible(response.body.contentLength ?? 0),
+                    ])
                 return response
             } catch {
-                logger.error("request failed", metadata: [
-                    "request_id": .string(requestID),
-                    "method": .string(request.method.rawValue),
-                    "path": .string(LogRedaction.path(request.uri.path)),
-                    "duration_ms": .stringConvertible(Self.durationMS(since: start)),
-                ])
+                logger.error(
+                    "request failed",
+                    metadata: [
+                        "request_id": .string(requestID),
+                        "method": .string(request.method.rawValue),
+                        "path": .string(LogRedaction.path(request.uri.path)),
+                        "duration_ms": .stringConvertible(Self.durationMS(since: start)),
+                    ])
                 throw error
             }
         }
@@ -198,7 +205,8 @@ struct RequestLoggingMiddleware<Context: RequestContext>: RouterMiddleware {
 
     private static func durationMS(since start: ContinuousClock.Instant) -> Double {
         let duration = ContinuousClock.now - start
-        let milliseconds = Double(duration.components.seconds) * 1000
+        let milliseconds =
+            Double(duration.components.seconds) * 1000
             + Double(duration.components.attoseconds) / 1e15
         return (milliseconds * 10).rounded() / 10
     }

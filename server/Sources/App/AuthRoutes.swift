@@ -239,7 +239,8 @@ func registerAuthRoutes(router: Router<AppRequestContext>, context: AppContext) 
         // CSRF verification; without one there is nothing to protect and
         // the cookies are simply cleared.
         if let raw = cookies[SessionRepository.sessionCookieName],
-           let (_, session) = try await auth.authenticateSession(rawID: raw) {
+            let (_, session) = try await auth.authenticateSession(rawID: raw)
+        {
             try checkCSRF(request, session: session, config: context.config)
         }
         if let raw = cookies[SessionRepository.sessionCookieName] {
@@ -363,13 +364,14 @@ func registerAuthRoutes(router: Router<AppRequestContext>, context: AppContext) 
 
     router.get("account") { request, _ -> Response in
         let authed = try await requireAuth(request, context: context)
-        return jsonResponse(AccountResponse(
-            id: authed.user.id,
-            name: authed.user.name,
-            email: authed.user.email,
-            role: authed.user.role,
-            csrf_token: authed.session.csrfToken
-        ))
+        return jsonResponse(
+            AccountResponse(
+                id: authed.user.id,
+                name: authed.user.name,
+                email: authed.user.email,
+                role: authed.user.role,
+                csrf_token: authed.session.csrfToken
+            ))
     }
 
     router.post("account/password") { request, ctx -> Response in
@@ -386,11 +388,13 @@ func registerAuthRoutes(router: Router<AppRequestContext>, context: AppContext) 
             case .done(let created):
                 return jsonResponse(
                     StatusResponse(status: "ok"),
-                    cookies: [setCookieHeader(
-                        name: SessionRepository.sessionCookieName,
-                        value: created.rawID,
-                        maxAge: Int(SessionRepository.absoluteLifetime(role: authed.user.role))
-                    )]
+                    cookies: [
+                        setCookieHeader(
+                            name: SessionRepository.sessionCookieName,
+                            value: created.rawID,
+                            maxAge: Int(SessionRepository.absoluteLifetime(role: authed.user.role))
+                        )
+                    ]
                 )
             case .invalidCurrentPassword:
                 return jsonError(.unauthorized, "unauthorized", "現在のパスワードが正しくありません")
@@ -438,7 +442,7 @@ func registerAuthRoutes(router: Router<AppRequestContext>, context: AppContext) 
         let authed = try await requireAuth(request, context: context)
         try checkCSRF(request, session: authed.session, config: context.config)
         guard let idString = ctx.parameters.get("id"), let id = Int(idString),
-              let target = try await auth.sessions.findByID(id), target.userID == authed.user.id
+            let target = try await auth.sessions.findByID(id), target.userID == authed.user.id
         else {
             return jsonError(.notFound, "not_found", "セッションが見つかりません")
         }
@@ -587,7 +591,7 @@ func registerAuthRoutes(router: Router<AppRequestContext>, context: AppContext) 
         let admin = try await requireAdmin(request, context: context)
         try checkCSRF(request, session: admin.session, config: context.config)
         guard let idString = ctx.parameters.get("id"), let id = Int(idString),
-              try await auth.apiTokens.findByID(id) != nil
+            try await auth.apiTokens.findByID(id) != nil
         else {
             return jsonError(.notFound, "not_found", "トークンが見つかりません")
         }

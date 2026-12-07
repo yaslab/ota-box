@@ -344,7 +344,8 @@ final class DistributionTests: XCTestCase {
                 client, .get, "/api/distribution-pages/\(pageToken)",
                 cookie: testerAuth.cookie
             )
-            let artifacts = (distribution.json["release"] as? [String: Any])?["artifacts"]
+            let artifacts =
+                (distribution.json["release"] as? [String: Any])?["artifacts"]
                 as? [[String: Any]]
             let manifestURL = artifacts?.first?["manifest_url"] as? String
             XCTAssertNotNil(manifestURL)
@@ -352,7 +353,8 @@ final class DistributionTests: XCTestCase {
             let manifest = try await testCall(client, .get, manifestPath)
             XCTAssertEqual(manifest.status, .ok)
 
-            let downloadToken = manifestPath
+            let downloadToken =
+                manifestPath
                 .split(separator: "/")[1]
             let icon = try await testCall(client, .get, "/i/\(downloadToken)/icon.png")
             XCTAssertEqual(icon.status, .ok)
@@ -487,7 +489,8 @@ final class DistributionTests: XCTestCase {
                 client, .get, "/api/distribution-pages/\(pageToken)",
                 cookie: testerAuth.cookie
             )
-            let artifacts = (distribution.json["release"] as? [String: Any])?["artifacts"]
+            let artifacts =
+                (distribution.json["release"] as? [String: Any])?["artifacts"]
                 as? [[String: Any]]
             let downloadURL = artifacts?.first?["download_url"] as? String
             XCTAssertEqual(
@@ -563,9 +566,10 @@ final class DistributionTests: XCTestCase {
         XCTAssertEqual(verified?.userID, tester.id)
         XCTAssertEqual(verified?.pageID, page.id)
         XCTAssertEqual(verified?.releaseID, release.release.id)
-        XCTAssertNil(DownloadToken.verify(
-            token, keys: env.keys, now: Date().addingTimeInterval(25 * 3600)
-        ))
+        XCTAssertNil(
+            DownloadToken.verify(
+                token, keys: env.keys, now: Date().addingTimeInterval(25 * 3600)
+            ))
         XCTAssertNil(DownloadToken.verify(token + "x", keys: env.keys))
         XCTAssertNil(DownloadToken.verify("not-a-token", keys: env.keys))
 
@@ -653,8 +657,6 @@ final class DistributionTests: XCTestCase {
             XCTAssertEqual(manifest.status, .gone)
         }
     }
-
-
 
     /// The "releases this page may hand out" rule (docs/spec.md §6.2):
     /// a pinned page only its pinned release, a latest page any active
@@ -890,7 +892,8 @@ final class DistributionTests: XCTestCase {
                 client, .get, "/api/distribution-pages/\(pageToken)",
                 cookie: testerAuth.cookie
             )
-            let artifacts = (distribution.json["release"] as? [String: Any])?["artifacts"]
+            let artifacts =
+                (distribution.json["release"] as? [String: Any])?["artifacts"]
                 as? [[String: Any]]
             let manifestURL = artifacts?.first?["manifest_url"] as? String
             XCTAssertNotNil(manifestURL)
@@ -1036,7 +1039,6 @@ final class DistributionTests: XCTestCase {
         }
     }
 
-
     func testAccelRedirectPathAndContentDisposition() {
         let buildsDir = "/srv/builds"
         XCTAssertNil(accelRedirectPath(buildsDir: buildsDir, storagePath: ""))
@@ -1134,7 +1136,8 @@ final class DistributionTests: XCTestCase {
                 "/api/distribution-pages/\(iosPage.json["page_token"] as! String)",
                 cookie: testerAuth.cookie
             )
-            let artifacts = (distribution.json["release"] as? [String: Any])?["artifacts"]
+            let artifacts =
+                (distribution.json["release"] as? [String: Any])?["artifacts"]
                 as? [[String: Any]]
             let manifestPath = String(
                 (artifacts?.first?["manifest_url"] as! String)

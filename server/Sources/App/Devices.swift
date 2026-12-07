@@ -209,7 +209,8 @@ enum DeviceCSV {
         // Split into physical lines. `components(separatedBy: .newlines)`
         // treats the CR and the LF of a CRLF pair as two separators, which
         // inserted phantom lines and drifted every following line number.
-        let normalizedText = text
+        let normalizedText =
+            text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         let lines = normalizedText.components(separatedBy: "\n")
