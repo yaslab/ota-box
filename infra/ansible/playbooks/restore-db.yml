@@ -213,6 +213,8 @@
         - name: Fail with the location of the kept database
           ansible.builtin.fail:
             msg: >-
-              The restore did not complete. The database from before the
-              restore is kept in {{ ota_aside_path }}; use it to
-              recover by hand if needed.
+              The restore did not complete. The aside location is
+              {{ ota_aside_path }} (it is not created if the failure
+              happened before the aside step, in which case the
+              database is still in data/db/); use it to recover by
+              hand if needed.
