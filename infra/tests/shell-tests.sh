@@ -344,6 +344,27 @@ assert_eq "caddy log: download token is redacted" \
   "/i/***/app.ipa" "$(redact "/i/TOKEN/app.ipa")"
 assert_eq "caddy log: activation token is redacted" \
   "/auth/activate/***/confirm" "$(redact "/auth/activate/TOKEN/confirm")"
+assert_eq "caddy log: distribution-pages token is redacted" \
+  "/api/distribution-pages/***" "$(redact "/api/distribution-pages/TOKEN")"
+assert_eq "caddy log: password-reset page token is redacted" \
+  "/password-reset/***" "$(redact "/password-reset/TOKEN")"
+assert_eq "caddy log: totp-reset page token is redacted" \
+  "/totp-reset/***" "$(redact "/totp-reset/TOKEN")"
+assert_eq "caddy log: activate page token is redacted" \
+  "/activate/***" "$(redact "/activate/TOKEN")"
+assert_eq "caddy log: auth password-reset token is redacted" \
+  "/auth/password-reset/***" \
+  "$(redact "/auth/password-reset/TOKEN")"
+assert_eq "caddy log: auth totp-reset token is redacted" \
+  "/auth/totp-reset/***/confirm" \
+  "$(redact "/auth/totp-reset/TOKEN/confirm")"
+assert_eq "caddy log: page token with suffix path is redacted" \
+  "/d/***/releases/1/artifacts/2" \
+  "$(redact "/d/TOKEN/releases/1/artifacts/2")"
+assert_eq "caddy log: download token query is dropped" \
+  "/i/***/app.ipa" "$(redact "/i/TOKEN/app.ipa?x=1")"
+assert_eq "caddy log: tokenless auth path is kept" \
+  "/auth/password-reset" "$(redact "/auth/password-reset")"
 assert_eq "caddy log: page ID path is kept" \
   "/distribution/1" "$(redact "/distribution/1")"
 assert_eq "caddy log: ordinary query is kept" \
