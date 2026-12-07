@@ -1,12 +1,12 @@
 import Foundation
 import Logging
-import XCTest
+import Testing
 
 @testable import App
 
 /// Retention policy tests (docs/spec.md §10), gathered from
 /// ReleaseTests and DistributionTests.
-final class RetentionTests: XCTestCase {
+@Suite struct RetentionTests {
     private func insertRelease(
         env: AppTestEnv, appID: Int, version: String, createdAt: String,
         isProtected: Bool = false, status: String = "active",
@@ -21,7 +21,7 @@ final class RetentionTests: XCTestCase {
         )
     }
 
-    func testRetentionPolicy() async throws {
+    @Test func testRetentionPolicy() async throws {
         let env = try await makeAppTestEnv()
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
@@ -43,30 +43,30 @@ final class RetentionTests: XCTestCase {
             db: env.db, buildsDir: buildsDir, policy: policy,
             audit: env.audit, now: Date(), logger: env.logger
         )
-        XCTAssertEqual(result.deletedIDs, [r1.release.id])
-        XCTAssertEqual(result.freedBytes, 7)
+        #expect((result.deletedIDs) == ([r1.release.id]))
+        #expect((result.freedBytes) == (7))
 
         let repo = ReleaseRepository(db: env.db)
         let after = try await repo.list(appID: app.id)
         let byID = Dictionary(uniqueKeysWithValues: after.map { ($0.id, $0.status) })
-        XCTAssertEqual(byID[r1.release.id], "deleted")
-        XCTAssertEqual(byID[r2.release.id], "active")
-        XCTAssertEqual(byID[r3.release.id], "active")
-        XCTAssertEqual(byID[r4.release.id], "active")
+        #expect((byID[r1.release.id]) == ("deleted"))
+        #expect((byID[r2.release.id]) == ("active"))
+        #expect((byID[r3.release.id]) == ("active"))
+        #expect((byID[r4.release.id]) == ("active"))
         // Files of deleted releases are gone; protected file remains.
-        XCTAssertFalse(
-            FileManager.default.fileExists(
-                atPath: (buildsDir as NSString).appendingPathComponent(r1.artifact.storagePath)))
-        XCTAssertTrue(
+        #expect(
+            !(FileManager.default.fileExists(
+                atPath: (buildsDir as NSString).appendingPathComponent(r1.artifact.storagePath))))
+        #expect(
             FileManager.default.fileExists(
                 atPath: (buildsDir as NSString).appendingPathComponent(r2.artifact.storagePath)))
         let auditRows = try await env.db.query(
             "SELECT COUNT(*) AS c FROM audit_logs WHERE action = 'release.auto_deleted'"
         )
-        XCTAssertEqual(auditRows.first?.column("c")?.integer, 1)
+        #expect((auditRows.first?.column("c")?.integer) == (1))
     }
 
-    func testRetentionDeletesReleaseIconAndDirectory() async throws {
+    @Test func testRetentionDeletesReleaseIconAndDirectory() async throws {
         let env = try await makeAppTestEnv()
         let app = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
@@ -108,18 +108,18 @@ final class RetentionTests: XCTestCase {
             audit: env.audit, now: Date(), logger: env.logger
         )
 
-        XCTAssertEqual(result.deletedIDs, [old.release.id])
-        XCTAssertEqual(result.freedBytes, 11)
-        XCTAssertFalse(
-            FileManager.default.fileExists(
-                atPath: (buildsDir as NSString).appendingPathComponent(artifactPath)))
-        XCTAssertFalse(
-            FileManager.default.fileExists(
-                atPath: (buildsDir as NSString).appendingPathComponent(iconPath)))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: absoluteReleaseDir))
+        #expect((result.deletedIDs) == ([old.release.id]))
+        #expect((result.freedBytes) == (11))
+        #expect(
+            !(FileManager.default.fileExists(
+                atPath: (buildsDir as NSString).appendingPathComponent(artifactPath))))
+        #expect(
+            !(FileManager.default.fileExists(
+                atPath: (buildsDir as NSString).appendingPathComponent(iconPath))))
+        #expect(!(FileManager.default.fileExists(atPath: absoluteReleaseDir)))
     }
 
-    func testRetentionExcludesPinnedRelease() async throws {
+    @Test func testRetentionExcludesPinnedRelease() async throws {
         let env = try await makeAppTestEnv()
         let iosApp = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
@@ -147,11 +147,11 @@ final class RetentionTests: XCTestCase {
             policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
             audit: env.audit, now: Date(), logger: env.logger
         )
-        XCTAssertEqual(result.deletedIDs, [unpinned.release.id])
+        #expect((result.deletedIDs) == ([unpinned.release.id]))
         let after = try await ReleaseRepository(db: env.db).list(appID: iosApp.id)
         let byID = Dictionary(uniqueKeysWithValues: after.map { ($0.id, $0.status) })
-        XCTAssertEqual(byID[pinned.release.id], "active")
-        XCTAssertEqual(byID[unpinned.release.id], "deleted")
+        #expect((byID[pinned.release.id]) == ("active"))
+        #expect((byID[unpinned.release.id]) == ("deleted"))
 
         // Once the page is revoked it no longer protects the release.
         _ = try await pages.revoke(id: page.id)
@@ -160,10 +160,10 @@ final class RetentionTests: XCTestCase {
             policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
             audit: env.audit, now: Date(), logger: env.logger
         )
-        XCTAssertEqual(second.deletedIDs, [pinned.release.id])
+        #expect((second.deletedIDs) == ([pinned.release.id]))
     }
 
-    func testInstallEventRetention() async throws {
+    @Test func testInstallEventRetention() async throws {
         let env = try await makeAppTestEnv()
         let tester = try await seedTestUser(env: env, email: "tester@example.com")
         let iosApp = try await AppRepository(db: env.db)
@@ -189,10 +189,10 @@ final class RetentionTests: XCTestCase {
         )
         try await events.deleteOlderThanOneYear()
         let rows = try await env.db.query("SELECT kind FROM install_events")
-        XCTAssertEqual(rows.map { $0.column("kind")?.string }, ["manifest"])
+        #expect((rows.map { $0.column("kind")?.string }) == (["manifest"]))
     }
 
-    func testRetentionDoesNotProtectExpiredPagePinnedRelease() async throws {
+    @Test func testRetentionDoesNotProtectExpiredPagePinnedRelease() async throws {
         let env = try await makeAppTestEnv()
         let iosApp = try await AppRepository(db: env.db)
             .create(name: "App", platform: "ios", bundleID: "com.example.testapp")
@@ -218,6 +218,6 @@ final class RetentionTests: XCTestCase {
             policy: RetentionPolicy(keepLatest: 1, maxAgeDays: 90),
             audit: env.audit, now: Date(), logger: env.logger
         )
-        XCTAssertEqual(result.deletedIDs, [pinned.release.id])
+        #expect((result.deletedIDs) == ([pinned.release.id]))
     }
 }

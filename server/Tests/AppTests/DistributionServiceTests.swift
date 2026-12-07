@@ -1,10 +1,10 @@
-import XCTest
+import Testing
 
 @testable import App
 
 /// Unit tests for DistributionService's display-target and history
 /// rules (docs/spec.md §6.2), without going through HTTP routes.
-final class DistributionServiceTests: XCTestCase {
+@Suite struct DistributionServiceTests {
     private func makeRelease(
         env: AppTestEnv, appID: Int, version: String
     ) async throws -> ReleaseRecord {
@@ -25,7 +25,7 @@ final class DistributionServiceTests: XCTestCase {
         return created.release
     }
 
-    func testDisplayTargetAndHistoryRules() async throws {
+    @Test func testDisplayTargetAndHistoryRules() async throws {
         let env = try await makeAppTestEnv()
         let user = try await seedTestUser(env: env, email: "tester@example.com")
         let app = try await AppRepository(db: env.db)
@@ -45,8 +45,8 @@ final class DistributionServiceTests: XCTestCase {
         let latest = try await service.makeDistributionResponse(
             page: latestPage, app: app, user: user, pageToken: nil
         )
-        XCTAssertEqual(latest.release?.id, v2.id)
-        XCTAssertEqual(latest.history.map(\.id), [v2.id, v1.id])
+        #expect((latest.release?.id) == (v2.id))
+        #expect((latest.history.map(\.id)) == ([v2.id, v1.id]))
 
         // Pinned page: only the pinned release is the display target
         // and the only history entry, even though a newer release
@@ -59,11 +59,11 @@ final class DistributionServiceTests: XCTestCase {
         let pinned = try await service.makeDistributionResponse(
             page: pinnedPage, app: app, user: user, pageToken: nil
         )
-        XCTAssertEqual(pinned.release?.id, v1.id)
-        XCTAssertEqual(pinned.history.map(\.id), [v1.id])
+        #expect((pinned.release?.id) == (v1.id))
+        #expect((pinned.history.map(\.id)) == ([v1.id]))
     }
 
-    func testLinklessReleaseResponseHasNoArtifacts() async throws {
+    @Test func testLinklessReleaseResponseHasNoArtifacts() async throws {
         let env = try await makeAppTestEnv()
         let user = try await seedTestUser(env: env, email: "tester@example.com")
         let app = try await AppRepository(db: env.db)
@@ -76,7 +76,7 @@ final class DistributionServiceTests: XCTestCase {
             userIDs: [user.id]
         )
         let artifacts = try await ReleaseRepository(db: env.db).artifacts(releaseID: v1.id)
-        XCTAssertFalse(artifacts.isEmpty)
+        #expect(!(artifacts.isEmpty))
 
         // The link-less (home) form never lists artifacts, even when
         // the caller passes them in.
@@ -84,14 +84,14 @@ final class DistributionServiceTests: XCTestCase {
             page: page, app: app, release: v1, user: user, pageToken: nil,
             artifacts: artifacts, includeLinks: false
         )
-        XCTAssertTrue(linkless.artifacts.isEmpty)
-        XCTAssertTrue(linkless.download_available)
+        #expect(linkless.artifacts.isEmpty)
+        #expect(linkless.download_available)
 
         let linked = try await service.makeReleaseResponse(
             page: page, app: app, release: v1, user: user, pageToken: nil,
             artifacts: artifacts, includeLinks: true
         )
-        XCTAssertEqual(linked.artifacts.count, artifacts.count)
-        XCTAssertNotNil(linked.artifacts.first?.download_url)
+        #expect((linked.artifacts.count) == (artifacts.count))
+        #expect((linked.artifacts.first?.download_url) != nil)
     }
 }

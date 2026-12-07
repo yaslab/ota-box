@@ -4,11 +4,11 @@ import Hummingbird
 import HummingbirdTesting
 import Logging
 import NIOCore
-import XCTest
+import Testing
 
 @testable import App
 
-final class ReleaseTests: XCTestCase {
+@Suite struct ReleaseTests {
     private func insertRelease(
         env: AppTestEnv, appID: Int, version: String, createdAt: String,
         isProtected: Bool = false, status: String = "active",
@@ -23,7 +23,7 @@ final class ReleaseTests: XCTestCase {
         )
     }
 
-    func testAppManagementRequiresAdmin() async throws {
+    @Test func testAppManagementRequiresAdmin() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -31,7 +31,7 @@ final class ReleaseTests: XCTestCase {
         try await app.test(.router) { client in
             // Unauthenticated.
             let anon = try await testCall(client, .get, "/api/apps")
-            XCTAssertEqual(anon.status, .unauthorized)
+            #expect((anon.status) == (.unauthorized))
 
             // A tester session is not enough.
             let tester = try await testLogin(client, email: "tester@example.com")
@@ -39,7 +39,7 @@ final class ReleaseTests: XCTestCase {
                 client, .post, "/api/apps",
                 json: ["name": "App", "platform": "ios"], cookie: tester.cookie, csrf: tester.csrf
             )
-            XCTAssertEqual(forbidden.status, .forbidden)
+            #expect((forbidden.status) == (.forbidden))
 
             // Admin can create, list and update.
             let admin = try await testLogin(client, email: "admin@example.com")
@@ -48,23 +48,23 @@ final class ReleaseTests: XCTestCase {
                 json: ["name": "My App", "platform": "ios", "bundle_id": "com.example.testapp"],
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(created.status, .created, "create failed: \(created.json)")
-            XCTAssertEqual(created.json["name"] as? String, "My App")
+            #expect((created.status) == (.created), "create failed: \(created.json)")
+            #expect((created.json["name"] as? String) == ("My App"))
             let appID = created.json["id"] as? Int
-            XCTAssertNotNil(appID)
+            #expect((appID) != nil)
 
             let list = try await testCall(client, .get, "/api/apps", cookie: admin.cookie)
-            XCTAssertEqual(list.jsonArray.count, 1)
+            #expect((list.jsonArray.count) == (1))
 
             let updated = try await testCall(
                 client, .patch, "/api/apps/\(appID!)",
                 json: ["name": "Renamed"], cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(updated.json["name"] as? String, "Renamed")
+            #expect((updated.json["name"] as? String) == ("Renamed"))
         }
     }
 
-    func testPatchNullVersusOmitted() async throws {
+    @Test func testPatchNullVersusOmitted() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -83,30 +83,30 @@ final class ReleaseTests: XCTestCase {
                 client, .patch, "/api/apps/\(appRecord.id)",
                 json: ["name": "App"], cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(keptApp.json["bundle_id"] as? String, "com.example.testapp")
+            #expect((keptApp.json["bundle_id"] as? String) == ("com.example.testapp"))
             // Explicit null clears.
             let clearedApp = try await testCall(
                 client, .patch, "/api/apps/\(appRecord.id)",
                 json: ["bundle_id": NSNull()], cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(clearedApp.status, .ok, "patch failed: \(clearedApp.json)")
-            XCTAssertNil(clearedApp.json["bundle_id"] as? String)
+            #expect((clearedApp.status) == (.ok), "patch failed: \(clearedApp.json)")
+            #expect((clearedApp.json["bundle_id"] as? String) == nil)
 
             let keptRelease = try await testCall(
                 client, .patch, "/api/releases/\(release.id)",
                 json: ["status": "active"], cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(keptRelease.json["release_notes"] as? String, "initial")
+            #expect((keptRelease.json["release_notes"] as? String) == ("initial"))
             let clearedRelease = try await testCall(
                 client, .patch, "/api/releases/\(release.id)",
                 json: ["release_notes": NSNull()], cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(clearedRelease.status, .ok, "patch failed: \(clearedRelease.json)")
-            XCTAssertNil(clearedRelease.json["release_notes"] as? String)
+            #expect((clearedRelease.status) == (.ok), "patch failed: \(clearedRelease.json)")
+            #expect((clearedRelease.json["release_notes"] as? String) == nil)
         }
     }
 
-    func testIOSAndAndroidAppsRequireBundleID() async throws {
+    @Test func testIOSAndAndroidAppsRequireBundleID() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         let admin = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -126,37 +126,37 @@ final class ReleaseTests: XCTestCase {
                     let result = try await testCall(
                         client, .post, "/api/apps", json: json, cookie: session.cookie, csrf: session.csrf
                     )
-                    XCTAssertEqual(result.status, .badRequest, "\(json): \(result.json)")
+                    #expect((result.status) == (.badRequest), "\(json): \(result.json)")
                 }
             }
             let desktop = try await testCall(
                 client, .post, "/api/apps",
                 json: ["name": "D", "platform": "desktop"], cookie: session.cookie, csrf: session.csrf
             )
-            XCTAssertEqual(desktop.status, .created, "desktop create failed: \(desktop.json)")
+            #expect((desktop.status) == (.created), "desktop create failed: \(desktop.json)")
 
             // Clearing the bundle ID of an iOS app is rejected.
             let cleared = try await testCall(
                 client, .patch, "/api/apps/\(iosApp.id)",
                 json: ["bundle_id": NSNull()], cookie: session.cookie, csrf: session.csrf
             )
-            XCTAssertEqual(cleared.status, .badRequest)
+            #expect((cleared.status) == (.badRequest))
             // So is switching a desktop app without one to Android...
             let switched = try await testCall(
                 client, .patch, "/api/apps/\(desktopApp.id)",
                 json: ["platform": "android"], cookie: session.cookie, csrf: session.csrf
             )
-            XCTAssertEqual(switched.status, .badRequest)
+            #expect((switched.status) == (.badRequest))
             // ...unless the bundle ID comes with the change.
             let switchedWithID = try await testCall(
                 client, .patch, "/api/apps/\(desktopApp.id)",
                 json: ["platform": "android", "bundle_id": "com.example.androidapp"],
                 cookie: session.cookie, csrf: session.csrf
             )
-            XCTAssertEqual(switchedWithID.status, .ok, "switch failed: \(switchedWithID.json)")
+            #expect((switchedWithID.status) == (.ok), "switch failed: \(switchedWithID.json)")
         }
         let unchanged = try await apps.findByID(iosApp.id)
-        XCTAssertEqual(unchanged?.bundleID, "com.example.testapp")
+        #expect((unchanged?.bundleID) == ("com.example.testapp"))
 
         // An iOS app row that still lacks a bundle ID (written before the
         // check existed) cannot take uploads: the IPA would go unchecked.
@@ -173,13 +173,13 @@ final class ReleaseTests: XCTestCase {
                 client, .post, "/api/apps/\(iosApp.id)/releases",
                 rawBody: body, contentType: contentType, authorization: "Bearer \(token.value)"
             )
-            XCTAssertEqual(result.status, .badRequest, "expected 400, got \(result.status): \(result.json)")
+            #expect((result.status) == (.badRequest), "expected 400, got \(result.status): \(result.json)")
         }
         let releases = try await ReleaseRepository(db: env.db).list(appID: iosApp.id)
-        XCTAssertEqual(releases.count, 0)
+        #expect((releases.count) == (0))
     }
 
-    func testPlatformCannotChangeAfterReleaseExists() async throws {
+    @Test func testPlatformCannotChangeAfterReleaseExists() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -198,27 +198,27 @@ final class ReleaseTests: XCTestCase {
                 json: ["name": "Renamed", "platform": "android", "bundle_id": "com.example.androidapp"],
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(changed.status, .conflict, "patch failed: \(changed.json)")
+            #expect((changed.status) == (.conflict), "patch failed: \(changed.json)")
             // Naming the current platform and editing other fields is fine.
             let samePlatform = try await testCall(
                 client, .patch, "/api/apps/\(appRecord.id)",
                 json: ["name": "Renamed", "platform": "ios"],
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(samePlatform.status, .ok, "patch failed: \(samePlatform.json)")
-            XCTAssertEqual(samePlatform.json["name"] as? String, "Renamed")
-            XCTAssertEqual(samePlatform.json["platform"] as? String, "ios")
+            #expect((samePlatform.status) == (.ok), "patch failed: \(samePlatform.json)")
+            #expect((samePlatform.json["name"] as? String) == ("Renamed"))
+            #expect((samePlatform.json["platform"] as? String) == ("ios"))
         }
         // The repository refuses too, so a release registered between the
         // route's check and the UPDATE is not left under another platform.
         let refused = try await apps.update(
             id: appRecord.id, name: nil, platform: "desktop", bundleID: .some(nil)
         )
-        XCTAssertEqual(refused?.platform, "ios")
-        XCTAssertEqual(refused?.bundleID, "com.example.testapp")
+        #expect((refused?.platform) == ("ios"))
+        #expect((refused?.bundleID) == ("com.example.testapp"))
     }
 
-    func testReleaseRegistrationRefusesPlatformChangedDuringUpload() async throws {
+    @Test func testReleaseRegistrationRefusesPlatformChangedDuringUpload() async throws {
         let env = try await makeAppTestEnv()
         let apps = AppRepository(db: env.db)
         let appRecord = try await apps.create(
@@ -237,12 +237,12 @@ final class ReleaseTests: XCTestCase {
                 version: "1.0", buildNumber: "1", releaseNotes: nil,
                 uploadedByUserID: nil, uploadedByTokenID: nil, artifacts: []
             )
-            XCTFail("expected platformChanged")
+            Issue.record("expected platformChanged")
         } catch let error as ReleaseRepositoryError {
-            XCTAssertEqual(error, .platformChanged)
+            #expect((error) == (.platformChanged))
         }
         let refusedReleases = try await ReleaseRepository(db: env.db).list(appID: appRecord.id)
-        XCTAssertEqual(refusedReleases.count, 0)
+        #expect((refusedReleases.count) == (0))
 
         // Registering against the current platform still works.
         _ = try await ReleaseRepository(db: env.db).create(
@@ -251,10 +251,10 @@ final class ReleaseTests: XCTestCase {
             uploadedByUserID: nil, uploadedByTokenID: nil, artifacts: []
         )
         let releases = try await ReleaseRepository(db: env.db).list(appID: appRecord.id)
-        XCTAssertEqual(releases.count, 1)
+        #expect((releases.count) == (1))
     }
 
-    func testDeletedReleaseStatusCannotChange() async throws {
+    @Test func testDeletedReleaseStatusCannotChange() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -272,24 +272,24 @@ final class ReleaseTests: XCTestCase {
                     client, .patch, "/api/releases/\(release.id)",
                     json: ["status": status], cookie: admin.cookie, csrf: admin.csrf
                 )
-                XCTAssertEqual(result.status, .conflict, "\(status): \(result.json)")
+                #expect((result.status) == (.conflict), "\(status): \(result.json)")
             }
             // Editing the notes of a deleted release is still allowed.
             let notes = try await testCall(
                 client, .patch, "/api/releases/\(release.id)",
                 json: ["release_notes": "kept for the record"], cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(notes.status, .ok, "notes edit failed: \(notes.json)")
-            XCTAssertEqual(notes.json["status"] as? String, "deleted")
+            #expect((notes.status) == (.ok), "notes edit failed: \(notes.json)")
+            #expect((notes.json["status"] as? String) == ("deleted"))
         }
         // The repository refuses too, so a release deleted by the retention
         // job between the route's check and the UPDATE stays deleted.
         let revived = try await ReleaseRepository(db: env.db)
             .update(id: release.id, releaseNotes: nil, status: "active", isProtected: nil)
-        XCTAssertEqual(revived?.status, "deleted")
+        #expect((revived?.status) == ("deleted"))
     }
 
-    func testAppUpdatedAuditLogRecordsChanges() async throws {
+    @Test func testAppUpdatedAuditLogRecordsChanges() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -306,7 +306,7 @@ final class ReleaseTests: XCTestCase {
                 ],
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(updated.status, .ok, "patch failed: \(updated.json)")
+            #expect((updated.status) == (.ok), "patch failed: \(updated.json)")
 
             let cleared = try await testCall(
                 client, .patch, "/api/apps/\(appRecord.id)",
@@ -314,7 +314,7 @@ final class ReleaseTests: XCTestCase {
                 // together with a switch to desktop.
                 json: ["platform": "desktop", "bundle_id": NSNull()], cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(cleared.status, .ok, "patch failed: \(cleared.json)")
+            #expect((cleared.status) == (.ok), "patch failed: \(cleared.json)")
         }
 
         let rows = try await env.db.query(
@@ -325,22 +325,22 @@ final class ReleaseTests: XCTestCase {
             """,
             [.integer(appRecord.id)]
         )
-        XCTAssertEqual(rows.count, 2)
+        #expect((rows.count) == (2))
         let details = try rows.map { row in
-            let json = try XCTUnwrap(row.column("details")?.string)
+            let json = try #require(row.column("details")?.string)
             return try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
         }
-        XCTAssertEqual(
-            details[0],
-            [
-                "name": "Renamed",
-                "platform": "android",
-                "bundle_id": "com.example.new",
-            ])
-        XCTAssertEqual(details[1], ["platform": "desktop", "bundle_id": "(cleared)"])
+        #expect(
+            (details[0])
+                == ([
+                    "name": "Renamed",
+                    "platform": "android",
+                    "bundle_id": "com.example.new",
+                ]))
+        #expect((details[1]) == (["platform": "desktop", "bundle_id": "(cleared)"]))
     }
 
-    func testProfileExpiryNotification() async throws {
+    @Test func testProfileExpiryNotification() async throws {
         let env = try await makeAppTestEnv()
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
@@ -351,13 +351,13 @@ final class ReleaseTests: XCTestCase {
             createdAt: Timestamp.format(Date()), profileExpiresAt: soon
         )
         let sent = try await ReleaseMaintenance.notifyExpiringProfiles(db: env.db, outbox: env.outbox)
-        XCTAssertEqual(sent, 1)
+        #expect((sent) == (1))
         let due = try await env.outbox.due()
-        XCTAssertEqual(due.count, 1)
-        XCTAssertEqual(due.first?.mail?.recipient, "admin@example.com")
+        #expect((due.count) == (1))
+        #expect((due.first?.mail?.recipient) == ("admin@example.com"))
     }
 
-    func testProfileExpiryNotificationNotRepeated() async throws {
+    @Test func testProfileExpiryNotificationNotRepeated() async throws {
         let env = try await makeAppTestEnv()
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
@@ -368,16 +368,16 @@ final class ReleaseTests: XCTestCase {
             createdAt: Timestamp.format(Date()), profileExpiresAt: soon
         )
         let first = try await ReleaseMaintenance.notifyExpiringProfiles(db: env.db, outbox: env.outbox)
-        XCTAssertEqual(first, 1)
+        #expect((first) == (1))
         // The daily job runs again the next day: the same expiry must not
         // be mailed about again.
         let second = try await ReleaseMaintenance.notifyExpiringProfiles(db: env.db, outbox: env.outbox)
-        XCTAssertEqual(second, 0)
+        #expect((second) == (0))
         let due = try await env.outbox.due()
-        XCTAssertEqual(due.count, 1)
+        #expect((due.count) == (1))
     }
 
-    func testProfileExpiryNotificationRollsBackMailWhenRecordingFails() async throws {
+    @Test func testProfileExpiryNotificationRollsBackMailWhenRecordingFails() async throws {
         let env = try await makeAppTestEnv()
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
         let app = try await AppRepository(db: env.db)
@@ -402,14 +402,14 @@ final class ReleaseTests: XCTestCase {
 
         do {
             _ = try await ReleaseMaintenance.notifyExpiringProfiles(db: env.db, outbox: env.outbox)
-            XCTFail("expected notifyExpiringProfiles to throw")
+            Issue.record("expected notifyExpiringProfiles to throw")
         } catch {
             // Expected: the forced recording failure propagates.
         }
 
         let queued = try await env.outbox.count(status: "pending")
-        XCTAssertEqual(queued, 0)
+        #expect((queued) == (0))
         let recorded = try await env.db.query("SELECT COUNT(*) AS c FROM expiry_notifications")
-        XCTAssertEqual(recorded.first?.column("c")?.integer, 0)
+        #expect((recorded.first?.column("c")?.integer) == (0))
     }
 }

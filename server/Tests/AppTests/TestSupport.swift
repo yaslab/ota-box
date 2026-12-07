@@ -7,7 +7,7 @@ import HummingbirdTesting
 import Logging
 import NIOCore
 import SQLiteNIO
-import XCTest
+import Testing
 
 @testable import App
 
@@ -335,13 +335,13 @@ func testLogin<C: TestClientProtocol>(
     _ client: C, email: String
 ) async throws -> (cookie: String, csrf: String) {
     let first = try await testCall(client, .post, "/auth/login", json: ["email": email, "password": appTestPassword])
-    XCTAssertEqual(first.status, .ok, "login first factor failed: \(first.json)")
+    #expect((first.status) == (.ok), "login first factor failed: \(first.json)")
     let preAuth = testCookieHeader(first.cookies, names: [SessionRepository.preAuthCookieName])
     let code = TOTP.code(secret: testTOTPSecret, step: TOTP.step(for: Date()) + 1)
     let second = try await testCall(client, .post, "/auth/totp", json: ["code": code], cookie: preAuth)
-    XCTAssertEqual(second.status, .ok, "login second factor failed: \(second.json)")
+    #expect((second.status) == (.ok), "login second factor failed: \(second.json)")
     let session = testCookieHeader(second.cookies, names: [SessionRepository.sessionCookieName])
-    XCTAssertFalse(session.isEmpty)
+    #expect(!(session.isEmpty))
     return (session, second.csrfToken ?? "")
 }
 

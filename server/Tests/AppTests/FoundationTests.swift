@@ -2,11 +2,11 @@ import Crypto
 import Foundation
 import Logging
 import NIOCore
-import XCTest
+import Testing
 
 @testable import App
 
-final class FoundationTests: XCTestCase {
+@Suite struct FoundationTests {
     private func makeKeyStore(generation: Int = 1) throws -> KeyStore {
         try KeyStore(
             masterKeyBase64: Data(repeating: 3, count: 32).base64EncodedString(),
@@ -14,49 +14,49 @@ final class FoundationTests: XCTestCase {
         )
     }
 
-    func testKeyDerivationAndEncryptionRoundtrip() throws {
+    @Test func testKeyDerivationAndEncryptionRoundtrip() throws {
         let keys = try makeKeyStore()
         let plaintext = Data("activation link".utf8)
         let encrypted = try keys.encrypt(plaintext, for: .outboxEncryption)
-        XCTAssertNotEqual(encrypted, plaintext)
-        XCTAssertEqual(try keys.decrypt(encrypted, for: .outboxEncryption), plaintext)
+        #expect((encrypted) != (plaintext))
+        #expect((try keys.decrypt(encrypted, for: .outboxEncryption)) == (plaintext))
         // A different purpose derives a different key and must not decrypt.
-        XCTAssertThrowsError(try keys.decrypt(encrypted, for: .totpEncryption))
+        #expect(throws: (any Error).self) { try keys.decrypt(encrypted, for: .totpEncryption) }
         // A different generation also derives a different key.
         let otherGeneration = try makeKeyStore(generation: 2)
-        XCTAssertThrowsError(try otherGeneration.decrypt(encrypted, for: .outboxEncryption))
+        #expect(throws: (any Error).self) { try otherGeneration.decrypt(encrypted, for: .outboxEncryption) }
     }
 
-    func testMissingMasterKeyThrows() {
-        XCTAssertThrowsError(try KeyStore(masterKeyBase64: nil, generation: 1))
-        XCTAssertThrowsError(try KeyStore(masterKeyBase64: "!!!", generation: 1))
+    @Test func testMissingMasterKeyThrows() {
+        #expect(throws: (any Error).self) { try KeyStore(masterKeyBase64: nil, generation: 1) }
+        #expect(throws: (any Error).self) { try KeyStore(masterKeyBase64: "!!!", generation: 1) }
     }
 
-    func testCiphertextCarriesGenerationAndSurvivesRotation() throws {
+    @Test func testCiphertextCarriesGenerationAndSurvivesRotation() throws {
         let oldKey = Data(repeating: 3, count: 32).base64EncodedString()
         let newKey = Data(repeating: 4, count: 32).base64EncodedString()
         let plaintext = Data("totp secret".utf8)
 
         let before = try KeyStore(masterKeyBase64: oldKey, generation: 1)
         let encrypted = try before.encrypt(plaintext, for: .totpEncryption)
-        XCTAssertEqual(try KeyStore.generation(of: encrypted), 1)
+        #expect((try KeyStore.generation(of: encrypted)) == (1))
 
         // Rotation: generation 2 is current, generation 1 is still held.
         let after = try KeyStore(masterKeys: [1: oldKey, 2: newKey], currentGeneration: 2)
-        XCTAssertEqual(after.currentGeneration, 2)
-        XCTAssertEqual(try after.decrypt(encrypted, for: .totpEncryption), plaintext)
+        #expect((after.currentGeneration) == (2))
+        #expect((try after.decrypt(encrypted, for: .totpEncryption)) == (plaintext))
 
         // New values are written with the new generation.
         let newEncrypted = try after.encrypt(plaintext, for: .totpEncryption)
-        XCTAssertEqual(try KeyStore.generation(of: newEncrypted), 2)
-        XCTAssertEqual(try after.decrypt(newEncrypted, for: .totpEncryption), plaintext)
+        #expect((try KeyStore.generation(of: newEncrypted)) == (2))
+        #expect((try after.decrypt(newEncrypted, for: .totpEncryption)) == (plaintext))
 
         // Without the old generation configured, the old value is unreadable.
         let newOnly = try KeyStore(masterKeyBase64: newKey, generation: 2)
-        XCTAssertThrowsError(try newOnly.decrypt(encrypted, for: .totpEncryption))
+        #expect(throws: (any Error).self) { try newOnly.decrypt(encrypted, for: .totpEncryption) }
     }
 
-    func testSigningKeyIsGenerationAware() throws {
+    @Test func testSigningKeyIsGenerationAware() throws {
         let oldKey = Data(repeating: 3, count: 32).base64EncodedString()
         let newKey = Data(repeating: 4, count: 32).base64EncodedString()
         let message = Data("42.7.99.9999999999".utf8)
@@ -67,54 +67,54 @@ final class FoundationTests: XCTestCase {
         // After rotation, generation 1's signing key is unchanged, so tokens
         // issued before the rotation still verify.
         let after = try KeyStore(masterKeys: [1: oldKey, 2: newKey], currentGeneration: 2)
-        XCTAssertTrue(
-            HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: message, using: try after.signingKey(forGeneration: 1))
-        )
+        #expect(HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: message, using: try after.signingKey(forGeneration: 1)))
         // A different generation derives a different key.
-        XCTAssertFalse(
-            HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: message, using: try after.signingKey(forGeneration: 2))
-        )
-        XCTAssertThrowsError(try after.signingKey(forGeneration: 99))
+        #expect(!(HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: message, using: try after.signingKey(forGeneration: 2))))
+        #expect(throws: (any Error).self) { try after.signingKey(forGeneration: 99) }
     }
 
-    func testConfigRejectsInvalidValues() {
-        XCTAssertThrowsError(try AppConfig.load(environment: ["PORT": "abc"]))
-        XCTAssertThrowsError(try AppConfig.load(environment: ["PORT": "70000"]))
-        XCTAssertThrowsError(try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "zero"]))
-        XCTAssertThrowsError(try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "0"]))
+    @Test func testConfigRejectsInvalidValues() {
+        #expect(throws: (any Error).self) { try AppConfig.load(environment: ["PORT": "abc"]) }
+        #expect(throws: (any Error).self) { try AppConfig.load(environment: ["PORT": "70000"]) }
+        #expect(throws: (any Error).self) { try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "zero"]) }
+        #expect(throws: (any Error).self) { try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "0"]) }
         // Generations are stored as UInt32 in ciphertext headers; a value
         // above that range must be rejected here, not trap at encryption.
-        XCTAssertThrowsError(try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "4294967296"]))
-        XCTAssertThrowsError(
+        #expect(throws: (any Error).self) { try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "4294967296"]) }
+        #expect(throws: (any Error).self) {
             try AppConfig.load(environment: [
                 "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
                 "MASTER_KEY_PREVIOUS_GENERATION": "4294967296",
-            ]))
-        XCTAssertThrowsError(try AppConfig.load(environment: ["TZ": "Not/AZone"]))
+            ])
+        }
+        #expect(throws: (any Error).self) { try AppConfig.load(environment: ["TZ": "Not/AZone"]) }
         // Previous key without its generation (and vice versa) is a mistake.
-        XCTAssertThrowsError(
+        #expect(throws: (any Error).self) {
             try AppConfig.load(environment: [
                 "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString()
-            ]))
-        XCTAssertThrowsError(
+            ])
+        }
+        #expect(throws: (any Error).self) {
             try AppConfig.load(environment: [
                 "MASTER_KEY_PREVIOUS_GENERATION": "1"
-            ]))
+            ])
+        }
         // Previous generation must differ from the current one.
-        XCTAssertThrowsError(
+        #expect(throws: (any Error).self) {
             try AppConfig.load(environment: [
                 "MASTER_KEY_GENERATION": "2",
                 "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
                 "MASTER_KEY_PREVIOUS_GENERATION": "2",
-            ]))
+            ])
+        }
     }
 
-    func testConfigAcceptsGenerationAtUInt32Boundary() throws {
+    @Test func testConfigAcceptsGenerationAtUInt32Boundary() throws {
         let config = try AppConfig.load(environment: ["MASTER_KEY_GENERATION": "4294967295"])
-        XCTAssertEqual(config.masterKeyGeneration, 4_294_967_295)
+        #expect((config.masterKeyGeneration) == (4_294_967_295))
     }
 
-    func testConfigTreatsEmptyValuesAsUnset() throws {
+    @Test func testConfigTreatsEmptyValuesAsUnset() throws {
         let config = try AppConfig.load(environment: [
             "HOST": "",
             "PORT": "",
@@ -126,49 +126,50 @@ final class FoundationTests: XCTestCase {
             "PUBLIC_BASE_URL": "",
             "TZ": "",
         ])
-        XCTAssertEqual(config.host, "0.0.0.0")
-        XCTAssertEqual(config.port, 8080)
-        XCTAssertEqual(config.dataDir, "./data")
-        XCTAssertNil(config.masterKeyBase64)
-        XCTAssertEqual(config.masterKeyGeneration, 1)
-        XCTAssertNil(config.masterKeyPreviousBase64)
-        XCTAssertNil(config.masterKeyPreviousGeneration)
-        XCTAssertEqual(config.publicBaseURL, "http://localhost:8080")
-        XCTAssertEqual(config.timeZoneIdentifier, "Asia/Tokyo")
+        #expect((config.host) == ("0.0.0.0"))
+        #expect((config.port) == (8080))
+        #expect((config.dataDir) == ("./data"))
+        #expect((config.masterKeyBase64) == nil)
+        #expect((config.masterKeyGeneration) == (1))
+        #expect((config.masterKeyPreviousBase64) == nil)
+        #expect((config.masterKeyPreviousGeneration) == nil)
+        #expect((config.publicBaseURL) == ("http://localhost:8080"))
+        #expect((config.timeZoneIdentifier) == ("Asia/Tokyo"))
         // One half of the rotation pair set and the other empty (unset) is
         // still a configuration mistake.
-        XCTAssertThrowsError(
+        #expect(throws: (any Error).self) {
             try AppConfig.load(environment: [
                 "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
                 "MASTER_KEY_PREVIOUS_GENERATION": "",
-            ]))
+            ])
+        }
     }
 
-    func testConfigLoadsRotationPair() throws {
+    @Test func testConfigLoadsRotationPair() throws {
         let config = try AppConfig.load(environment: [
             "MASTER_KEY": Data(repeating: 4, count: 32).base64EncodedString(),
             "MASTER_KEY_GENERATION": "2",
             "MASTER_KEY_PREVIOUS": Data(repeating: 3, count: 32).base64EncodedString(),
             "MASTER_KEY_PREVIOUS_GENERATION": "1",
         ])
-        XCTAssertEqual(config.masterKeyGeneration, 2)
-        XCTAssertEqual(config.masterKeyPreviousGeneration, 1)
-        XCTAssertEqual(config.port, 8080)
-        XCTAssertEqual(config.timeZoneIdentifier, "Asia/Tokyo")
+        #expect((config.masterKeyGeneration) == (2))
+        #expect((config.masterKeyPreviousGeneration) == (1))
+        #expect((config.port) == (8080))
+        #expect((config.timeZoneIdentifier) == ("Asia/Tokyo"))
     }
 
-    func testCompatibilityFloorIsRecorded() async throws {
+    @Test func testCompatibilityFloorIsRecorded() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.migrate(logger: logger)
         let floor = try await db.recordedCompatibilityFloor()
-        XCTAssertEqual(floor, 1)
+        #expect((floor) == (1))
         let rows = try await db.query("SELECT min_compatible_version FROM schema_migrations WHERE version = 1")
-        XCTAssertEqual(rows.first?.column("min_compatible_version")?.integer, 1)
+        #expect((rows.first?.column("min_compatible_version")?.integer) == (1))
         try await db.close()
     }
 
-    func testMigrateRefusesWhenFloorIsAboveCurrentVersion() async throws {
+    @Test func testMigrateRefusesWhenFloorIsAboveCurrentVersion() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.execute(
@@ -186,31 +187,29 @@ final class FoundationTests: XCTestCase {
         )
         do {
             try await db.migrate(logger: logger)
-            XCTFail("migrate should refuse a floor above the current schema version")
+            Issue.record("migrate should refuse a floor above the current schema version")
         } catch let error as SchemaCompatibilityError {
             guard case .floorAboveCurrentVersion(let floor, let current) = error else {
-                return XCTFail("unexpected error: \(error)")
+                Issue.record("unexpected error: \(error)")
+                return
             }
-            XCTAssertEqual(floor, currentSchemaVersion + 1)
-            XCTAssertEqual(current, currentSchemaVersion)
+            #expect((floor) == (currentSchemaVersion + 1))
+            #expect((current) == (currentSchemaVersion))
         }
         try await db.close()
     }
 
-    func testSchemaVersionCommandSucceeds() async throws {
+    @Test func testSchemaVersionCommandSucceeds() async throws {
         let config = try AppConfig.load(environment: [:])
         let code = await runAdminCommand(arguments: ["schema-version"], config: config)
-        XCTAssertEqual(code, 0)
+        #expect((code) == (0))
     }
 
-    func testCurrentSchemaVersionMatchesMigrations() {
-        XCTAssertEqual(
-            currentSchemaVersion,
-            allMigrations.map(\.version).max()
-        )
+    @Test func testCurrentSchemaVersionMatchesMigrations() {
+        #expect((currentSchemaVersion) == (allMigrations.map(\.version).max()))
     }
 
-    func testLegacyDatabaseFileIsMovedToCanonicalName() throws {
+    @Test func testLegacyDatabaseFileIsMovedToCanonicalName() throws {
         let dataDir = (NSTemporaryDirectory() as NSString)
             .appendingPathComponent("ota-box-legacy-db-\(UUID().uuidString)")
         let dbDir = (dataDir as NSString).appendingPathComponent("db")
@@ -229,7 +228,7 @@ final class FoundationTests: XCTestCase {
             smtpFrom: "ota-box@example.com", smtpSecurity: "none",
             uploadMaxFileBytes: 1, uploadMaxTotalBytes: 1, aapt2Path: nil
         )
-        XCTAssertTrue(config.databasePath.hasSuffix("db/ota-box.sqlite3"))
+        #expect(config.databasePath.hasSuffix("db/ota-box.sqlite3"))
 
         for suffix in ["", "-wal", "-shm"] {
             try Data("x".utf8).write(
@@ -238,13 +237,8 @@ final class FoundationTests: XCTestCase {
         }
         try config.prepareDatabasePath()
         for suffix in ["", "-wal", "-shm"] {
-            XCTAssertTrue(
-                FileManager.default.fileExists(atPath: config.databasePath + suffix),
-                "missing moved file \(suffix)"
-            )
-            XCTAssertFalse(
-                FileManager.default.fileExists(atPath: config.legacyDatabasePath + suffix)
-            )
+            #expect(FileManager.default.fileExists(atPath: config.databasePath + suffix), "missing moved file \(suffix)")
+            #expect(!(FileManager.default.fileExists(atPath: config.legacyDatabasePath + suffix)))
         }
 
         // When both exist the canonical file wins and nothing moves.
@@ -252,15 +246,11 @@ final class FoundationTests: XCTestCase {
             to: URL(fileURLWithPath: config.legacyDatabasePath)
         )
         try config.prepareDatabasePath()
-        XCTAssertEqual(
-            try String(contentsOfFile: config.databasePath, encoding: .utf8), "x"
-        )
-        XCTAssertTrue(
-            FileManager.default.fileExists(atPath: config.legacyDatabasePath)
-        )
+        #expect((try String(contentsOfFile: config.databasePath, encoding: .utf8)) == ("x"))
+        #expect(FileManager.default.fileExists(atPath: config.legacyDatabasePath))
     }
 
-    func testTransactionIsolatesConcurrentWrites() async throws {
+    @Test func testTransactionIsolatesConcurrentWrites() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.execute("CREATE TABLE items (name TEXT)")
@@ -284,11 +274,11 @@ final class FoundationTests: XCTestCase {
         try await transactionTask.value
 
         let rows = try await db.query("SELECT name FROM items ORDER BY rowid")
-        XCTAssertEqual(rows.map { $0.column("name")?.string }, ["a", "b", "outside"])
+        #expect((rows.map { $0.column("name")?.string }) == (["a", "b", "outside"]))
         try await db.close()
     }
 
-    func testOutboxFailsUndecryptableMailAndContinues() async throws {
+    @Test func testOutboxFailsUndecryptableMailAndContinues() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.migrate(logger: logger)
@@ -308,21 +298,21 @@ final class FoundationTests: XCTestCase {
         await sender.drainOnce()
 
         let sentMails = await collector.sent
-        XCTAssertEqual(sentMails.map(\.recipient), ["good@example.com"])
+        #expect((sentMails.map(\.recipient)) == (["good@example.com"]))
         let sentCount = try await outbox.count(status: "sent")
-        XCTAssertEqual(sentCount, 1)
+        #expect((sentCount) == (1))
         let failedCount = try await outbox.count(status: "failed")
-        XCTAssertEqual(failedCount, 1)
+        #expect((failedCount) == (1))
         let pendingCount = try await outbox.count(status: "pending")
-        XCTAssertEqual(pendingCount, 0)
+        #expect((pendingCount) == (0))
         // The failed mail's body is erased.
         let rows = try await db.query("SELECT body_encrypted FROM email_outbox WHERE status = 'failed'")
-        XCTAssertTrue(rows.first?.column("body_encrypted")?.isNull ?? false)
+        #expect(rows.first?.column("body_encrypted")?.isNull ?? false)
 
         try await db.close()
     }
 
-    func testOutboxRetriesMailWhoseKeyGenerationIsMissing() async throws {
+    @Test func testOutboxRetriesMailWhoseKeyGenerationIsMissing() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.migrate(logger: logger)
@@ -346,11 +336,11 @@ final class FoundationTests: XCTestCase {
         let afterRetry = try await db.query(
             "SELECT status, attempts, body_encrypted FROM email_outbox WHERE recipient = 'a@example.com'"
         )
-        XCTAssertEqual(afterRetry.first?.column("status")?.string, "pending")
-        XCTAssertEqual(afterRetry.first?.column("attempts")?.integer, 1)
-        XCTAssertFalse(afterRetry.first?.column("body_encrypted")?.isNull ?? true)
+        #expect((afterRetry.first?.column("status")?.string) == ("pending"))
+        #expect((afterRetry.first?.column("attempts")?.integer) == (1))
+        #expect(!(afterRetry.first?.column("body_encrypted")?.isNull ?? true))
         let sentWhileBroken = await collector.sent
-        XCTAssertTrue(sentWhileBroken.isEmpty)
+        #expect(sentWhileBroken.isEmpty)
 
         // Once the configuration is fixed and the retry comes due, the same
         // mail is delivered.
@@ -358,14 +348,14 @@ final class FoundationTests: XCTestCase {
         let sender = MailSender(outbox: outbox, transport: collector, logger: logger)
         await sender.drainOnce()
         let sentMails = await collector.sent
-        XCTAssertEqual(sentMails.map(\.recipient), ["a@example.com"])
+        #expect((sentMails.map(\.recipient)) == (["a@example.com"]))
         let sentCount = try await outbox.count(status: "sent")
-        XCTAssertEqual(sentCount, 1)
+        #expect((sentCount) == (1))
 
         try await db.close()
     }
 
-    func testOutboxFailsCorruptedCiphertextImmediately() async throws {
+    @Test func testOutboxFailsCorruptedCiphertextImmediately() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.migrate(logger: logger)
@@ -378,7 +368,7 @@ final class FoundationTests: XCTestCase {
         // value is malformed — no configuration change can fix it — so the
         // mail is failed at once and its body erased.
         let rows = try await db.query("SELECT body_encrypted FROM email_outbox")
-        let stored = try XCTUnwrap(rows.first?.column("body_encrypted")?.blob.map { Data($0.readableBytesView) })
+        let stored = try #require(rows.first?.column("body_encrypted")?.blob.map { Data($0.readableBytesView) })
         let truncated = [UInt8](stored.prefix(KeyStore.headerByteCount + 4))
         try await db.execute(
             "UPDATE email_outbox SET body_encrypted = ?",
@@ -390,16 +380,16 @@ final class FoundationTests: XCTestCase {
         await sender.drainOnce()
 
         let failedCount = try await outbox.count(status: "failed")
-        XCTAssertEqual(failedCount, 1)
+        #expect((failedCount) == (1))
         let pendingCount = try await outbox.count(status: "pending")
-        XCTAssertEqual(pendingCount, 0)
+        #expect((pendingCount) == (0))
         let failedRows = try await db.query("SELECT body_encrypted FROM email_outbox WHERE status = 'failed'")
-        XCTAssertTrue(failedRows.first?.column("body_encrypted")?.isNull ?? false)
+        #expect(failedRows.first?.column("body_encrypted")?.isNull ?? false)
 
         try await db.close()
     }
 
-    func testOutboxRetriesMailWhenAuthenticationFails() async throws {
+    @Test func testOutboxRetriesMailWhenAuthenticationFails() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.migrate(logger: logger)
@@ -414,7 +404,7 @@ final class FoundationTests: XCTestCase {
         // corrupt data, so the mail is retried — not failed — and its
         // body kept.
         let rows = try await db.query("SELECT body_encrypted FROM email_outbox")
-        let original = try XCTUnwrap(rows.first?.column("body_encrypted")?.blob.map { Data($0.readableBytesView) })
+        let original = try #require(rows.first?.column("body_encrypted")?.blob.map { Data($0.readableBytesView) })
         var tampered = original
         tampered[tampered.count - 1] ^= 0xFF
         try await db.execute(
@@ -427,11 +417,11 @@ final class FoundationTests: XCTestCase {
         await sender.drainOnce()
 
         let afterRetry = try await db.query("SELECT status, attempts, body_encrypted FROM email_outbox")
-        XCTAssertEqual(afterRetry.first?.column("status")?.string, "pending")
-        XCTAssertEqual(afterRetry.first?.column("attempts")?.integer, 1)
-        XCTAssertFalse(afterRetry.first?.column("body_encrypted")?.isNull ?? true)
+        #expect((afterRetry.first?.column("status")?.string) == ("pending"))
+        #expect((afterRetry.first?.column("attempts")?.integer) == (1))
+        #expect(!(afterRetry.first?.column("body_encrypted")?.isNull ?? true))
         let sentWhileBroken = await collector.sent
-        XCTAssertTrue(sentWhileBroken.isEmpty)
+        #expect(sentWhileBroken.isEmpty)
 
         // With intact data restored (the configuration fixed) and the
         // retry due, the same mail is delivered.
@@ -441,23 +431,23 @@ final class FoundationTests: XCTestCase {
         )
         await sender.drainOnce()
         let sentMails = await collector.sent
-        XCTAssertEqual(sentMails.map(\.recipient), ["a@example.com"])
+        #expect((sentMails.map(\.recipient)) == (["a@example.com"]))
         let sentCount = try await outbox.count(status: "sent")
-        XCTAssertEqual(sentCount, 1)
+        #expect((sentCount) == (1))
 
         try await db.close()
     }
 
-    func testDailyJobRunsAt0300InConfiguredTimeZone() throws {
+    @Test func testDailyJobRunsAt0300InConfiguredTimeZone() throws {
         // 2026-12-06 00:00 UTC is 09:00 in Asia/Tokyo; the next 03:00 there
         // is 18 hours later (2026-12-07 03:00 JST = 2026-12-06 18:00 UTC).
-        let now = try XCTUnwrap(Timestamp.parse("2026-12-06T00:00:00Z"))
-        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        let now = try #require(Timestamp.parse("2026-12-06T00:00:00Z"))
+        let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
         let seconds = DailyJobService.secondsUntilNextRun(now: now, timeZone: tokyo)
-        XCTAssertEqual(seconds, 18 * 3600, accuracy: 1)
+        #expect(abs((seconds) - (18 * 3600)) <= (1))
     }
 
-    func testMigrationsAuditAndOutbox() async throws {
+    @Test func testMigrationsAuditAndOutbox() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
         try await db.migrate(logger: logger)
@@ -468,39 +458,39 @@ final class FoundationTests: XCTestCase {
         try await audit.record(actor: .system, action: "test.event")
         try await audit.record(actor: .user(42), action: "user.created", targetType: "user", targetId: 42)
         let count = try await audit.count()
-        XCTAssertEqual(count, 2)
+        #expect((count) == (2))
 
         let keys = try makeKeyStore()
         let outbox = EmailOutboxRepository(db: db, keys: keys)
         try await outbox.enqueue(recipient: "a@example.com", kind: "invitation", subject: "Invite", body: "secret link")
         let pendingCount = try await outbox.count(status: "pending")
-        XCTAssertEqual(pendingCount, 1)
+        #expect((pendingCount) == (1))
 
         // Successful delivery: sent, and the encrypted body is erased.
         let collector = CollectingTransport()
         let sender = MailSender(outbox: outbox, transport: collector, logger: logger)
         await sender.drainOnce()
         let sentMails = await collector.sent
-        XCTAssertEqual(sentMails.count, 1)
-        XCTAssertEqual(sentMails.first?.body, "secret link")
+        #expect((sentMails.count) == (1))
+        #expect((sentMails.first?.body) == ("secret link"))
         let sentCount = try await outbox.count(status: "sent")
-        XCTAssertEqual(sentCount, 1)
+        #expect((sentCount) == (1))
         let rows = try await db.query("SELECT body_encrypted FROM email_outbox WHERE status = 'sent'")
-        XCTAssertTrue(rows.first?.column("body_encrypted")?.isNull ?? false)
+        #expect(rows.first?.column("body_encrypted")?.isNull ?? false)
 
         // Failing delivery: stays pending with attempts incremented.
         try await outbox.enqueue(recipient: "b@example.com", kind: "other", subject: "Hi", body: "body")
         let failingSender = MailSender(outbox: outbox, transport: FailingTransport(), logger: logger)
         await failingSender.drainOnce()
         let attemptRows = try await db.query("SELECT attempts FROM email_outbox WHERE recipient = 'b@example.com'")
-        XCTAssertEqual(attemptRows.first?.column("attempts")?.integer, 1)
+        #expect((attemptRows.first?.column("attempts")?.integer) == (1))
         let stillPending = try await outbox.count(status: "pending")
-        XCTAssertEqual(stillPending, 1)
+        #expect((stillPending) == (1))
 
         try await db.close()
     }
 
-    func testMigrationV5CarriesAppIconToNewestNonDeletedReleaseOnly() async throws {
+    @Test func testMigrationV5CarriesAppIconToNewestNonDeletedReleaseOnly() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)
 
@@ -553,21 +543,21 @@ final class FoundationTests: XCTestCase {
         try await db.migrate(logger: logger)
 
         let rows = try await db.query("SELECT id, icon_path FROM releases ORDER BY id")
-        XCTAssertEqual(rows.count, 4)
-        XCTAssertNil(rows[0].column("icon_path")?.string)
-        XCTAssertEqual(rows[1].column("icon_path")?.string, "1/icon.png")
-        XCTAssertNil(rows[2].column("icon_path")?.string)
-        XCTAssertNil(rows[3].column("icon_path")?.string)
+        #expect((rows.count) == (4))
+        #expect((rows[0].column("icon_path")?.string) == nil)
+        #expect((rows[1].column("icon_path")?.string) == ("1/icon.png"))
+        #expect((rows[2].column("icon_path")?.string) == nil)
+        #expect((rows[3].column("icon_path")?.string) == nil)
 
         try await db.close()
     }
 
-    func testFileDatabaseUsesWAL() async throws {
+    @Test func testFileDatabaseUsesWAL() async throws {
         let logger = Logger(label: "test")
         let dir = NSTemporaryDirectory() + "ota-box-wal-\(UUID().uuidString)"
         let db = try await Database.open(path: dir + "/test.sqlite", logger: logger)
         let rows = try await db.query("PRAGMA journal_mode")
-        XCTAssertEqual(rows.first?.columns.first?.data.string, "wal")
+        #expect((rows.first?.columns.first?.data.string) == ("wal"))
         try await db.close()
     }
 }

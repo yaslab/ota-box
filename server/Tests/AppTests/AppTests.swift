@@ -2,12 +2,12 @@ import Foundation
 import Hummingbird
 import HummingbirdTesting
 import Logging
-import XCTest
+import Testing
 
 @testable import App
 
-final class AppTests: XCTestCase {
-    func testHealthzReturnsOK() async throws {
+@Suite struct AppTests {
+    @Test func testHealthzReturnsOK() async throws {
         let config = AppConfig(
             host: "127.0.0.1",
             port: 0,
@@ -30,22 +30,22 @@ final class AppTests: XCTestCase {
         let app = try await buildApplication(config: config)
         try await app.test(.router) { client in
             try await client.execute(uri: "/healthz", method: .get) { response in
-                XCTAssertEqual(response.status, .ok)
+                #expect((response.status) == (.ok))
                 // docs/spec.md §6.5: a fixed short string, no internal state.
                 let body = String(buffer: response.body)
-                XCTAssertEqual(body, "ok")
+                #expect((body) == ("ok"))
             }
             try await client.execute(uri: "/no-such-route", method: .get) { response in
-                XCTAssertEqual(response.status, .notFound)
+                #expect((response.status) == (.notFound))
                 let body = String(buffer: response.body)
-                XCTAssertTrue(body.contains("\"error\""), "Errors should be JSON: \(body)")
+                #expect(body.contains("\"error\""), "Errors should be JSON: \(body)")
             }
         }
     }
 
     /// Headers set on an HTTPError (e.g. Retry-After from rate limiting)
     /// must survive the conversion to the JSON error format.
-    func testErrorMiddlewareCarriesHeaders() async throws {
+    @Test func testErrorMiddlewareCarriesHeaders() async throws {
         let router = Router()
         router.addMiddleware {
             JSONErrorMiddleware()
@@ -60,10 +60,10 @@ final class AppTests: XCTestCase {
         )
         try await app.test(.router) { client in
             try await client.execute(uri: "/limited", method: .get) { response in
-                XCTAssertEqual(response.status, .tooManyRequests)
-                XCTAssertEqual(response.headers[.retryAfter], "30")
+                #expect((response.status) == (.tooManyRequests))
+                #expect((response.headers[.retryAfter]) == ("30"))
                 let body = String(buffer: response.body)
-                XCTAssertTrue(body.contains("\"error\""), "Errors should be JSON: \(body)")
+                #expect(body.contains("\"error\""), "Errors should be JSON: \(body)")
             }
         }
     }

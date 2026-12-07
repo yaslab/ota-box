@@ -2,13 +2,13 @@ import Foundation
 import HTTPTypes
 import Hummingbird
 import HummingbirdTesting
-import XCTest
+import Testing
 
 @testable import App
 
 /// Admin read endpoints (audit logs, failed mail, profile expiry,
 /// device export), moved from WebUITests.
-final class AdminTests: XCTestCase {
+@Suite struct AdminTests {
     private func insertRelease(
         env: AppTestEnv, appID: Int, version: String,
         kind: String = "android-apk", fileName: String = "app.apk",
@@ -23,7 +23,7 @@ final class AdminTests: XCTestCase {
             releaseNotes: "notes \(version)", storagePrefix: "webui"
         )
     }
-    func testAdminReadEndpointsRequireAdminAndAuditLogFilters() async throws {
+    @Test func testAdminReadEndpointsRequireAdminAndAuditLogFilters() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -70,59 +70,53 @@ final class AdminTests: XCTestCase {
                 "/api/devices/export.txt",
             ] {
                 let forbidden = try await testCall(client, .get, path, cookie: testerAuth.cookie)
-                XCTAssertEqual(forbidden.status, .forbidden, path)
+                #expect((forbidden.status) == (.forbidden), "\(path)")
             }
 
             let admin = try await testLogin(client, email: "admin@example.com")
             let audit = try await testCall(
                 client, .get, "/api/audit-logs?action=test.action", cookie: admin.cookie
             )
-            XCTAssertEqual(audit.status, .ok, "\(audit.json)")
+            #expect((audit.status) == (.ok), "\(audit.json)")
             let items = audit.json["items"] as? [[String: Any]]
-            XCTAssertEqual(items?.count, 1)
-            XCTAssertEqual(items?.first?["actor_type"] as? String, "system")
+            #expect((items?.count) == (1))
+            #expect((items?.first?["actor_type"] as? String) == ("system"))
             let badAudit = try await testCall(
                 client, .get, "/api/audit-logs?actor_type=nope", cookie: admin.cookie
             )
-            XCTAssertEqual(badAudit.status, .badRequest)
+            #expect((badAudit.status) == (.badRequest))
 
             // actor_type / from / to filters and limit/offset paging.
             let byActor = try await testCall(
                 client, .get, "/api/audit-logs?actor_type=api_token", cookie: admin.cookie
             )
-            XCTAssertEqual(
-                (byActor.json["items"] as? [[String: Any]])?.map { $0["action"] as? String },
-                ["test.new"]
-            )
+            #expect(((byActor.json["items"] as? [[String: Any]])?.map { $0["action"] as? String }) == (["test.new"]))
             let ranged = try await testCall(
                 client, .get,
                 "/api/audit-logs?from=2026-03-01T00:00:00Z&to=2026-09-01T00:00:00Z",
                 cookie: admin.cookie
             )
-            XCTAssertEqual(
-                (ranged.json["items"] as? [[String: Any]])?.map { $0["action"] as? String },
-                ["test.mid"]
-            )
+            #expect(((ranged.json["items"] as? [[String: Any]])?.map { $0["action"] as? String }) == (["test.mid"]))
             let badRange = try await testCall(
                 client, .get, "/api/audit-logs?from=not-a-date", cookie: admin.cookie
             )
-            XCTAssertEqual(badRange.status, .badRequest)
+            #expect((badRange.status) == (.badRequest))
             let capped = try await testCall(
                 client, .get, "/api/audit-logs?limit=100000&offset=-5", cookie: admin.cookie
             )
-            XCTAssertEqual(capped.json["limit"] as? Int, 500)
-            XCTAssertEqual(capped.json["offset"] as? Int, 0)
+            #expect((capped.json["limit"] as? Int) == (500))
+            #expect((capped.json["offset"] as? Int) == (0))
             let page = try await testCall(
                 client, .get, "/api/audit-logs?limit=1&offset=1", cookie: admin.cookie
             )
-            XCTAssertEqual((page.json["items"] as? [[String: Any]])?.count, 1)
-            XCTAssertEqual(page.json["limit"] as? Int, 1)
-            XCTAssertEqual(page.json["offset"] as? Int, 1)
+            #expect(((page.json["items"] as? [[String: Any]])?.count) == (1))
+            #expect((page.json["limit"] as? Int) == (1))
+            #expect((page.json["offset"] as? Int) == (1))
 
         }
     }
 
-    func testAdminReadEndpointsFailedMailExpiryAndDeviceExport() async throws {
+    @Test func testAdminReadEndpointsFailedMailExpiryAndDeviceExport() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -165,17 +159,17 @@ final class AdminTests: XCTestCase {
         try await app.test(.router) { client in
             let admin = try await testLogin(client, email: "admin@example.com")
             let failed = try await testCall(client, .get, "/api/failed-mail", cookie: admin.cookie)
-            XCTAssertEqual(failed.status, .ok)
-            XCTAssertEqual(failed.jsonArray.count, 1)
-            XCTAssertEqual(failed.jsonArray.first?["recipient"] as? String, "tester@example.com")
-            XCTAssertNil(failed.jsonArray.first?["body"])
-            XCTAssertNil(failed.jsonArray.first?["body_encrypted"])
+            #expect((failed.status) == (.ok))
+            #expect((failed.jsonArray.count) == (1))
+            #expect((failed.jsonArray.first?["recipient"] as? String) == ("tester@example.com"))
+            #expect((failed.jsonArray.first?["body"]) == nil)
+            #expect((failed.jsonArray.first?["body_encrypted"]) == nil)
 
             let expiry = try await testCall(client, .get, "/api/profile-expiry", cookie: admin.cookie)
-            XCTAssertEqual(expiry.status, .ok)
-            XCTAssertEqual(expiry.jsonArray.count, 1)
-            XCTAssertEqual(expiry.jsonArray.first?["kind"] as? String, "profile")
-            XCTAssertEqual(expiry.jsonArray.first?["app_name"] as? String, "iOS App")
+            #expect((expiry.status) == (.ok))
+            #expect((expiry.jsonArray.count) == (1))
+            #expect((expiry.jsonArray.first?["kind"] as? String) == ("profile"))
+            #expect((expiry.jsonArray.first?["app_name"] as? String) == ("iOS App"))
 
             // Apple bulk-registration format: tab-delimited, header row
             // first, device name from the owner and product. The comma
@@ -183,14 +177,13 @@ final class AdminTests: XCTestCase {
             let export = try await testCall(
                 client, .get, "/api/devices/export.txt", cookie: admin.cookie
             )
-            XCTAssertEqual(export.status, .ok)
-            XCTAssertEqual(export.header("content-type"), "text/plain; charset=utf-8")
+            #expect((export.status) == (.ok))
+            #expect((export.header("content-type")) == ("text/plain; charset=utf-8"))
             let text = String(decoding: export.data, as: UTF8.self)
-            XCTAssertEqual(
-                text,
-                "Device ID\tDevice Name\tDevice Platform\r\n"
-                    + "00008110-000A1B2C3D4E5F60\tTest User (iPhone16,1)\tios\r\n"
-            )
+            #expect(
+                (text)
+                    == ("Device ID\tDevice Name\tDevice Platform\r\n"
+                        + "00008110-000A1B2C3D4E5F60\tTest User (iPhone16,1)\tios\r\n"))
         }
     }
 }
