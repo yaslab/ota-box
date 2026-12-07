@@ -295,11 +295,26 @@ let allMigrations: [Migration] = [
     ]),
 ]
 
-/// The newest schema version this build migrates to. CI records it
-/// as an image label and the deploy script compares it with the
-/// database compatibility floor (docs/spec.md §4, step 7). Keep it in
-/// step with `allMigrations`; a test checks that.
+/// The newest schema version this build migrates to. The binary
+/// prints it for the `schema-version` command; CI compares that with
+/// the image label it derived from the migrations and fails on a
+/// mismatch, and the deploy script compares the label with the
+/// database compatibility floor (docs/spec.md §4). Keep it in step
+/// with `allMigrations`; a test checks that.
 let currentSchemaVersion = 6
+
+/// The database requires a newer schema than this build understands:
+/// starting would run old code against an incompatible database.
+enum SchemaCompatibilityError: Error, CustomStringConvertible {
+    case floorAboveCurrentVersion(floor: Int, current: Int)
+
+    var description: String {
+        switch self {
+        case let .floorAboveCurrentVersion(floor, current):
+            return "database compatibility floor \(floor) is above this build's schema version \(current); refusing to start"
+        }
+    }
+}
 
 extension Database {
     /// Applies pending migrations in version order, each in its own transaction.
@@ -313,6 +328,15 @@ extension Database {
             )
             """
         )
+        // Refuse to run against a database whose compatibility floor
+        // is above this build, even if the deploy script's label check
+        // was bypassed (e.g. an old image started by hand after a
+        // migration raised the floor).
+        if let floor = try await recordedCompatibilityFloor(), floor > currentSchemaVersion {
+            throw SchemaCompatibilityError.floorAboveCurrentVersion(
+                floor: floor, current: currentSchemaVersion
+            )
+        }
         let appliedRows = try await query("SELECT version FROM schema_migrations")
         let applied = Set(appliedRows.compactMap { $0.column("version")?.integer })
         for migration in allMigrations.sorted(by: { $0.version < $1.version }) where !applied.contains(Int(migration.version)) {

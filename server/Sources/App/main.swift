@@ -18,7 +18,7 @@ do {
 // the first argument names one; anything else starts the server. The
 // commands check for the master key themselves.
 let arguments = CommandLine.arguments
-if arguments.count > 1, arguments[1] == "create-admin" || arguments[1] == "reset-totp" {
+if arguments.count > 1, arguments[1] == "create-admin" || arguments[1] == "reset-totp" || arguments[1] == "schema-version" {
     let code = await runAdminCommand(arguments: Array(arguments.dropFirst()), config: config)
     exit(code)
 }

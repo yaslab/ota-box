@@ -163,6 +163,41 @@ final class FoundationTests: XCTestCase {
         try await db.close()
     }
 
+    func testMigrateRefusesWhenFloorIsAboveCurrentVersion() async throws {
+        let logger = Logger(label: "test")
+        let db = try await Database.openInMemory(logger: logger)
+        try await db.execute(
+            """
+            CREATE TABLE schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL,
+                min_compatible_version INTEGER NOT NULL DEFAULT 1
+            )
+            """
+        )
+        try await db.execute(
+            "INSERT INTO schema_migrations VALUES (?, ?, ?)",
+            [.integer(999), .text(Timestamp.now()), .integer(currentSchemaVersion + 1)]
+        )
+        do {
+            try await db.migrate(logger: logger)
+            XCTFail("migrate should refuse a floor above the current schema version")
+        } catch let error as SchemaCompatibilityError {
+            guard case let .floorAboveCurrentVersion(floor, current) = error else {
+                return XCTFail("unexpected error: \(error)")
+            }
+            XCTAssertEqual(floor, currentSchemaVersion + 1)
+            XCTAssertEqual(current, currentSchemaVersion)
+        }
+        try await db.close()
+    }
+
+    func testSchemaVersionCommandSucceeds() async throws {
+        let config = try AppConfig.load(environment: [:])
+        let code = await runAdminCommand(arguments: ["schema-version"], config: config)
+        XCTAssertEqual(code, 0)
+    }
+
     func testTransactionIsolatesConcurrentWrites() async throws {
         let logger = Logger(label: "test")
         let db = try await Database.openInMemory(logger: logger)

@@ -5,6 +5,7 @@ import Logging
 /// run on the VPS through `docker compose exec`:
 ///   ota-box create-admin --email <email> --name <name>
 ///   ota-box reset-totp --email <email>
+///   ota-box schema-version
 ///
 /// Both go through the same flows as the admin API. When SMTP is not
 /// configured, the one-time URL is printed to stdout instead of mailed
@@ -21,6 +22,14 @@ func runAdminCommand(arguments: [String], config: AppConfig) async -> Int32 {
     }
     func printError(_ message: String) {
         FileHandle.standardError.write(Data((message + "\n").utf8))
+    }
+
+    // Prints the schema version this build migrates to. CI compares
+    // it with the image label; it needs neither the database nor the
+    // master key.
+    if command == "schema-version" {
+        print(currentSchemaVersion)
+        return 0
     }
 
     guard let email = option("--email") else {
