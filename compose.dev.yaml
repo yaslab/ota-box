@@ -4,13 +4,18 @@
 #   echo "MASTER_KEY=$(openssl rand -base64 32)" > .env
 #   docker compose -f compose.dev.yaml up --build
 #   docker compose -f compose.dev.yaml exec api \
-#
-# With Podman, use `podman compose` in place of `docker compose`.
 #     /app/ota-box create-admin --email you@example.com --name YourName
 #
+# With Podman, use `podman compose` in place of `docker compose`.
+#
 # The Web UI is at http://localhost:8080 and captured mail (including the
-# admin invitation) at http://localhost:8025. Keep the same MASTER_KEY
-# across restarts: existing data cannot be decrypted with a different key.
+# admin invitation) at http://localhost:8025. Open the UI as localhost,
+# not 127.0.0.1: the origin check is based on PUBLIC_BASE_URL, so write
+# operations from another origin are rejected. Note that Safari may not
+# store the Secure session cookie over http://localhost depending on the
+# version; if login does not stick, try Chrome or Firefox.
+# Keep the same MASTER_KEY across restarts: existing data cannot be
+# decrypted with a different key.
 #
 # There is no Caddy in this stack, so authorized build downloads return
 # an X-Accel-Redirect header with an empty body. Use this stack to check
