@@ -453,7 +453,6 @@ final class ReleaseTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: absoluteReleaseDir))
     }
 
-
     func testProfileExpiryNotification() async throws {
         let env = try await makeAppTestEnv()
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
