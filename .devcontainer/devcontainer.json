@@ -23,7 +23,13 @@
   "containerEnv": {
     "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
   },
-  "postCreateCommand": "sudo chown vscode:vscode /home/vscode/.claude",
+  "runArgs": [
+    "--cap-add=NET_ADMIN",
+    "--cap-add=NET_RAW"
+  ],
+  "postCreateCommand": "sudo chown vscode:vscode /home/vscode/.claude && sudo rm -f /etc/sudoers.d/vscode",
+  "postStartCommand": "sudo /usr/local/bin/init-firewall.sh",
+  "waitFor": "postStartCommand",
   "forwardPorts": [
     8080
   ],

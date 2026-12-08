@@ -98,7 +98,8 @@ jobs:
             infra/monitoring/ota-box-notify.sh \
             infra/monitoring/ota-box-reboot-check.sh \
             infra/deploy/ota-box-deploy.sh \
-            infra/tests/shell-tests.sh
+            infra/tests/shell-tests.sh \
+            .devcontainer/init-firewall.sh
       - name: Run shell tests
         run: infra/tests/shell-tests.sh
 
