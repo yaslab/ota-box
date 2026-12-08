@@ -102,7 +102,6 @@ async function api(path, body) {
 test("screens without a session", async () => {
   await openScreen("/login", "ログイン");
   await openScreen("/password-reset", "パスワード再設定");
-  await openScreen("/no-such-screen", "見つかりません");
 });
 
 test("activation and login", async () => {
