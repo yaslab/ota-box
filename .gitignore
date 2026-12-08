@@ -2,8 +2,12 @@
 .build/
 .swiftpm/
 
-# Node (tools/openapi-lint)
+# Node (tools/openapi-lint, tools/web-ui-smoke-test)
 node_modules/
+
+# Playwright output (tools/web-ui-smoke-test)
+tools/web-ui-smoke-test/test-results/
+tools/web-ui-smoke-test/playwright-report/
 
 # Environment / secrets
 .env
