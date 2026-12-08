@@ -55,7 +55,7 @@ import Testing
         #expect(pixel(3, 1) == [50, 60, 70, 200])
     }
 
-    @Test func aPKFallbackParser() async throws {
+    @Test func apkFallbackParser() async throws {
         let metadata = try await withTemporaryFile(Fixtures.apk) { url in
             try await APKMetadataExtractor.extract(
                 from: ZipArchive(fileURL: url), apkFileURL: url, aapt2Path: nil
@@ -75,7 +75,7 @@ import Testing
             "aapt2 not available"
         )
     )
-    func aPKViaAapt2() async throws {
+    func apkViaAapt2() async throws {
         let aapt2 = ProcessInfo.processInfo.environment["AAPT2_TEST_PATH"] ?? "/tmp/aapt2"
         let metadata = try await withTemporaryFile(Fixtures.apk) { url in
             try await APKMetadataExtractor.extract(
@@ -117,7 +117,7 @@ import Testing
         #expect(badging.versionName == "1.2.3")
     }
 
-    @Test func iPAExtraction() throws {
+    @Test func ipaExtraction() throws {
         let metadata = try withTemporaryFile(Fixtures.ipa()) { try IPAMetadataExtractor.extract(from: ZipArchive(fileURL: $0)) }
         #expect(metadata.bundleID == "com.example.testapp")
         #expect(metadata.version == "2.0")
@@ -129,7 +129,7 @@ import Testing
         #expect(!(pngChunks(icon).contains { $0.type == "CgBI" }))
     }
 
-    @Test func iPAWithoutProfileIsRejected() throws {
+    @Test func ipaWithoutProfileIsRejected() throws {
         let info: [String: Any] = [
             "CFBundleIdentifier": "com.example.testapp",
             "CFBundleShortVersionString": "2.0",

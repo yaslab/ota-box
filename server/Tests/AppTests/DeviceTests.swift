@@ -215,7 +215,7 @@ import Testing
 
     // MARK: - PR #17 review fixes
 
-    @Test func cSVImportRowErrorsAndCRLFLineNumbers() async throws {
+    @Test func csvImportRowErrorsAndCRLFLineNumbers() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")

@@ -218,7 +218,7 @@ private func login<C: TestClientProtocol>(
         #expect(throws: Never.self) { try Passwords.validate("a-perfectly-fine-passphrase", email: "a@example.com") }
     }
 
-    @Test func tOTP() {
+    @Test func totp() {
         // RFC 6238 test vector: T = 59s, SHA-1, 8-digit value 94287082.
         #expect(TOTP.code(secret: testSecret, step: 1) == "287082")
         let now = Date()
@@ -254,7 +254,7 @@ private func login<C: TestClientProtocol>(
         #expect(count == 0)
     }
 
-    @Test func sMTPMessageBuilding() {
+    @Test func smtpMessageBuilding() {
         let mail = OutgoingMail(recipient: "user@example.com", subject: "ログイン通知", body: "本文です")
         let message = SMTPTransport.buildMessage(
             mail: mail, fromHeader: "OTA Box <no-reply@example.com>",
@@ -355,7 +355,7 @@ private final class MutableClock: @unchecked Sendable {
         }
     }
 
-    @Test func cSRFAndPasswordChange() async throws {
+    @Test func csrfAndPasswordChange() async throws {
         let env = try await makeEnv()
         _ = try await seedUser(env: env, email: "tester@example.com")
         let app = makeApp(env)
@@ -516,7 +516,7 @@ private final class MutableClock: @unchecked Sendable {
         }
     }
 
-    @Test func aPITokenLifecycle() async throws {
+    @Test func apiTokenLifecycle() async throws {
         let env = try await makeEnv()
         let admin = try await seedUser(env: env, email: "admin@example.com", role: "admin")
         _ = admin
@@ -578,7 +578,7 @@ private final class MutableClock: @unchecked Sendable {
         #expect(expiredAuth == nil)
     }
 
-    @Test func tOTPResetFlow() async throws {
+    @Test func totpResetFlow() async throws {
         let env = try await makeEnv()
         let seeded = try await seedUser(env: env, email: "tester@example.com")
         // The admin resets TOTP (service level, as the admin API does).
@@ -743,7 +743,7 @@ private final class MutableClock: @unchecked Sendable {
     /// Two pre-auth sessions presenting the same TOTP code at the same
     /// time: the step can be claimed only once, so exactly one login
     /// completes.
-    @Test func tOTPCodeConcurrentUseRejected() async throws {
+    @Test func totpCodeConcurrentUseRejected() async throws {
         let env = try await makeEnv()
         _ = try await seedUser(env: env, email: "tester@example.com")
         var preAuths: [String] = []
@@ -781,7 +781,7 @@ private final class MutableClock: @unchecked Sendable {
     /// login does not reset the delay, and only a completed login clears
     /// it. Distinct IPs per attempt isolate the account-level TOTP key
     /// from the per-IP key.
-    @Test func tOTPFailureCounterSurvivesRelogin() async throws {
+    @Test func totpFailureCounterSurvivesRelogin() async throws {
         let env = try await makeEnv()
         _ = try await seedUser(env: env, email: "tester@example.com")
 
@@ -1074,7 +1074,7 @@ private final class MutableClock: @unchecked Sendable {
     }
 
     /// A token expiry in the past is rejected at creation time.
-    @Test func aPITokenPastExpiryRejected() async throws {
+    @Test func apiTokenPastExpiryRejected() async throws {
         let env = try await makeEnv()
         _ = try await seedUser(env: env, email: "admin@example.com", role: "admin")
         let now = Timestamp.now()
@@ -1184,7 +1184,7 @@ private final class MutableClock: @unchecked Sendable {
     }
 
     /// CSRF Origin checks compare scheme and port as well as host.
-    @Test func cSRFOriginSchemeAndPortChecked() async throws {
+    @Test func csrfOriginSchemeAndPortChecked() async throws {
         let env = try await makeEnv()
         _ = try await seedUser(env: env, email: "tester@example.com")
         let app = makeApp(env)

@@ -76,7 +76,7 @@ import Testing
         }
     }
 
-    @Test func jSONLogHandlerOutputsOneJSONLine() throws {
+    @Test func jsonLogHandlerOutputsOneJSONLine() throws {
         let capture = LogCapture()
         var logger = capturingLogger(capture)
         logger[metadataKey: "hb.request.id"] = .string("hummingbird-id")

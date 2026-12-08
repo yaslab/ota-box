@@ -1095,7 +1095,7 @@ import Testing
             let manifestHead = try await testCall(client, .head, manifestPath)
             #expect(manifestHead.status == .ok)
             #expect(manifestHead.data.isEmpty)
-            #expect(Int(manifestHead.header("Content-Length") ?? "") ?? 0 > 0)
+            #expect((Int(manifestHead.header("Content-Length") ?? "") ?? 0) > 0)
             let ipaHead = try await testCall(
                 client, .head,
                 manifestPath.replacingOccurrences(
