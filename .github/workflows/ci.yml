@@ -82,7 +82,9 @@ jobs:
         run: node --test tools/web-ui-qr-test/qr.test.mjs
 
   # Host-side shell scripts (backup / monitoring / deploy): shellcheck
-  # plus the mock-based tests in infra/tests/. A job of its own, like
+  # plus the mock-based tests in infra/tests/. The Web UI smoke test
+  # script, which runs in the build job, is shellchecked here too. A
+  # job of its own, like
   # openapi-lint, so it runs alongside the long build. shellcheck and
   # sqlite3 are preinstalled on the GitHub-hosted Ubuntu runner.
   shell-tests:
@@ -98,7 +100,8 @@ jobs:
             infra/monitoring/ota-box-notify.sh \
             infra/monitoring/ota-box-reboot-check.sh \
             infra/deploy/ota-box-deploy.sh \
-            infra/tests/shell-tests.sh
+            infra/tests/shell-tests.sh \
+            scripts/web-ui-smoke-test.sh
       - name: Run shell tests
         run: infra/tests/shell-tests.sh
 
@@ -204,6 +207,20 @@ jobs:
           docker logs smoke
           docker rm -f smoke
           [ -n "$ok" ]
+      # Opens the main Web UI screens of the very same image in Chromium
+      # and fails on a missing heading, an error box, an uncaught
+      # exception or a console error such as a CSP violation (ADR-0013,
+      # docs/design/infrastructure.md). Before the push, so an image
+      # whose screens are broken is not published. Playwright is pinned
+      # by package-lock.json in tools/web-ui-smoke-test and updated
+      # through Dependabot; the browser matching it is installed here.
+      - name: Install the Web UI smoke test
+        working-directory: tools/web-ui-smoke-test
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Web UI smoke test on the built image
+        run: scripts/web-ui-smoke-test.sh ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
       - name: Check the schema-version label against the binary
         run: |
           image=ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}

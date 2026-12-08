@@ -27,6 +27,11 @@ updates:
     directory: /tools/openapi-lint
     schedule:
       interval: weekly
+  # Playwright for the Web UI smoke test in CI (docs/design/infrastructure.md).
+  - package-ecosystem: npm
+    directory: /tools/web-ui-smoke-test
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:

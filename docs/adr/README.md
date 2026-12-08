@@ -12,3 +12,4 @@
 - [ADR-0010](0010-openapi-lint-in-ci.md) — CI で OpenAPI 定義を Redocly CLI の既定ルールで検査する
 - [ADR-0011](0011-home-distribution-by-page-id.md) — ホームからは配布ページへページ ID でリンクする
 - [ADR-0012](0012-swift-format.md) — Swift のコードの整形に swift format を使う
+- [ADR-0013](0013-web-ui-smoke-test-in-ci.md) — CI でビルドしたイメージに対して Web UI のスモークテストを行う
