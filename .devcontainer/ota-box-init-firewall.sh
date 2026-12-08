@@ -8,6 +8,7 @@ IFS=$'\n\t'
 
 # Hosts allowed by name. Their addresses are resolved once, when this
 # script runs. GitHub's own ranges come from its meta API below.
+# A required host that does not resolve stops the script.
 ALLOWED_DOMAINS=(
     # GitHub content served outside the meta ranges
     objects.githubusercontent.com
@@ -15,10 +16,8 @@ ALLOWED_DOMAINS=(
     raw.githubusercontent.com
     # npm (OpenAPI lint, Claude Code updates)
     registry.npmjs.org
-    # Claude Code: API, login, telemetry
+    # Claude Code: API, login
     api.anthropic.com
-    statsig.anthropic.com
-    sentry.io
     claude.ai
     platform.claude.com
     console.anthropic.com
@@ -28,6 +27,13 @@ ALLOWED_DOMAINS=(
     update.code.visualstudio.com
     swiftlang.gallerycdn.vsassets.io
     anthropic.gallerycdn.vsassets.io
+)
+
+# Hosts that are nice to have (telemetry). One that does not resolve is
+# skipped with a warning, so that a DNS change there does not stop the
+# container from starting.
+OPTIONAL_DOMAINS=(
+    sentry.io
 )
 
 # Keep Docker's embedded DNS (127.0.0.11) working: its NAT rules live in
@@ -72,16 +78,36 @@ while read -r cidr; do
     ipset add allowed-domains "$cidr" -exist
 done < <(jq -r '(.web + .api + .git)[]' <<<"$gh_meta" | grep -v ':' | aggregate -q)
 
+# Prints the IPv4 addresses of a host, one per line (CNAMEs are dropped).
+resolve() {
+    dig +short A "$1" | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || true
+}
+
+add_ips() {
+    local ip
+    while read -r ip; do
+        ipset add allowed-domains "$ip" -exist
+    done <<<"$1"
+}
+
 for domain in "${ALLOWED_DOMAINS[@]}"; do
     echo "Resolving $domain"
-    ips=$(dig +short A "$domain" | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || true)
+    ips=$(resolve "$domain")
     if [ -z "$ips" ]; then
         echo "ERROR: failed to resolve $domain" >&2
         exit 1
     fi
-    while read -r ip; do
-        ipset add allowed-domains "$ip" -exist
-    done <<<"$ips"
+    add_ips "$ips"
+done
+
+for domain in "${OPTIONAL_DOMAINS[@]}"; do
+    echo "Resolving $domain (optional)"
+    ips=$(resolve "$domain")
+    if [ -z "$ips" ]; then
+        echo "WARNING: failed to resolve $domain; skipping" >&2
+        continue
+    fi
+    add_ips "$ips"
 done
 
 # The Docker host network (for example host.docker.internal).

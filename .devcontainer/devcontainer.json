@@ -28,7 +28,7 @@
     "--cap-add=NET_RAW"
   ],
   "postCreateCommand": "sudo chown vscode:vscode /home/vscode/.claude && sudo rm -f /etc/sudoers.d/vscode",
-  "postStartCommand": "sudo /usr/local/bin/init-firewall.sh",
+  "postStartCommand": "sudo /usr/local/bin/ota-box-init-firewall.sh",
   "waitFor": "postStartCommand",
   "forwardPorts": [
     8080
