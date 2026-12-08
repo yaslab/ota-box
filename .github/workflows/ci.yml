@@ -67,6 +67,7 @@ jobs:
           echo ".devcontainer/Dockerfile:      $dev_image"
           test "$build_image" = "$dev_image"
           python3 -m json.tool .devcontainer/devcontainer.json > /dev/null
+          python3 -m json.tool .devcontainer/devcontainer-lock.json > /dev/null
 
   # The Web UI's hand-written QR encoder, checked against known output
   # matrices. A job of its own so a QR failure is not reported as an
