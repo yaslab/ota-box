@@ -16,6 +16,13 @@
       ]
     }
   },
+  "mounts": [
+    "source=ota-box-claude-config-${devcontainerId},target=/home/vscode/.claude,type=volume"
+  ],
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+  },
+  "postCreateCommand": "sudo chown vscode:vscode /home/vscode/.claude",
   "forwardPorts": [
     8080
   ],
