@@ -223,8 +223,9 @@ prune_images() {
     while read -r d; do
       [ "$d" = "<none>" ] && continue
       if ! printf '%s\n' "$keep" | grep -qxF "$d"; then
-        docker image rm "$IMAGE_REPO@$d" >/dev/null 2>&1 \
-          && log "Removed old local image $d" || true
+        if docker image rm "$IMAGE_REPO@$d" >/dev/null 2>&1; then
+          log "Removed old local image $d" || true
+        fi
       fi
     done
 }

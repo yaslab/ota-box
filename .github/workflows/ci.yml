@@ -45,6 +45,30 @@ jobs:
           docker run --rm -v "$PWD/server:/src:ro" -w /src "$image" \
             swift format lint --strict --parallel -r Sources Tests Package.swift
 
+  # The Dev Container (.devcontainer/) must use the same Swift image as
+  # the Dockerfile build stage, or development and CI drift apart
+  # (docs/design/infrastructure.md). Dependabot is configured to bump
+  # the Swift image in both Dockerfiles in a single PR, so this check
+  # is a safety net: if they drift apart anyway, it fails until both
+  # are bumped together. It also checks that devcontainer.json parses as
+  # JSON. Building the Dev Container itself is not checked here.
+  devcontainer-check:
+    name: Check Dev Container image matches build stage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare .devcontainer/Dockerfile with server/Dockerfile
+        run: |
+          build_image=$(sed -n 's/^FROM \(.*swift:[^ ]*\) AS build$/\1/p' server/Dockerfile)
+          dev_image=$(sed -n 's/^FROM \([^ ]*\)$/\1/p' .devcontainer/Dockerfile | head -n 1)
+          test -n "$build_image"
+          test -n "$dev_image"
+          echo "server/Dockerfile build stage: $build_image"
+          echo ".devcontainer/Dockerfile:      $dev_image"
+          test "$build_image" = "$dev_image"
+          python3 -m json.tool .devcontainer/devcontainer.json > /dev/null
+          python3 -m json.tool .devcontainer/devcontainer-lock.json > /dev/null
+
   # The Web UI's hand-written QR encoder, checked against known output
   # matrices. A job of its own so a QR failure is not reported as an
   # OpenAPI lint failure (the openapi-lint job above stays lint-only,
