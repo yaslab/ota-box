@@ -2,13 +2,13 @@ import Foundation
 import HTTPTypes
 import Hummingbird
 import HummingbirdTesting
-import XCTest
+import Testing
 
 @testable import App
 
 /// End-to-end flows through the same APIs the Web UI uses, moved
 /// from WebUITests.
-final class FlowTests: XCTestCase {
+@Suite struct FlowTests {
     private func insertRelease(
         env: AppTestEnv, appID: Int, version: String,
         kind: String = "android-apk", fileName: String = "app.apk",
@@ -25,7 +25,7 @@ final class FlowTests: XCTestCase {
     }
     /// Invitation -> activation -> login -> install, through the same
     /// APIs the Web UI uses.
-    func testInvitationToInstallFlow() async throws {
+    @Test func invitationToInstallFlow() async throws {
         let env = try await makeAppTestEnv()
         let app = makeTestApp(env)
         _ = try await seedTestUser(env: env, email: "admin@example.com", role: "admin")
@@ -41,14 +41,14 @@ final class FlowTests: XCTestCase {
                 json: ["name": "New Tester", "email": "new@example.com", "role": "tester"],
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(createdUser.status, .created, "\(createdUser.json)")
+            #expect(createdUser.status == .created, "\(createdUser.json)")
             ids.newUserID = createdUser.json["id"] as! Int
             let createdPage = try await testCall(
                 client, .post, "/api/pages",
                 json: ["app_id": androidApp.id, "name": "社内用", "user_ids": [ids.newUserID]],
                 cookie: admin.cookie, csrf: admin.csrf
             )
-            XCTAssertEqual(createdPage.status, .created, "\(createdPage.json)")
+            #expect(createdPage.status == .created, "\(createdPage.json)")
             ids.pageID = createdPage.json["id"] as! Int
         }
 
@@ -56,39 +56,36 @@ final class FlowTests: XCTestCase {
         let collector = CollectingTransport()
         await MailSender(outbox: env.outbox, transport: collector, logger: env.logger).drainOnce()
         let invitation = await collector.sent.first { $0.recipient == "new@example.com" }
-        let mail = try XCTUnwrap(invitation)
-        let tokenStart = try XCTUnwrap(mail.body.range(of: "/activate/")?.upperBound)
+        let mail = try #require(invitation)
+        let tokenStart = try #require(mail.body.range(of: "/activate/")?.upperBound)
         let rawToken = String(mail.body[tokenStart...].split(separator: "\n").first ?? "")
 
         try await app.test(.router) { client in
             let shell = try await testCall(client, .get, "/activate/\(rawToken)")
-            XCTAssertEqual(shell.status, .ok)
+            #expect(shell.status == .ok)
             let begin = try await testCall(
                 client, .post, "/auth/activate/\(rawToken)",
                 json: ["password": "my-first-password"]
             )
-            XCTAssertEqual(begin.status, .ok, "\(begin.json)")
-            let otpauth = try XCTUnwrap(begin.json["otpauth_url"] as? String)
-            let secretParam = try XCTUnwrap(
+            #expect(begin.status == .ok, "\(begin.json)")
+            let otpauth = try #require(begin.json["otpauth_url"] as? String)
+            let secretParam = try #require(
                 otpauth.split(separator: "?").last?.split(separator: "&")
-                    .first { $0.hasPrefix("secret=") }
-            )
-            let secret = try XCTUnwrap(
-                TOTP.base32Decode(String(secretParam.dropFirst("secret=".count)))
-            )
+                    .first { $0.hasPrefix("secret=") })
+            let secret = try #require(TOTP.base32Decode(String(secretParam.dropFirst("secret=".count))))
             let confirm = try await testCall(
                 client, .post, "/auth/activate/\(rawToken)/confirm",
                 json: ["code": TOTP.code(secret: secret, step: TOTP.step(for: Date()))]
             )
-            XCTAssertEqual(confirm.status, .ok, "\(confirm.json)")
-            XCTAssertEqual((confirm.json["recovery_codes"] as? [String])?.count, 10)
+            #expect(confirm.status == .ok, "\(confirm.json)")
+            #expect((confirm.json["recovery_codes"] as? [String])?.count == 10)
 
             // Login with the new password and the next TOTP step.
             let first = try await testCall(
                 client, .post, "/auth/login",
                 json: ["email": "new@example.com", "password": "my-first-password"]
             )
-            XCTAssertEqual(first.status, .ok, "\(first.json)")
+            #expect(first.status == .ok, "\(first.json)")
             let preAuth = testCookieHeader(
                 first.cookies, names: [SessionRepository.preAuthCookieName]
             )
@@ -97,35 +94,32 @@ final class FlowTests: XCTestCase {
                 json: ["code": TOTP.code(secret: secret, step: TOTP.step(for: Date()) + 1)],
                 cookie: preAuth
             )
-            XCTAssertEqual(second.status, .ok, "\(second.json)")
+            #expect(second.status == .ok, "\(second.json)")
             let session = testCookieHeader(
                 second.cookies, names: [SessionRepository.sessionCookieName]
             )
 
             // Home -> distribution page -> download (install).
             let home = try await testCall(client, .get, "/api/home", cookie: session)
-            XCTAssertEqual((home.json["pages"] as? [[String: Any]])?.count, 1)
+            #expect((home.json["pages"] as? [[String: Any]])?.count == 1)
             let distribution = try await testCall(
                 client, .get, "/api/distribution/\(ids.pageID)", cookie: session
             )
-            XCTAssertEqual(distribution.status, .ok, "\(distribution.json)")
+            #expect(distribution.status == .ok, "\(distribution.json)")
             let artifacts =
                 (distribution.json["release"] as? [String: Any])?["artifacts"]
                 as? [[String: Any]]
-            let downloadURL = try XCTUnwrap(artifacts?.first?["download_url"] as? String)
-            XCTAssertEqual(
-                downloadURL,
-                "/distribution/\(ids.pageID)/releases/\(release.release.id)/artifacts/\(release.artifact.id)"
-            )
+            let downloadURL = try #require(artifacts?.first?["download_url"] as? String)
+            #expect(downloadURL == "/distribution/\(ids.pageID)/releases/\(release.release.id)/artifacts/\(release.artifact.id)")
             let download = try await testCall(client, .get, downloadURL, cookie: session)
-            XCTAssertEqual(download.status, .ok)
-            XCTAssertNotNil(download.header("x-accel-redirect"))
+            #expect(download.status == .ok)
+            #expect(download.header("x-accel-redirect") != nil)
         }
 
         let events = try await env.db.query(
             "SELECT COUNT(*) AS c FROM install_events WHERE user_id = ? AND kind = 'file'",
             [.integer(ids.newUserID)]
         )
-        XCTAssertEqual(Int(events.first?.column("c")?.integer ?? 0), 1)
+        #expect(Int(events.first?.column("c")?.integer ?? 0) == 1)
     }
 }
