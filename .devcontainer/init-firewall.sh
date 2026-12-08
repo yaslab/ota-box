@@ -1,6 +1,6 @@
 #!/bin/bash
 # Restrict outbound traffic from the Dev Container to an allowlist
-# (ADR-0013, docs/design/infrastructure.md "Dev Container").
+# (ADR-0014, docs/design/infrastructure.md "Dev Container").
 # Runs as root on every container start (postStartCommand). The vscode
 # user may run only this script through sudo.
 set -euo pipefail

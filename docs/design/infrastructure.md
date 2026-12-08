@@ -1,6 +1,6 @@
 # インフラ・運用設計
 
-仕様書（`docs/spec.md` セクション4、10）の要件を実現するための詳細を書く。バージョンの固定と更新、ホストの構成とデプロイ、OpenAPI 定義の検査、Swift のコードの整形、開発環境（Dev Container）、大きなファイルの受け取りと送出、SQLite の設定、バックアップ、MVP の最小限の監視、構造化ログを書く。
+仕様書（`docs/spec.md` セクション4、10）の要件を実現するための詳細を書く。バージョンの固定と更新、ホストの構成とデプロイ、OpenAPI 定義の検査、Swift のコードの整形、Web UI のスモークテスト、開発環境（Dev Container）、大きなファイルの受け取りと送出、SQLite の設定、バックアップ、MVP の最小限の監視、構造化ログを書く。
 
 ## バージョンの固定と更新
 
@@ -9,6 +9,7 @@
 - Swift: `Package.swift` の `swift-tools-version` と、ビルドに使うコンテナイメージのタグ
 - Swift のパッケージ（Hummingbird、sqlite-nio など）: `Package.swift` でメジャーバージョンを指定し、`Package.resolved` をリポジトリに含めて正確なバージョンを固定する
 - CI で使う Redocly CLI（OpenAPI 定義の検査）: `tools/openapi-lint/package.json` で正確なバージョンを指定し、`package-lock.json` をリポジトリに含めて依存まで固定する
+- CI で使う Playwright（Web UI のスモークテスト）: 同じく `tools/web-ui-smoke-test/package.json` と `package-lock.json` で固定する。ブラウザ（Chromium）は Playwright のバージョンに対応するものを CI で入れる
 - コンテナのベースイメージ: 段階ごとに扱いが違う（ADR-0008 の追記）
   - ビルド段階: Swift の公式イメージの Debian 13 版を使い、Dockerfile でタグとダイジェストを指定して固定する。更新は Dependabot の PR で取り込む
   - 実行段階: 素の Debian 13（trixie-slim）を固定せず、ビルドのたびに `apt-get upgrade` でセキュリティ更新を取り込む。標準ライブラリは `--static-swift-stdlib` で静的に組み込むため、実行段階に Swift のランタイムは置かない。「何が動いているか」は、できあがったイメージのダイジェストで追跡する（ADR-0004）
@@ -141,6 +142,20 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
   docker run --rm -v "$PWD/server:/src" -w /src "$image" swift format -i --parallel -r Sources Tests Package.swift
   ```
 
+## Web UI のスモークテスト
+
+Web UI の画面はすべて `web-ui.js` が描画するため、構文エラーや例外が1つ入るだけで全画面が使えなくなる。これを CI で見つけるため、ビルドしたイメージを起動して、Playwright（Chromium）で主要画面を開く（ADR-0013）。
+
+- 実行場所: CI のビルドのジョブ（`build`）で、`/healthz` の確認のあと、イメージの公開の前に `scripts/web-ui-smoke-test.sh <イメージ>` を実行する。失敗したら main でもイメージを公開しない。テストは `tools/web-ui-smoke-test/smoke.spec.mjs`
+- 準備（スクリプトが行う）: 使い捨ての DB でイメージを起動し（`MASTER_KEY` は毎回ランダム、`PUBLIC_BASE_URL` はブラウザが使う URL。CSRF の確認で Origin と比べるため）、`ota-box create-admin` で管理者を作る。メールを設定しないので、有効化の URL が標準出力に出る。テストが終わったらコンテナを消す。失敗したときはサーバーのログを表示する
+- テストの流れ
+  1. ログインせずに開く画面: ログイン、パスワード再設定
+  2. 有効化（パスワード設定、TOTP 登録）と、ログイン（パスワードとリカバリーコード）。TOTP のコードはテストの中で計算する。ログインの2要素目にリカバリーコードを使うのは、有効化で使った TOTP のコードを同じ30秒の間に使い回せないため
+  3. JSON API で、Desktop のアプリ、ダミーファイルのリリース、配布ページ（最新固定、管理者に閲覧権あり）を作ってから、管理者セッションで画面を開く: ホーム、配布ページ（ページ ID とページトークンの両方）、アカウント、端末登録、管理画面のすべての画面。最後にログアウトする
+- 各画面で確かめること: 期待する見出し（`#main h1`）が出ること、エラー表示（`.error`）が出ていないこと、捕まえられていない例外（`pageerror`）とコンソールのエラーが出ていないこと。CSP 違反もコンソールのエラーとして出るので、ここで見つかる。API の失敗によるコンソールの「Failed to load resource」は除く（ログイン画面で `/account` が 401 を返すのは正常なため）。予期しない API の失敗は、見出しの確認で見つかる
+- 画面の操作の細部（フォームの入力検証、ボタンごとの動き）は確かめない。ステップ8の受け入れ確認とリリース前の手動確認で行う
+- 手元で確かめるには、Docker と Node.js が必要。`tools/web-ui-smoke-test` で `npm ci` と `npx playwright install chromium` を実行してから、`scripts/web-ui-smoke-test.sh <イメージ>` を実行する。ポートは既定で 8080（`OTA_BOX_SMOKE_PORT` で変えられる）。2つ目以降の引数は `playwright test` にそのまま渡す
+
 ## Dev Container（開発環境）
 
 開発環境を CI と揃えるため、Dev Container（`.devcontainer/`）を用意する。手元やクラウドの環境ごとに Swift のバージョンや道具が違い、ビルド・テスト・lint の結果が変わることを防ぐ。
@@ -149,7 +164,7 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 - 道具は、公式の Dev Container Features（common-utils、git、Node.js）、Anthropic の Claude Code Feature と、`.devcontainer/Dockerfile` の apt（shellcheck、sqlite3、ファイアウォール用の iptables、ipset、iproute2、dnsutils、aggregate、curl、jq）で入れる。Node.js は OpenAPI lint（上記「OpenAPI 定義の検査」）と Web UI の QR テストに、shellcheck と sqlite3 はシェルスクリプトのテストに使う。Claude Code はコンテナの中でコーディングエージェントを使うためのもので、Node.js Feature に依存するエディタの拡張は Swift（`swiftlang.swift-vscode`）と Claude Code（`anthropic.claude-code`）を指定する
 - 更新は Dependabot で追従する。Features は `devcontainers`（ディレクトリは `/`）で、`devcontainer.json` と `devcontainer-lock.json` の両方を更新する。ベースイメージは `docker` の1つの設定で `/server` と `/.devcontainer` の両方を対象にし、`group-by: dependency-name` と `patterns: ["*swift*"]` で Swift イメージの更新を両方の Dockerfile を含む1つの PR にまとめる想定とする（`docs/notes/dependabot-cross-directory-grouping.md`）。実際に1つの PR になるかは未確認で、デフォルトブランチに入った後の最初の Dependabot の実行で確かめる。別々の PR になった場合は、揃うまで CI の `devcontainer-check` が失敗するので、手で両方を揃えてから取り込む
 - Claude Code のログイン情報と設定は、Docker のボリューム（`ota-box-claude-config-${devcontainerId}`）に置き、コンテナを作り直してもログインし直さずに済むようにする。ボリュームは `/home/vscode/.claude` にマウントし、環境変数 `CLAUDE_CONFIG_DIR` でそこを設定の置き場所に指定する（指定しないと、ホームディレクトリ直下の `~/.claude.json` がボリュームの外に書かれ、作り直したときに消える）。マウント先は root の所有で作られるため、`postCreateCommand` で（sudo を消す前に）`vscode` の所有に直す。ボリューム名に Dev Container ごとの ID を含めるので、別のリポジトリや別のクローンの Dev Container とは共有しない。ログイン情報は Docker のホストに残るため、消したい場合はボリュームを削除する
-- 外への通信は、許可した宛先だけに絞る（ADR-0013）。`.devcontainer/init-firewall.sh` を `postStartCommand` で起動のたびに root で実行し、次のように設定する
+- 外への通信は、許可した宛先だけに絞る（ADR-0014）。`.devcontainer/init-firewall.sh` を `postStartCommand` で起動のたびに root で実行し、次のように設定する
   - IPv4 は既定で拒否し、許可した宛先の IP アドレスを ipset に入れて、そこへの通信だけを通す。IPv6 はすべて拒否する
   - 常に通すもの: ループバック、DNS（UDP/TCP 53）、確立済みの通信の戻り、Docker のホストのネットワーク（既定のゲートウェイの /24）。Docker の埋め込み DNS（127.0.0.11）の NAT の規則は、消さずに残す
   - GitHub: `https://api.github.com/meta` の `web`、`api`、`git` の範囲（Swift のパッケージ、git、`gh`）

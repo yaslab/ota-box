@@ -47,6 +47,7 @@ ota-box/
 │   └── deploy/             # VPS に置くデプロイスクリプト
 ├── scripts/                # 開発・確認用の補助スクリプト
 ├── tools/openapi-lint/     # CI の OpenAPI lint 用 npm パッケージ（Redocly CLI を固定）
+├── tools/web-ui-smoke-test/ # CI の Web UI スモークテスト用 npm パッケージ（Playwright を固定）
 └── .github/workflows/
 ```
 

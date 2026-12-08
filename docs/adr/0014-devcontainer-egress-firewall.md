@@ -1,4 +1,4 @@
-# ADR-0013: Dev Container の外への通信を許可した宛先だけに絞る
+# ADR-0014: Dev Container の外への通信を許可した宛先だけに絞る
 
 - ステータス: Accepted
 - 日付: 2026-12-09

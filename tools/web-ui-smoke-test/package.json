@@ -1,0 +1,11 @@
+{
+  "name": "ota-box-web-ui-smoke-test",
+  "private": true,
+  "description": "Opens the main Web UI screens in Chromium against a running server and fails on JS errors (docs/design/infrastructure.md)",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}
