@@ -7,7 +7,8 @@
 ## この手順書の読み方
 
 - 各ステップの見出しの下に、**実行場所**を書く
-  - 💻 手元: このリポジトリをクローンしたマシン。特に断りがなければ `infra/ansible` ディレクトリで実行する
+  - 💻 手元: このリポジトリをクローンしたマシン
+  - 🐳 Ansible のコンテナ: ステップ1の手順で手元に起動する、使い捨てのコンテナ。作業ディレクトリは `/work/infra/ansible`（リポジトリの `infra/ansible`）
   - 🖥 VPS: SSH でログインした VPS 上
 - `<ドメイン>` のような山括弧は、ステップ0のワークシートの値に置き換える
 - 各ステップは「手順 → 確認 → うまくいかないとき」の順に書く。確認を満たしたら、手元の写しのチェックボックスに印を付ける
@@ -18,15 +19,15 @@
 | ステップ | 内容 | 実行場所 | 目安 |
 |---|---|---|---|
 | 0 | 値を集める（ワークシート） | — | 外部サービスの契約次第 |
-| 1 | 手元の準備 | 💻 | 5分 |
+| 1 | 手元の準備（Ansible のコンテナ） | 💻 | 10分 |
 | 2 | VPS を用意し、SSH で入れることを確かめる | 💻 | 15分 |
 | 3 | DNS を設定する | DNS 事業者 | 5分＋反映待ち |
-| 4 | inventory を作る | 💻 | 5分 |
-| 5 | 初期設定（`setup.yml`） | 💻 | 10分 |
+| 4 | inventory を作り、Ansible のコンテナを起動する | 💻 🐳 | 10分 |
+| 5 | 初期設定（`setup.yml`） | 🐳 | 10分 |
 | 6 | 秘密情報のファイルを置く | 🖥 | 10分 |
-| 7 | 構成の反映（`apply.yml`） | 💻 | 3分 |
+| 7 | 構成の反映（`apply.yml`） | 🐳 | 3分 |
 | 8 | バックアップ先を初期化する | 🖥 | 5分 |
-| 9 | 最初のデプロイ（`deploy.yml`） | 💻 | 5分 |
+| 9 | 最初のデプロイ（`deploy.yml`） | 🐳 💻 | 5分 |
 | 10 | 最初の管理者を作る | 🖥 | 10分 |
 | 11 | 仕上げの確認 | 💻 🖥 | 20分 |
 
@@ -61,29 +62,97 @@
 
 - [ ] 表の値がすべて揃った（秘密の値はパスワードマネージャーにある）
 
-## ステップ1: 手元の準備
+## ステップ1: 手元の準備（Ansible のコンテナ）
 
 実行場所: 💻 手元
 
-1. このリポジトリを最新の main にする
-2. Ansible をインストールする（方法は問わない）
-3. Ansible のコレクションを入れる
+Ansible は手元に入れず、Docker か Podman で使い捨てのコンテナを起動し、その中で実行する。コンテナはこのリポジトリと `~/.ssh` を読み込み、終了すると消える。Ansible を使うのはステップ4・5・7・9なので、コンテナはステップ4で起動し、構築を終えるまで開いたままにしておく。
+
+このステップでは、コンテナを起動できる状態にしておく。
+
+1. Docker か Podman が使えることを確かめる。以降のコマンドは Docker で書くので、Podman の場合は `docker` を `podman` に読み替える
 
    ```sh
-   cd infra/ansible
-   ansible-galaxy collection install -r requirements.yml
+   docker version
+   ```
+
+2. このリポジトリを最新の main にする
+
+   ```sh
+   git switch main
+   git pull
+   ```
+
+3. コンテナのイメージを取得しておく
+
+   ```sh
+   docker pull docker.io/library/python:3.13-slim
    ```
 
 確認:
 
-- 次の2つがどちらもエラーなく表示され、2つ目に `community.general` が出る
+- 手順1〜3がエラーなく終わる
+
+- [ ] 完了
+
+### Ansible のコンテナの起動手順
+
+ステップ4で使う。コンテナを閉じてしまった場合や、手元の `~/.ssh` を変えた場合（ステップ2で受け入れたホスト鍵を含む）も、この手順で起動し直す。使い捨てなので、起動するたびに Ansible を入れ直す。
+
+1. 💻 リポジトリのルートでコンテナを起動する
+
+   ```sh
+   docker run --rm -it \
+     -v "$PWD:/work" \
+     -v "$HOME/.ssh:/host-ssh:ro" \
+     -w /work/infra/ansible \
+     docker.io/library/python:3.13-slim bash
+   ```
+
+2. 🐳 コンテナの中で、SSH クライアントと Ansible を入れる
+
+   ```sh
+   apt-get update
+   apt-get install -y --no-install-recommends openssh-client
+   pip install --root-user-action=ignore ansible-core
+   ansible-galaxy collection install -r requirements.yml
+   ```
+
+3. 🐳 SSH の鍵とホスト鍵を、コンテナの中に写して使う。手元の `~/.ssh` は読み取り専用で持ち込んでいるので、写した先で権限を整える（手元のファイルは変わらない）
+
+   ```sh
+   cp -r /host-ssh /root/.ssh
+   chmod 700 /root/.ssh
+   find /root/.ssh -type f -exec chmod 600 {} +
+   ```
+
+4. 🐳 SSH の鍵にパスフレーズがある場合だけ、エージェントに鍵を登録する（パスフレーズを聞かれる）
+
+   ```sh
+   eval "$(ssh-agent -s)"
+   ssh-add
+   ```
+
+確認:
+
+- 🐳 次の2つがどちらもエラーなく表示され、2つ目に `community.general` が出る
 
   ```sh
   ansible --version
   ansible-galaxy collection list community.general
   ```
 
-- [ ] 完了
+うまくいかないとき:
+
+- SSH や Ansible の接続で `Bad configuration option: usekeychain` と出る → 手元の `~/.ssh/config` に macOS 専用の設定がある。🐳 コンテナの中の写しにだけ、知らない設定を無視する指定を足す
+
+  ```sh
+  sed -i '1i IgnoreUnknown UseKeychain' /root/.ssh/config
+  ```
+
+- Podman で、SELinux が有効な Linux（Fedora など）で `/work` や `/host-ssh` が `Permission denied` になる → 手順1のコマンドの `podman run` の後に `--security-opt label=disable` を足して起動し直す
+
+コンテナの中では、リポジトリのファイルを作ったり書き換えたりしない（Docker では root の所有のファイルになる）。`infra/ansible/inventory/hosts.yml` の作成と編集は 💻 手元で行う。
 
 ## ステップ2: VPS を用意し、SSH で入れることを確かめる
 
@@ -133,17 +202,17 @@ DNS が引けない状態でステップ9に進むと、TLS 証明書を取得�
 
 - [ ] 完了
 
-## ステップ4: inventory を作る
+## ステップ4: inventory を作り、Ansible のコンテナを起動する
 
-実行場所: 💻 手元（`infra/ansible`）
+実行場所: 💻 手元（リポジトリのルート）、🐳 Ansible のコンテナ
 
-1. 例を複製する。`inventory/hosts.yml` は `.gitignore` の対象で、コミットされない
+1. 💻 例を複製する。`infra/ansible/inventory/hosts.yml` は `.gitignore` の対象で、コミットされない
 
    ```sh
-   cp inventory/hosts.example.yml inventory/hosts.yml
+   cp infra/ansible/inventory/hosts.example.yml infra/ansible/inventory/hosts.yml
    ```
 
-2. `inventory/hosts.yml` をワークシートの値で書き換える。SMTP のパスワードはここに書かない（ステップ6でホストの `.env` に置く）
+2. 💻 `infra/ansible/inventory/hosts.yml` をエディタで開き、ワークシートの値で書き換える。SMTP のパスワードはここに書かない（ステップ6でホストの `.env` に置く）
 
    ```yaml
    all:
@@ -165,7 +234,8 @@ DNS が引けない状態でステップ9に進むと、TLS 証明書を取得�
 
    ホスト側の通知メールは、STARTTLS と認証を使う前提で設定される。SMTP リレーの接続方式がこれと違う場合は、先に進む前に設定を見直す。
 
-3. 接続を確かめる
+3. 💻 ステップ1の「Ansible のコンテナの起動手順」で、コンテナを起動する。以降のステップでも、このコンテナを開いたまま使う
+4. 🐳 接続を確かめる
 
    ```sh
    ansible vps -m ping
@@ -177,14 +247,15 @@ DNS が引けない状態でステップ9に進むと、TLS 証明書を取得�
 
 うまくいかないとき:
 
-- `Host key verification failed` → ステップ2の手順5（手で一度 SSH する）を行う
+- `Host key verification failed` → 💻 手元でステップ2の手順5（手で一度 SSH する）を行い、コンテナを起動し直す（ホスト鍵はコンテナの起動時に写したものを使うため）
+- `Permission denied (publickey)` → 鍵にパスフレーズがある場合は、ステップ1の起動手順の手順4（`ssh-add`）を行う
 - `UNREACHABLE` → `ansible_host` と `ansible_user` を確かめる
 
 - [ ] 完了
 
 ## ステップ5: 初期設定（setup.yml）
 
-実行場所: 💻 手元（`infra/ansible`）
+実行場所: 🐳 Ansible のコンテナ
 
 ```sh
 ansible-playbook playbooks/setup.yml
@@ -198,10 +269,15 @@ OS の基本設定、ファイアウォール、自動更新、Docker、`/srv/ot
 - 次の警告は、この時点では想定どおり（ステップ6・7で解消する）
   - `/srv/ota-box/.env does not exist yet` と `/srv/ota-box/app.env does not exist yet`
   - `Host alert mail / backup may not be configured yet`
-- VPS 上で次を確かめる
+- 💻 コンテナとは別の、手元の端末から VPS にログインする
 
   ```sh
   ssh <SSHユーザー>@<VPSのIP>
+  ```
+
+  🖥 VPS 上で次を確かめる
+
+  ```sh
   sudo ufw status                      # 22/tcp、80/tcp、443/tcp だけが ALLOW
   systemctl list-timers 'ota-box-*'    # ota-box-backup、ota-box-check、ota-box-reboot-check の3つ
   docker --version                     # Docker が入っている
@@ -293,7 +369,7 @@ sudo grep -c '"' /srv/ota-box/.env /srv/ota-box/app.env   # どちらも 0（引
 
 ## ステップ7: 構成の反映（apply.yml）
 
-実行場所: 💻 手元（`infra/ansible`）
+実行場所: 🐳 Ansible のコンテナ
 
 ステップ6で置いた `SMTP_PASSWORD` から、ホスト側の通知メールの設定（`/etc/msmtprc`）が作られる。
 
@@ -361,7 +437,7 @@ restic のリポジトリを一度だけ初期化する。秘密の値がシェ�
 
 ## ステップ9: 最初のデプロイ（deploy.yml）
 
-実行場所: 💻 手元（`infra/ansible`）、ブラウザ
+実行場所: 🐳 Ansible のコンテナ、💻 手元、ブラウザ
 
 1. GitHub の Actions で、main の最新の CI 実行が成功していることを確かめ、そのジョブサマリーの「Container image」を開く
 2. `Digest` の行の `@` より後ろ（`sha256:` で始まる64桁）を控える
@@ -371,7 +447,7 @@ restic のリポジトリを一度だけ初期化する。秘密の値がシェ�
                                          ^^^^^^^^^^^^^^ ここから後ろ
    ```
 
-3. デプロイする
+3. 🐳 デプロイする
 
    ```sh
    ansible-playbook playbooks/deploy.yml -e ota_image_digest=sha256:<控えた64桁>
