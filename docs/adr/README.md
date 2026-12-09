@@ -14,3 +14,4 @@
 - [ADR-0012](0012-swift-format.md) — Swift のコードの整形に swift format を使う
 - [ADR-0013](0013-web-ui-smoke-test-in-ci.md) — CI でビルドしたイメージに対して Web UI のスモークテストを行う
 - [ADR-0014](0014-devcontainer-egress-firewall.md) — Dev Container の外への通信を許可した宛先だけに絞る
+- [ADR-0015](0015-ci-skip-build-for-docs-only.md) — ドキュメントだけのプルリクエストでは CI のビルドを省き、古い実行を止める

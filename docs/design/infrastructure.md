@@ -156,6 +156,22 @@ Web UI の画面はすべて `web-ui.js` が描画するため、構文エラー
 - 画面の操作の細部（フォームの入力検証、ボタンごとの動き）は確かめない。ステップ8の受け入れ確認とリリース前の手動確認で行う
 - 手元で確かめるには、Docker と Node.js が必要。`tools/web-ui-smoke-test` で `npm ci` と `npx playwright install chromium` を実行してから、`scripts/web-ui-smoke-test.sh <イメージ>` を実行する。ポートは既定で 8080（`OTA_BOX_SMOKE_PORT` で変えられる）。2つ目以降の引数は `playwright test` にそのまま渡す
 
+## CI の実行の絞り込み
+
+CI（`.github/workflows/ci.yml`）の時間のほとんどはビルドのジョブ（`build`）の Swift のコンパイルで、1回あたり約11〜16分かかる。ビルドが要らない実行を減らすため、次の2つを行う（ADR-0015）。
+
+- ドキュメントだけのプルリクエストではビルドのジョブを飛ばす
+  - 最初に `changes` ジョブが、プルリクエストで変わったファイルを調べる。`pull_request` のチェックアウトはマージコミットなので、その1つ目の親（ベースブランチ）との差分（`git diff --name-only --no-renames HEAD^1 HEAD`）を取る。`--no-renames` で名前の変更の前後を両方とも数えるので、`server/` から `docs/` へ移したファイルも `server/` の変更として扱われる
+  - 変わったファイルがすべて `docs/` の下か、ルートの `README.md`・`AGENTS.md`・`LICENSE` のときだけ、`build` ジョブを飛ばす（ジョブの `if`）。それ以外のパスが1つでもあればビルドする。差分が取れず空だった場合もビルドする
+  - main への push では、常にビルドする（イメージを公開するため）
+  - ほかのジョブ（OpenAPI の検査、swift format の検査、Dev Container の確認、QR の検査、シェルのテスト、Caddyfile の検証）は絞らずに毎回動かす。どれも1分以内に終わる。`docs/design/api/openapi.yaml` の検査もこちらに含まれる
+  - ワークフローの `paths` / `paths-ignore` は使わない。ワークフローごと動かなくなり、軽いジョブまで止まるため
+- 同じプルリクエストへの新しい push で、前の実行を止める
+  - `concurrency` のグループをプルリクエストの番号にし、`cancel-in-progress` をプルリクエストのときだけ有効にする
+  - main への push の実行はコミットごとに別のグループにして、止めない
+- 今は main のルールセットに必須のステータスチェックを設定していない。必須にする場合は、スキップされた `build` ジョブがどう扱われるかを確かめてから決める
+- ビルドの入力になるファイル（`server/`、`tools/web-ui-smoke-test/`、`scripts/web-ui-smoke-test.sh`、ワークフロー）を、飛ばしてよいパスに置かないこと。置く場合は `changes` ジョブの列挙を見直す
+
 ## Dev Container（開発環境）
 
 開発環境を CI と揃えるため、Dev Container（`.devcontainer/`）を用意する。手元やクラウドの環境ごとに Swift のバージョンや道具が違い、ビルド・テスト・lint の結果が変わることを防ぐ。

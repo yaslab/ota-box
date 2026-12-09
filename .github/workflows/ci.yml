@@ -8,7 +8,55 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run still going for its older
+# commit: only the newest commit's result matters. Pushes to main are never
+# cancelled (each one publishes an image), so their group is the commit
+# (ADR-0015, docs/design/infrastructure.md "CI の実行の絞り込み").
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Decides whether the long build job is needed. A pull request that only
+  # changes documentation (docs/, the root README.md / AGENTS.md, LICENSE)
+  # cannot change the image, so the build job is skipped; any other path,
+  # including ones added later, runs it. Pushes to main always build. The
+  # light jobs below always run. Skipping with a job-level `if` (rather than
+  # `paths` on the trigger) keeps every check reported, so a check made
+  # required later is not left pending (ADR-0015).
+  changes:
+    name: Detect changes that need the build
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      # The pull_request checkout is the merge commit; its first parent is
+      # the base branch, so depth 2 is enough to list the PR's changes.
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+      - name: Check the changed files
+        id: check
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "Not a pull request: build"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # --no-renames lists both sides of a rename, so moving a file out
+          # of server/ into docs/ still counts as a server/ change.
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          echo "Changed files:"
+          echo "$files"
+          others=$(printf '%s\n' "$files" | grep -vE '^(docs/.*|README\.md|AGENTS\.md|LICENSE)$' || true)
+          if [ -z "$files" ] || [ -n "$others" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Documentation only: the build job is skipped"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # Catches a broken openapi.yaml (e.g. an unquoted `Content-Type: text/csv`
   # in a description). Default (recommended) ruleset: errors fail the job,
   # warnings do not. A job of its own so it runs alongside the long build and
@@ -131,6 +179,8 @@ jobs:
   # (docs/notes/github-actions-runner-performance.md).
   build:
     name: Build, test, verify and push container image
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
