@@ -1,236 +1,475 @@
-# OTA Box インフラ構築手順
+# OTA Box インフラ構築手順書
 
-新しい VPS に OTA Box を構築し、最初の管理者がログインできる状態にするまでの手順。仕様は `docs/spec.md` セクション4・10・11、実現方法の詳細は `docs/design/infrastructure.md`、受け入れ確認の項目は `docs/plan/implementation-plan.md` のステップ8を参照する。本書はそれらに基づく実行手順であり、新しい決定は含まない。実環境での確認はステップ8で行う。
+新しい VPS に OTA Box を構築し、最初の管理者がログインできるまでの作業手順。上から順に実行し、各ステップの「確認」を満たしてから次に進む。構築後の日々の作業と障害対応は [運用手順書](operations.md) を参照する。
 
-構築の流れは次のとおり。
+本書は仕様書（`docs/spec.md` セクション4・10・11）と `docs/design/infrastructure.md`、`infra/` 配下の実装に基づく実行手順であり、新しい決定は含まない。背景や理由は末尾の「付録: 背景」と設計書に置き、本文には作業に要ることだけを書く。実環境での確認は実装計画のステップ8で行う。
 
-1. VPS・ドメイン・外部サービスを用意する
-2. Ansible の inventory を作り、初期設定（`setup.yml`）を実行する
-3. 秘密情報（`.env` / `app.env`）を VPS に手動で置く
-4. 構成の反映（`apply.yml`）を実行し、バックアップ先を初期化する
-5. 最初のデプロイ（`deploy.yml`）を実行する
-6. 最初の管理者を作成し、動作を確認する
+## この手順書の読み方
 
-## 1. 前提・用意するもの
+- 各ステップの見出しの下に、**実行場所**を書く
+  - 💻 手元: このリポジトリをクローンしたマシン。特に断りがなければ `infra/ansible` ディレクトリで実行する
+  - 🖥 VPS: SSH でログインした VPS 上
+- `<ドメイン>` のような山括弧は、ステップ0のワークシートの値に置き換える
+- 各ステップは「手順 → 確認 → うまくいかないとき」の順に書く。確認を満たしたら、手元の写しのチェックボックスに印を付ける
+- 秘密の値（パスワード、トークン、鍵）は、この手順書やその写し、チャット、チケットに書かない。パスワードマネージャーにだけ置く
 
-### VPS
+## 全体の流れ
 
-- OS: **Debian 13（x86_64）**。Ansible の初期設定が Debian 13 であることを確かめ、違えば止まる（ADR-0008）。VPS 事業者のイメージで Debian 13 を選ぶ。arm64 のプランは使わない（Docker の apt リポジトリも `arch=amd64` で登録する）
-- メモリ: **2GB 程度**を前提とする（仕様書セクション4。Compose のメモリ上限は APIサーバー 768MB、Caddy 256MB）
-- ディスク: 決まった容量はない。ビルド保存ディレクトリが大半を占めるため、「1リリースのサイズ × 保持されるリリース数（保持ポリシーは最新10件かつ90日。仕様書セクション10）」に、DB、デプロイ前バックアップ（直近5世代）、バックアップのスナップショット、コンテナイメージ（ロールバック用に直近5世代分）の分を加えて見積もる。ディスク使用率が80%を超えると日次チェックが通知する
-- 転送量: 仕様書セクション4の目安（IPA 100MB × 50台 × 月4リリース = 20GB/月）を参考に、VPS の転送量枠を確認する
-- SSH: 鍵でログインできるユーザー（`sudo` が使えること）を用意する。Ansible はこのユーザーで接続し、`sudo` で特権昇格する。inventory の例ではユーザー名は `debian`。`sudo` にパスワードが要る場合は、Ansible 実行時に `--ask-become-pass` を付ける
-- 事業者側のファイアウォール（セキュリティグループ等）がある場合は、受信で **22/tcp、80/tcp、443/tcp、443/udp** を許可する。443/udp は Caddy の HTTP/3 用。ホスト側の ufw は Ansible が 22、80、443/tcp だけを受け付けるよう設定する（Docker が公開するポートは ufw を通らないため、443/udp は Compose の公開設定どおり通る）
-- 外向きの通信も必要になる。apt リポジトリ、Docker 公式リポジトリ（`download.docker.com`）、GHCR、SMTP リレー、バックアップ先のオブジェクトストレージ、死活監視の完了通知 URL へ接続できること
+| ステップ | 内容 | 実行場所 | 目安 |
+|---|---|---|---|
+| 0 | 値を集める（ワークシート） | — | 外部サービスの契約次第 |
+| 1 | 手元の準備 | 💻 | 5分 |
+| 2 | VPS を用意し、SSH で入れることを確かめる | 💻 | 15分 |
+| 3 | DNS を設定する | DNS 事業者 | 5分＋反映待ち |
+| 4 | inventory を作る | 💻 | 5分 |
+| 5 | 初期設定（`setup.yml`） | 💻 | 10分 |
+| 6 | 秘密情報のファイルを置く | 🖥 | 10分 |
+| 7 | 構成の反映（`apply.yml`） | 💻 | 3分 |
+| 8 | バックアップ先を初期化する | 🖥 | 5分 |
+| 9 | 最初のデプロイ（`deploy.yml`） | 💻 | 5分 |
+| 10 | 最初の管理者を作る | 🖥 | 10分 |
+| 11 | 仕上げの確認 | 💻 🖥 | 20分 |
 
-### ドメインと DNS
+ステップ5で、バックアップ（毎日 04:30）と監視チェック（毎日 05:00）のタイマーが有効になる。ステップ9まで終わらないうちにこの時刻を過ぎると、失敗の通知メールが届く（通知を設定している場合）。ステップ5から9は同じ日のうちに続けて行うとよい。
 
-- OTA Box 用のドメイン（例: `ota.example.com`）を用意し、A レコード（IPv6 を使う場合は AAAA レコードも）を VPS のアドレスに向ける
-- TLS 証明書は Caddy が Let's Encrypt から自動取得する。最初のデプロイで Caddy が起動する前に DNS が引ける状態にしておく。AAAA レコードを置く場合は、その IPv6 アドレスで実際に 80/443 に届くこと（届かない AAAA があると証明書取得や接続に失敗することがある）
-- ドメインは inventory の `ota_domain` と、`app.env` の `PUBLIC_BASE_URL`（`https://<ドメイン>`）の両方に書く。2か所が食い違うと、メール内のリンクや manifest の URL がずれる
+## ステップ0: 値を集める（ワークシート）
 
-### SMTP リレー
+次の表の値がすべて揃うまで、ステップ1に進まない。**未決**の行は、事業者やサービスを決めて契約するところから始まる。決めた内容は、必要に応じて仕様書・設計書・ADR に反映する。
 
-- 招待・ログイン通知・パスワード再設定などのメールは、外部の SMTP リレー経由で送る（仕様書セクション4）。**事業者は未決**。契約したら、送信ドメインの **SPF / DKIM / DMARC** を事業者の指示どおり DNS に設定する
-- 接続情報の置き場所は2か所ある
-  - APIサーバー用: `app.env` の `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURITY` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_FROM`
-  - ホスト側の通知（バックアップ失敗、ディスク・証明書チェック、再起動、デプロイ失敗）用: inventory の `ota_alert_email` / `ota_smtp_host` / `ota_smtp_port` / `ota_smtp_from` / `ota_smtp_user` と、ホストの `.env` の `SMTP_PASSWORD`。Ansible がこれらから `/etc/msmtprc` を生成する。`ota_alert_email` を空にするとホスト側の通知は無効になる
-- ホスト側の `msmtp` 設定は認証あり・TLS あり（STARTTLS）前提で生成される。事業者の接続方式がこれと違う場合は、構築時に確認する
+「秘密」の列が ✔ の値はパスワードマネージャーに保管し、ステップ6で VPS に直接入力する。
 
-### バックアップ先
+| 項目 | 例 | 秘密 | 使う場所 | 入手元 |
+|---|---|---|---|---|
+| `<ドメイン>` | `ota.example.com` | | inventory の `ota_domain`、`app.env` の `PUBLIC_BASE_URL` | **未決**。DNS を編集できること |
+| `<VPSのIP>` | `192.0.2.10` | | inventory の `ansible_host`、DNS の A レコード | ステップ2で決まる。VPS 事業者とプランは**未決** |
+| `<VPSのIPv6>` | | | DNS の AAAA レコード（使う場合だけ） | ステップ2で決まる |
+| `<SSHユーザー>` | `debian` | | inventory の `ansible_user` | ステップ2で決まる |
+| `<タイムゾーン>` | `Asia/Tokyo` | | inventory の `ota_timezone` | 管理者が決める |
+| `<通知先メールアドレス>` | `admin@example.com` | | inventory の `ota_alert_email` | 管理者が決める |
+| SMTP のホスト・ポート | `smtp.example.net` / `587` | | inventory の `ota_smtp_host` / `ota_smtp_port`、`app.env` の `SMTP_HOST` / `SMTP_PORT` | SMTP リレーの事業者（**未決**） |
+| SMTP のユーザー名 | | | inventory の `ota_smtp_user`、`app.env` の `SMTP_USERNAME` | 同上 |
+| SMTP のパスワード | | ✔ | ホストの `.env` と `app.env` の `SMTP_PASSWORD` | 同上 |
+| 送信元アドレス | `no-reply@example.com` | | inventory の `ota_smtp_from`、`app.env` の `SMTP_FROM` | 同上。送信ドメインの SPF / DKIM / DMARC を事業者の指示どおり DNS に設定しておく |
+| restic のリポジトリ | `s3:https://<エンドポイント>/<バケット>` | | ホストの `.env` の `RESTIC_REPOSITORY` | S3 互換オブジェクトストレージの事業者（**未決**） |
+| ストレージのアクセスキー | | ✔ | ホストの `.env` の `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`（必要なら `AWS_DEFAULT_REGION`） | 同上 |
+| restic のパスワード | | ✔ | ホストの `.env` の `RESTIC_PASSWORD` | 管理者が生成する（例: `openssl rand -base64 32`）。失うとバックアップから復元できない |
+| バックアップの完了通知 URL | | ✔ | ホストの `.env` の `BACKUP_PING_URL` | 死活監視サービス（**未決**）。使わないなら空 |
+| 外部の死活チェック | | | サービス側に `https://<ドメイン>/healthz` を登録する（ステップ11） | 死活チェックのサービス（**未決**） |
+| GHCR の公開範囲 | public | | public なら何も置かない | **未決**。private にする場合は、classic の個人用アクセストークン（スコープは `read:packages` だけ）を作り、ユーザー名と一緒にホストの `.env` の `GHCR_USERNAME` / `GHCR_TOKEN` に置く（✔ 秘密） |
 
-- VPS 外の **S3 互換オブジェクトストレージ**（Cloudflare R2、Backblaze B2 等。仕様書セクション10）。**事業者は未決**
-- restic のリポジトリとして使う。必要な値はホストの `.env` の `RESTIC_REPOSITORY` / `RESTIC_PASSWORD` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`（必要なら `AWS_DEFAULT_REGION`）。リポジトリの初期化（`restic init`）は構築手順の中で一度だけ手動で行う
-- `RESTIC_PASSWORD` とオブジェクトストレージの認証情報は、バックアップとは別にパスワードマネージャーにも保管する。失うとバックアップから復元できない
+親鍵（`MASTER_KEY`）はここでは用意しない。ステップ6で VPS 上で生成する。
 
-### 死活チェック・死活監視
+- [ ] 表の値がすべて揃った（秘密の値はパスワードマネージャーにある）
 
-- 外部サービスが `GET https://<ドメイン>/healthz` を定期確認する（仕様書セクション11）。**サービスは未決**。設定は実環境の作業で、リポジトリには置かない
-- バックアップの死活監視（dead man's switch）: バックアップ成功時にホストの `.env` の `BACKUP_PING_URL` へ GET する。**サービスは未決**。未設定なら送らない
+## ステップ1: 手元の準備
 
-### GHCR の公開範囲
+実行場所: 💻 手元
 
-- APIサーバーのイメージは GHCR（`ghcr.io/yaslab/ota-box-api`）からダイジェスト指定で取得する。**パッケージの公開範囲（public / private）は未決**（`docs/design/infrastructure.md`「デプロイスクリプト」）
-- public の間は、ホストの `.env` の `GHCR_USERNAME` / `GHCR_TOKEN` は両方とも空でよい
-- private にする場合は、classic の個人用アクセストークン（スコープは `read:packages` だけ。fine-grained トークンは GitHub Packages に対応していない）を用意し、両方を設定する。片方だけ設定するとデプロイスクリプトが失敗する
+1. このリポジトリを最新の main にする
+2. Ansible をインストールする（方法は問わない）
+3. Ansible のコレクションを入れる
 
-### 手元のマシン
+   ```sh
+   cd infra/ansible
+   ansible-galaxy collection install -r requirements.yml
+   ```
 
-- このリポジトリのクローンと Ansible が必要。Ansible のコレクションは `infra/ansible/requirements.yml`（`community.general`）で指定されているため、最初に一度入れる
+確認:
 
-  ```sh
-  cd infra/ansible
-  ansible-galaxy collection install -r requirements.yml
-  ```
+- `ansible --version` が表示される
+- `ansible-galaxy collection list community.general` に `community.general` が表示される
 
-## 2. Ansible の inventory を作る
+- [ ] 完了
 
-リポジトリには例（`infra/ansible/inventory/hosts.example.yml`）だけを置く。実際の VPS の情報は、複製したローカル用の `inventory/hosts.yml` に書く（`.gitignore` の対象で、コミットしない）。`ansible.cfg` がこのファイルを読む。
+## ステップ2: VPS を用意し、SSH で入れることを確かめる
+
+実行場所: 💻 手元、VPS 事業者の管理画面
+
+1. VPS を作る
+   - OS: **Debian 13**。CPU は **x86_64**（arm64 のプランは使わない）
+   - メモリ: **2GB 程度**
+   - ディスク、転送量の見積もりは「付録: 背景」を参照
+2. SSH の公開鍵を登録し、`sudo` が使えるユーザーで入れるようにする
+3. 事業者側のファイアウォール（セキュリティグループ等）がある場合は、受信で **22/tcp、80/tcp、443/tcp、443/udp** を許可する。外向きの通信は制限しない
+4. 事業者の管理画面（コンソール）で、SSH のホスト鍵のフィンガープリントを確かめる（表示できる事業者の場合）
+5. 一度、手で SSH ログインし、ホスト鍵を受け入れる。表示されたフィンガープリントが手順4と一致することを確かめてから `yes` と答える
+
+   ```sh
+   ssh <SSHユーザー>@<VPSのIP> 'sudo true && . /etc/os-release && echo "$PRETTY_NAME $(uname -m)"'
+   ```
+
+確認:
+
+- `Debian GNU/Linux 13 (trixie) x86_64` のように表示される
+- `sudo` にパスワードを聞かれなかった。聞かれた場合は、以降の `ansible-playbook` にすべて `--ask-become-pass` を付ける
+
+うまくいかないとき:
+
+- `Permission denied (publickey)` → 鍵の登録とユーザー名を確かめる
+- Debian 13 でない、または `x86_64` でない → VPS を作り直す（ステップ5の初期設定は Debian 13 以外では止まる）
+
+- [ ] 完了
+
+## ステップ3: DNS を設定する
+
+実行場所: DNS 事業者の管理画面、💻 手元
+
+1. `<ドメイン>` の A レコードを `<VPSのIP>` に向ける
+2. IPv6 を使う場合だけ、AAAA レコードを `<VPSのIPv6>` に向ける。その IPv6 アドレスで 80/443 に届かないなら、AAAA レコードは置かない（届かない AAAA があると、証明書の取得や接続に失敗することがある）
+3. SMTP リレーの事業者の指示どおり、送信ドメインの SPF / DKIM / DMARC を設定する（まだなら）
+
+確認（反映まで数分〜数時間かかることがある。表示されるまで待つ）:
 
 ```sh
-cd infra/ansible
-cp inventory/hosts.example.yml inventory/hosts.yml
+dig +short A <ドメイン>      # <VPSのIP> が表示される
+dig +short AAAA <ドメイン>   # AAAA を置いた場合は <VPSのIPv6>、置かない場合は何も表示されない
 ```
 
-`hosts.yml` に書く値:
+DNS が引けない状態でステップ9に進むと、TLS 証明書を取得できない。
 
-| 変数 | 内容 |
-|---|---|
-| `ota_domain` | Caddy が受けるドメイン。`/srv/ota-box/caddy/caddy.env` に書かれる |
-| `ota_timezone` | ホストと APIサーバーのタイムゾーン（例: `Asia/Tokyo`）。自動更新（03:00 / 03:30）、自動再起動（04:00）、日次ジョブ（03:00）の時刻はこのタイムゾーンでの時刻になる。APIサーバーへは Ansible が作る `/srv/ota-box/app-tz.env` で渡すため、`app.env` に `TZ` は書かない |
-| `ota_alert_email` | ホスト側の通知の宛先。空なら通知は無効 |
-| `ota_smtp_host` / `ota_smtp_port` / `ota_smtp_from` / `ota_smtp_user` | ホスト側の通知用 SMTP リレーの接続情報。パスワードはここに書かず、ホストの `.env` の `SMTP_PASSWORD` に置く |
-| `ansible_host` / `ansible_user` | VPS のアドレスと SSH ユーザー名 |
+- [ ] 完了
 
-接続できることを確かめる。
+## ステップ4: inventory を作る
+
+実行場所: 💻 手元（`infra/ansible`）
+
+1. 例を複製する。`inventory/hosts.yml` は `.gitignore` の対象で、コミットされない
+
+   ```sh
+   cp inventory/hosts.example.yml inventory/hosts.yml
+   ```
+
+2. `inventory/hosts.yml` をワークシートの値で書き換える。SMTP のパスワードはここに書かない（ステップ6でホストの `.env` に置く）
+
+   ```yaml
+   all:
+     vars:
+       ota_domain: <ドメイン>
+       ota_timezone: <タイムゾーン>
+       ota_alert_email: <通知先メールアドレス>
+       ota_smtp_host: <SMTPのホスト>
+       ota_smtp_port: 587
+       ota_smtp_from: <送信元アドレス>
+       ota_smtp_user: <SMTPのユーザー名>
+     children:
+       vps:
+         hosts:
+           ota-box-1:
+             ansible_host: <VPSのIP>
+             ansible_user: <SSHユーザー>
+   ```
+
+   ホスト側の通知メールは、STARTTLS と認証を使う前提で設定される。SMTP リレーの接続方式がこれと違う場合は、先に進む前に設定を見直す。
+
+3. 接続を確かめる
+
+   ```sh
+   ansible vps -m ping
+   ```
+
+確認:
+
+- `ota-box-1 | SUCCESS` と `"ping": "pong"` が表示される
+
+うまくいかないとき:
+
+- `Host key verification failed` → ステップ2の手順5（手で一度 SSH する）を行う
+- `UNREACHABLE` → `ansible_host` と `ansible_user` を確かめる
+
+- [ ] 完了
+
+## ステップ5: 初期設定（setup.yml）
+
+実行場所: 💻 手元（`infra/ansible`）
 
 ```sh
-ansible vps -m ping
-```
-
-初回接続ではホスト鍵の確認が出る（`ansible.cfg` で `host_key_checking = True`）。表示されたフィンガープリントが VPS 事業者のコンソール等で確認できるものと一致することを確かめてから受け入れる。
-
-## 3. 初期設定（setup.yml）
-
-```sh
-cd infra/ansible
 ansible-playbook playbooks/setup.yml
 ```
 
-冪等で、再実行してもよい。Ansible がやることと、手作業の切り分けは次のとおり。
+OS の基本設定、ファイアウォール、自動更新、Docker、`/srv/ota-box` の配置、タイマーが設定される。何度実行してもよい。
 
-Ansible がやること:
+確認:
 
-- `common` ロール: Debian 13 の確認、タイムゾーンの設定、基本パッケージ（`unattended-upgrades`、`ufw`、`msmtp`、`restic`、`openssl`、`sqlite3`、`ca-certificates`、`curl`）の導入、セキュリティ更新だけの自動適用（Docker のリポジトリは例外で全更新。ADR-0009）と 04:00 の自動再起動の設定、apt タイマーの深夜（03:00 / 03:30）への移動、ufw（受信は 22、80、443/tcp のみ許可、それ以外は拒否）の有効化
-- `docker` ロール: Docker 公式リポジトリからの Docker Engine と Compose プラグインの導入、`live-restore` の有効化、Docker の起動と自動起動
-- `app` ロール: `/srv/ota-box` 配下のディレクトリ構成（`compose/`、`caddy/`、`data/db/`、`data/builds/`、`state/`、`backups/` 等。所有者と権限は `docs/design/infrastructure.md`「ホスト上の配置」）、本番用 Compose ファイルと Caddyfile の配置、デプロイ・バックアップ・監視スクリプトの `/usr/local/sbin/` への配置、systemd タイマー（バックアップ毎日 04:30、ディスク・TLS チェック毎日 05:00、再起動チェック）の有効化、ホスト側通知用の `/etc/msmtprc` の生成（必要な値が揃っている場合）
+- 最後の `PLAY RECAP` で `failed=0` になっている
+- 次の警告は、この時点では想定どおり（ステップ6・7で解消する）
+  - `/srv/ota-box/.env does not exist yet` と `/srv/ota-box/app.env does not exist yet`
+  - `Host alert mail / backup may not be configured yet`
+- VPS 上で次を確かめる
 
-手作業でやること（Ansible はやらない）:
+  ```sh
+  ssh <SSHユーザー>@<VPSのIP>
+  sudo ufw status                      # 22/tcp、80/tcp、443/tcp だけが ALLOW
+  systemctl list-timers 'ota-box-*'    # ota-box-backup、ota-box-check、ota-box-reboot-check の3つ
+  docker --version                     # Docker が入っている
+  ```
 
-- `.env` と `app.env` の配置（次節）。Ansible は有無だけを確かめ、無ければ警告を出す
-- DNS、SMTP リレーと SPF / DKIM / DMARC、バックアップ先、死活チェックの契約と設定
-- restic リポジトリの初期化
-- 最初の管理者の作成
+うまくいかないとき:
 
-なお、タイマーは初期設定の時点で有効になる。DB がまだ無い間やバックアップ先が未設定の間は、バックアップが失敗として通知されることがある（通知を設定している場合）。構築を終えるまでは想定内として扱い、構築後に手動実行で成功を確認する（「6. 構築後の確認」）。
+- `OTA Box hosts must run Debian 13` → ステップ2に戻る
+- `Set ota_timezone` → ステップ4の `ota_timezone` を確かめる
 
-## 4. 秘密情報を置く（.env / app.env）
+- [ ] 完了
 
-リポジトリ直下の `.env.example` を元に、2つのファイルに分けて VPS に置く。実物をリポジトリにコミットしない。
+## ステップ6: 秘密情報のファイルを置く
 
-| ファイル | 内容 | 所有者・権限 |
-|---|---|---|
-| `/srv/ota-box/.env` | ホスト用の値（`.env.example` の [host]）。GHCR の認証情報、restic とオブジェクトストレージの認証情報、`BACKUP_PING_URL`、ホスト側通知用の `SMTP_PASSWORD` | root、0600 |
-| `/srv/ota-box/app.env` | APIサーバーのコンテナに渡す値（`.env.example` の [app]）。`PUBLIC_BASE_URL`、親鍵（`MASTER_KEY`）、SMTP リレーの接続情報 | root、0600 |
+実行場所: 🖥 VPS
 
-分けるのは、ホスト用の値（GHCR トークン等）を APIサーバーのコンテナに入れないため。書き方の注意:
+秘密の値は VPS 上で直接入力する。手元にファイルを作って転送しない（リポジトリ内に作ってコミットしたり、転送の途中で他のユーザーから読めたりするのを防ぐ）。
 
-- `KEY=VALUE` の行として書く。値を引用符で囲まない（スクリプトは `.env` をシェルとして読み込まずデータとして読むため、引用符が値の一部になる）
-- `MASTER_KEY` は `openssl rand -base64 32` で生成し、`MASTER_KEY_GENERATION=1` とする。親鍵を失うと TOTP シークレットを復号できず全ユーザーがログインできなくなるため、パスワードマネージャーにも保管する。運用開始後に値を変えない（変える場合は仕様書セクション6.2の鍵の入れ替え手順に従う）
-- `PUBLIC_BASE_URL` は `https://<ota_domain と同じドメイン>` にする
-- `TZ` と `DATA_DIR` は本番では書かない（タイムゾーンは inventory の `ota_timezone` から、データディレクトリは Compose が `/data` に固定する）
+### 6-1. ホスト用の `.env`
 
-配置は、SSH でログインしてエディタで書くか、手元で作ったファイルを転送して権限を付ける。例えば転送する場合:
+1. 空のファイルを root、0600 で作り、`sudoedit` で開く
+
+   ```sh
+   sudo install -o root -g root -m 0600 /dev/null /srv/ota-box/.env
+   sudoedit /srv/ota-box/.env
+   ```
+
+2. 次の内容を書き、ワークシートの値で埋める。使わない行は `=` の後を空にする
+
+   ```
+   GHCR_USERNAME=
+   GHCR_TOKEN=
+   RESTIC_REPOSITORY=<restic のリポジトリ>
+   RESTIC_PASSWORD=<restic のパスワード>
+   AWS_ACCESS_KEY_ID=<ストレージのアクセスキー ID>
+   AWS_SECRET_ACCESS_KEY=<ストレージのシークレットキー>
+   BACKUP_PING_URL=<バックアップの完了通知 URL>
+   SMTP_PASSWORD=<SMTP のパスワード>
+   ```
+
+   - 値を引用符で囲まない（スクリプトは `.env` をシェルとして読まないため、引用符も値の一部になる）
+   - リージョンの指定が要るストレージでは `AWS_DEFAULT_REGION=<リージョン>` を足す
+   - GHCR を private にした場合だけ、`GHCR_USERNAME` と `GHCR_TOKEN` の**両方**を埋める（片方だけだとデプロイが失敗する）
+
+### 6-2. APIサーバー用の `app.env`
+
+1. 親鍵を生成し、表示された値をすぐにパスワードマネージャーに保管する。**親鍵を失うと、全ユーザーがログインできなくなる**
+
+   ```sh
+   openssl rand -base64 32
+   ```
+
+2. 空のファイルを root、0600 で作り、`sudoedit` で開く
+
+   ```sh
+   sudo install -o root -g root -m 0600 /dev/null /srv/ota-box/app.env
+   sudoedit /srv/ota-box/app.env
+   ```
+
+3. 次の内容を書き、埋める
+
+   ```
+   PUBLIC_BASE_URL=https://<ドメイン>
+   MASTER_KEY=<手順1で生成した値>
+   MASTER_KEY_GENERATION=1
+   SMTP_HOST=<SMTP のホスト>
+   SMTP_PORT=587
+   SMTP_SECURITY=starttls
+   SMTP_USERNAME=<SMTP のユーザー名>
+   SMTP_PASSWORD=<SMTP のパスワード>
+   SMTP_FROM=OTA Box <no-reply@example.com>
+   ```
+
+   - `PUBLIC_BASE_URL` のドメインは、inventory の `ota_domain` と同じにする（違うと、メール内のリンクや manifest の URL がずれる）
+   - `TZ` と `DATA_DIR` は書かない（タイムゾーンは inventory から、データディレクトリは Compose が決める）
+   - `SMTP_FROM` の山括弧の中はワークシートの送信元アドレスにする（この山括弧はメールアドレスの書式の一部なので残す）
+   - SMTP リレーが暗黙の TLS（多くはポート 465）の場合は `SMTP_SECURITY=tls` にする
+
+確認:
 
 ```sh
-scp .env app.env <ansible_user>@<VPS>:/tmp/
-ssh <ansible_user>@<VPS> 'sudo install -o root -g root -m 0600 /tmp/.env /srv/ota-box/.env \
-  && sudo install -o root -g root -m 0600 /tmp/app.env /srv/ota-box/app.env \
-  && rm /tmp/.env /tmp/app.env'
+sudo ls -l /srv/ota-box/.env /srv/ota-box/app.env   # どちらも -rw------- root root
+sudo grep -c '"' /srv/ota-box/.env /srv/ota-box/app.env   # どちらも 0（引用符が無い）
 ```
 
-置いたら構成の反映を実行する。ホスト側通知用の `/etc/msmtprc` は、inventory の値と `.env` の `SMTP_PASSWORD` が揃った時点でこの実行により生成される。値が欠けていれば警告が出る。
+- [ ] `.env` を置いた
+- [ ] `app.env` を置いた
+- [ ] 親鍵（`MASTER_KEY` と世代 `1`）をパスワードマネージャーに保管した
+
+## ステップ7: 構成の反映（apply.yml）
+
+実行場所: 💻 手元（`infra/ansible`）
+
+ステップ6で置いた `SMTP_PASSWORD` から、ホスト側の通知メールの設定（`/etc/msmtprc`）が作られる。
 
 ```sh
-cd infra/ansible
 ansible-playbook playbooks/apply.yml
 ```
 
-`apply.yml` は Compose ファイル、Caddyfile、ドメイン、タイムゾーン、デプロイ・バックアップ・監視スクリプト、タイマー等の構成を反映する。APIサーバーのイメージは変えない（イメージの入れ替えは `deploy.yml`）。Caddy 等のサードパーティ製イメージの更新（Dependabot の PR をマージした後）もこのプレイブックで反映する。
+確認:
 
-## 5. バックアップ先を初期化する
-
-契約したオブジェクトストレージに対して、restic リポジトリを一度だけ初期化する。VPS 上で、ホストの `.env` から必要なキーだけを取り出して実行する（`.env` をシェルとして読み込まない。秘密がシェルの環境に残るため、作業後はシェルを閉じる）。
-
-```sh
-for key in RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION; do
-  export "$key=$(sed -n "s/^$key=//p" /srv/ota-box/.env | tail -n 1)"
-done
-restic init
-```
-
-## 6. 最初のデプロイ（deploy.yml）
-
-デプロイ対象はタグではなくイメージのダイジェストで指定する。ダイジェストは、main の CI（ビルドのジョブ）のジョブサマリーに出力されるタグとダイジェストの対応から取る。
-
-```sh
-cd infra/ansible
-ansible-playbook playbooks/deploy.yml -e ota_image_digest=sha256:<64桁の16進数>
-```
-
-デプロイスクリプトが、イメージの取得、スキーマ互換性の確認、デプロイ前バックアップ（DB がまだ無ければ飛ばす）、Compose のダイジェスト書き換えと入れ替え、ヘルスチェック（60秒以内）まで行う。最初のデプロイで Caddy も起動し、TLS 証明書を取得する。失敗した場合は理由が出力される（Caddy が動いていないとヘルスチェックは通らないため、各コンテナの状態も出力される）。
-
-## 7. 最初の管理者を作成する
-
-招待制のため、最初の管理者は管理画面から作れない。VPS 上で管理コマンドを実行する。
-
-```sh
-cd /srv/ota-box/compose
-docker compose exec api /app/ota-box create-admin --email <メールアドレス> --name <名前>
-```
-
-管理者ユーザーが作成され、招待メールが送られる（メール送信が未設定の場合はアクティベーション URL が標準出力に表示される）。招待メール（または URL）からアクティベーションし、パスワード設定と TOTP 登録を行う。以降のユーザー作成は管理画面から行う。
-
-TOTP とリカバリーコードを両方失った場合の非常手段として、同じ管理コマンドに `reset-totp` がある。
-
-```sh
-docker compose exec api /app/ota-box reset-totp --email <メールアドレス>
-```
-
-## 8. 構築後の確認
-
-- 死活と TLS: `curl https://<ドメイン>/healthz` が成功し、証明書エラーが出ないこと。ブラウザでログイン画面が開くこと
-- コンテナ: VPS 上で `cd /srv/ota-box/compose && docker compose ps` により `caddy` と `api` が動いていること。APIサーバーのポート（8080）がホストに公開されていないこと
-- ファイアウォール: `sudo ufw status` で受信が 22、80、443/tcp のみ許可されていること
-- 自動更新: `apt-cache policy` で Docker のリポジトリの行が `o=Docker,a=<コードネーム>,...` になっていること、`unattended-upgrade --dry-run --debug` の出力で Docker のリポジトリが許可された配布元に含まれること（`docs/design/infrastructure.md`「ホストの OS の設定」）
-- タイマー: `systemctl list-timers 'ota-box-*'` でバックアップ（04:30）、チェック（05:00）、再起動チェックのタイマーが有効になっていること
-- ログインとメール: 管理者でログイン（パスワード＋TOTP）でき、ログイン通知メールが届くこと。招待メールが届くこと（届かない場合は SMTP リレーと SPF / DKIM / DMARC の設定を確認する）
-- バックアップ: `sudo /usr/local/sbin/ota-box-backup` を手動実行して成功し、restic のスナップショットができていること。`BACKUP_PING_URL` を設定した場合は死活監視側に完了が記録されること
-- 監視チェック: `sudo /usr/local/sbin/ota-box-check` が成功すること（ディスク使用率と TLS 証明書の残り期間）
-- 外部の死活チェック: `https://<ドメイン>/healthz` を対象に設定し、正常として記録されること
-
-実機での iOS OTA インストール、Android / Desktop の配布、テスターの招待からインストールまでの一連の流れ、バックアップからのリストア確認などは、実装計画のステップ8（MVP の受け入れ確認）で行う。
-
-## 9. 運用
-
-- APIサーバーの更新: main にマージされると CI がイメージをビルドして GHCR に push する。ジョブサマリーのダイジェストを指定して `deploy.yml` を実行する（MVP の間は手元の Ansible から。承認付きデプロイはフェーズ1.5）
-- 構成の変更: Compose ファイル、Caddyfile、ドメイン、タイムゾーン、スクリプト、Caddy 等のサードパーティ製イメージの更新は、リポジトリにマージしたうえで `apply.yml` を実行する。`ota_timezone` を変えた場合は、ホストのタイムゾーンも変えるため `setup.yml` も実行する（`apply.yml` はコンテナ側のタイムゾーンだけを変える）
-- ロールバック: デプロイ履歴で成功した直近5件のダイジェストにだけ戻せる。
+- `PLAY RECAP` で `failed=0` になっている
+- ステップ5で出ていた `.env` / `app.env` の警告と `Host alert mail / backup may not be configured yet` が出なくなった
+- VPS 上で、テストのメールを送って届くこと
 
   ```sh
-  ansible-playbook playbooks/deploy.yml -e ota_image_digest=sha256:<戻す先のダイジェスト> -e ota_rollback=true
+  sudo /usr/local/sbin/ota-box-notify "OTA Box テスト通知" "構築中のテストです。"
   ```
 
-- DB を戻して旧イメージで起動する復旧: スキーマ互換性の確認を通らないロールバックや、デプロイ失敗時に直前のイメージへ戻せなかった場合に使う。バックアップ以降に書かれたデータは失われるため、確認用の変数と、旧イメージのダイジェスト、戻すデプロイ前バックアップのファイル名（`/srv/ota-box/backups/pre-deploy/` の中のもの）の明示が必須。実行中はデプロイしない。
+うまくいかないとき:
+
+- `mail is not configured; skipping` と表示された → `/etc/msmtprc` が作られていない。次の「警告が消えない」を参照
+- 警告が消えない → inventory の `ota_alert_email` / `ota_smtp_*` と、ホストの `.env` の `SMTP_PASSWORD` が空でないか確かめる
+- メールが届かない → VPS 上の `/var/log/msmtp.log` を見る。認証エラーなら SMTP のユーザー名とパスワード、接続エラーならホスト名とポートを確かめる
+
+- [ ] 完了
+
+## ステップ8: バックアップ先を初期化する
+
+実行場所: 🖥 VPS
+
+restic のリポジトリを一度だけ初期化する。秘密の値がシェルの環境に入るため、この作業専用のシェルを開き、終わったら閉じる。
+
+1. root のシェルを開き、ホストの `.env` から必要なキーだけを取り出す（`.env` をシェルとして読み込まない）
+
+   ```sh
+   sudo -i
+   for key in RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION; do
+     export "$key=$(sed -n "s/^$key=//p" /srv/ota-box/.env | tail -n 1)"
+   done
+   ```
+
+2. 初期化する
+
+   ```sh
+   restic init
+   ```
+
+3. 確かめてからシェルを閉じる
+
+   ```sh
+   restic snapshots
+   exit
+   ```
+
+確認:
+
+- `restic init` が `created restic repository ...` を表示した
+- `restic snapshots` がエラーなく終わる（スナップショットはまだ無い）
+
+うまくいかないとき:
+
+- `config file already exists` → すでに初期化済み。別の OTA Box のリポジトリを指していないか、`RESTIC_REPOSITORY` を確かめる
+- 認証や接続のエラー → `RESTIC_REPOSITORY` の形式（`s3:https://...`）とアクセスキーを確かめる
+
+- [ ] 完了
+
+## ステップ9: 最初のデプロイ（deploy.yml）
+
+実行場所: 💻 手元（`infra/ansible`）、ブラウザ
+
+1. GitHub の Actions で、main の最新の CI 実行が成功していることを確かめ、そのジョブサマリーの「Container image」を開く
+2. `Digest` の行の `@` より後ろ（`sha256:` で始まる64桁）を控える
+
+   ```
+   - Digest: `ghcr.io/yaslab/ota-box-api@sha256:3f2a...`
+                                         ^^^^^^^^^^^^^^ ここから後ろ
+   ```
+
+3. デプロイする
+
+   ```sh
+   ansible-playbook playbooks/deploy.yml -e ota_image_digest=sha256:<控えた64桁>
+   ```
+
+   イメージの取得、Caddy と APIサーバーの起動、ヘルスチェック（60秒以内）まで行われる。Caddy はこのとき TLS 証明書を取得する。
+
+確認:
+
+- `PLAY RECAP` で `failed=0` になっている。出力に `Deployed sha256:...` がある
+- 手元から次が `ok` を返し、証明書のエラーが出ない（証明書の取得に1分ほどかかることがある）
 
   ```sh
-  ansible-playbook playbooks/restore-db.yml \
-    -e ota_restore_confirm=restore-db \
-    -e ota_image_digest=sha256:<旧イメージのダイジェスト> \
-    -e ota_pre_deploy_backup=ota-box-<UTC日時>.sqlite3
+  curl -fsS https://<ドメイン>/healthz
   ```
 
-- バックアップからの復元: 手順は `docs/design/infrastructure.md`「バックアップ（ステップ7）」の復元手順に従う。四半期に1回、復元テストを行う（仕様書セクション10）
-- ホスト OS の更新: セキュリティ更新（と Docker の更新）は自動で入り、再起動が必要な場合は 04:00 に自動再起動する。通常の機能更新は自動化しないため、Ansible 実行時に合わせて手動で行う
-- GHCR の古いイメージの掃除: `scripts/ghcr-cleanup.sh` を管理者が手元で実行する（`docs/design/infrastructure.md`「GHCR の掃除」）
+うまくいかないとき（理由はデプロイの出力の `ERROR:` の行に出る）:
 
-## 10. 未決事項・構築時に決めること
+- `Pass -e ota_image_digest=...` → ダイジェストの形式を確かめる（`sha256:` と64桁の小文字16進数）
+- `Could not pull ...` → ダイジェストの写し間違い、または GHCR が private なのに `GHCR_USERNAME` / `GHCR_TOKEN` が無い
+- `The image has no valid org.opencontainers.image.created label` → ラベルを付ける CI より前の古いイメージ。最新の main のダイジェストを使う
+- ヘルスチェックで失敗し `Caddy was not running` → VPS 上で `cd /srv/ota-box/compose && sudo docker compose logs caddy` を見る。DNS（ステップ3）か、80/443 への到達性（ステップ2の手順3）が原因のことが多い
+- ヘルスチェックで失敗し `Caddy was running` → `sudo docker compose logs api` を見る。`MASTER_KEY is not set` など `app.env` の誤りが多い
 
-次は未決であり、構築時に決めて設定する。決めた内容は、必要に応じて仕様書・設計書・ADR に反映する。
+- [ ] 完了
 
-- VPS 事業者とプラン（Debian 13、x86_64、メモリ2GB程度を満たすもの）
-- ドメイン
-- SMTP リレーの事業者（SPF / DKIM / DMARC の設定を含む）
-- バックアップ先の S3 互換オブジェクトストレージの事業者
-- 外部の死活チェックと、バックアップの死活監視のサービス
-- GHCR パッケージの公開範囲（public のままか、private にして classic トークンを置くか）
+## ステップ10: 最初の管理者を作る
+
+実行場所: 🖥 VPS、ブラウザ
+
+1. 管理者を作る
+
+   ```sh
+   cd /srv/ota-box/compose
+   sudo docker compose exec api /app/ota-box create-admin --email <管理者のメールアドレス> --name <名前>
+   ```
+
+2. `Invitation mail sent to ...` と表示されたら、届いた招待メールのリンクを開く。メール送信が未設定の場合は `Activation URL: ...` が表示されるので、その URL を開く。URL の有効期限は72時間
+3. ブラウザでパスワードを設定し、TOTP を登録する。表示されたリカバリーコードをパスワードマネージャーに保管する
+
+確認:
+
+- 管理者でログイン（パスワード＋TOTP）できる
+- ログイン通知のメールが届く
+
+うまくいかないとき:
+
+- 招待メールが届かない → `sudo docker compose logs api` でメール送信のエラーを確かめる。`app.env` の SMTP の値を直したら `sudo docker compose up -d` で APIサーバーを作り直す。迷惑メールフォルダーと、送信ドメインの SPF / DKIM / DMARC も確かめる
+
+以降のユーザーは管理画面から招待する。
+
+- [ ] 完了
+
+## ステップ11: 仕上げの確認
+
+実行場所: 💻 手元、🖥 VPS
+
+すべて満たしたら構築完了。
+
+- [ ] ブラウザで `https://<ドメイン>/` を開き、証明書の警告なしにログイン画面が出る
+- [ ] VPS 上で `cd /srv/ota-box/compose && sudo docker compose ps` を実行し、`caddy` と `api` の `STATUS` が `Up` で、`api` の 8080 がホストに公開されていない（`PORTS` 列に `0.0.0.0:8080` が無い）
+- [ ] バックアップを手動で実行して成功する。完了通知 URL を設定した場合は、死活監視サービス側で完了が記録される
+
+  ```sh
+  sudo systemctl start ota-box-backup.service
+  sudo journalctl -u ota-box-backup.service -n 20 --no-pager   # 最後に backup completed がある
+  ```
+
+- [ ] 監視チェックを手動で実行して成功する
+
+  ```sh
+  sudo /usr/local/sbin/ota-box-check   # disk and TLS checks passed
+  ```
+
+- [ ] Docker の自動更新が効く設定になっている（`docs/design/infrastructure.md`「ホストの OS の設定」）
+  - `apt-cache policy | grep -i docker` で、Docker のリポジトリの行が `o=Docker,a=<コードネーム>,...` になっている（`n=` が無い）
+  - `sudo unattended-upgrade --dry-run --debug 2>&1 | grep -i 'allowed origins'` に Docker が含まれる
+- [ ] 外部の死活チェックのサービスに `https://<ドメイン>/healthz` を登録し、正常と記録される
+- [ ] パスワードマネージャーに、ホストの `.env` と `app.env` の全項目、親鍵とその世代、restic のパスワード、ストレージの認証情報が揃っている（仕様書セクション10「バックアップ」）
+
+実機での iOS OTA インストール、Android / Desktop の配布、テスターの招待からインストールまでの流れ、バックアップからの復元の確認は、実装計画のステップ8（MVP の受け入れ確認）で行う。
+
+## 付録: 背景
+
+作業には要らないが、判断に迷ったときに参照する。詳細は `docs/design/infrastructure.md` にある。
+
+### VPS のサイズの考え方
+
+- メモリ 2GB は仕様書セクション4の前提。Compose のメモリ上限は APIサーバー 768MB、Caddy 256MB
+- ディスクは、ビルド保存ディレクトリが大半を占める。「1リリースのサイズ × 保持されるリリース数（最新10件かつ90日。仕様書セクション10）」に、DB、デプロイ前バックアップ（直近5世代）、コンテナイメージ（直近5世代）の分を加えて見積もる。使用率が80%を超えると日次チェックが通知する
+- 転送量は、仕様書セクション4の目安（IPA 100MB × 50台 × 月4リリース = 20GB/月）を参考にする
+
+### Ansible のプレイブックがやること
+
+- `setup.yml`: `common` ロール（Debian 13 の確認、タイムゾーン、基本パッケージ、セキュリティ更新だけの自動適用と Docker の全更新（ADR-0009）、04:00 の自動再起動、apt タイマーの 03:00 / 03:30 への移動、ufw）、`docker` ロール（Docker 公式リポジトリからの導入、`live-restore`）、`app` ロール（下記）
+- `apply.yml`: `app` ロールだけ。`/srv/ota-box` の配置（所有者と権限は設計書「ホスト上の配置」）、Compose ファイルと Caddyfile、`caddy.env` と `app-tz.env`、デプロイ・バックアップ・監視のスクリプト、systemd タイマー、`/etc/msmtprc`
+- `deploy.yml`: VPS 上のデプロイスクリプト（`/usr/local/sbin/ota-box-deploy`）を呼ぶ。処理の順序は設計書「デプロイスクリプト」
+
+### 秘密情報を2つのファイルに分ける理由
+
+ホスト用の値（GHCR のトークン、restic の認証情報など）を APIサーバーのコンテナに入れないため。Compose は `app.env` と `app-tz.env` だけをコンテナに渡す。
+
+### ファイアウォールと 443/udp
+
+ホストの ufw は 22、80、443/tcp だけを受け付ける。Docker が公開するポートは ufw を通らないため、Caddy の HTTP/3 用の 443/udp は Compose の公開設定どおりに通る。事業者側のファイアウォールでは 443/udp も開ける。
