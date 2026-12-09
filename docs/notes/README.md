@@ -40,3 +40,4 @@
 - [apple-device-bulk-registration.md](apple-device-bulk-registration.md): Apple Developer アカウントへの端末一括登録ファイル（タブ区切りテキスト）の形式
 - [swift-format-configuration.md](swift-format-configuration.md): swift format の設定ファイルの探し方と、`rules` を書くと書いていないルールが無効になること
 - [dependabot-cross-directory-grouping.md](dependabot-cross-directory-grouping.md): Dependabot で複数ディレクトリの同じ依存の更新を1つの PR にまとめる `group-by: dependency-name` と、Docker イメージの依存名
+- [podman-machine-memory.md](podman-machine-memory.md): podman machine の既定のメモリ（2GB）では Swift のビルドが途中で止まること、8GB にして使うこと
