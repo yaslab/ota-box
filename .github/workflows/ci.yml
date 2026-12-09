@@ -101,7 +101,8 @@ jobs:
             infra/monitoring/ota-box-reboot-check.sh \
             infra/deploy/ota-box-deploy.sh \
             infra/tests/shell-tests.sh \
-            scripts/web-ui-smoke-test.sh
+            scripts/web-ui-smoke-test.sh \
+            .devcontainer/ota-box-init-firewall.sh
       - name: Run shell tests
         run: infra/tests/shell-tests.sh
 

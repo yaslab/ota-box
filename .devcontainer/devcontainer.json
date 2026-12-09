@@ -6,15 +6,30 @@
   "features": {
     "ghcr.io/devcontainers/features/common-utils:2": {},
     "ghcr.io/devcontainers/features/git:1": {},
-    "ghcr.io/devcontainers/features/node:2": {}
+    "ghcr.io/devcontainers/features/node:2": {},
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
   },
   "customizations": {
     "vscode": {
       "extensions": [
-        "swiftlang.swift-vscode"
+        "swiftlang.swift-vscode",
+        "anthropic.claude-code"
       ]
     }
   },
+  "mounts": [
+    "source=ota-box-claude-config-${devcontainerId},target=/home/vscode/.claude,type=volume"
+  ],
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+  },
+  "runArgs": [
+    "--cap-add=NET_ADMIN",
+    "--cap-add=NET_RAW"
+  ],
+  "postCreateCommand": "sudo chown vscode:vscode /home/vscode/.claude && sudo rm -f /etc/sudoers.d/vscode",
+  "postStartCommand": "sudo /usr/local/bin/ota-box-init-firewall.sh",
+  "waitFor": "postStartCommand",
   "forwardPorts": [
     8080
   ],
