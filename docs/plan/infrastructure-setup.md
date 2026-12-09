@@ -76,8 +76,12 @@
 
 確認:
 
-- `ansible --version` が表示される
-- `ansible-galaxy collection list community.general` に `community.general` が表示される
+- 次の2つがどちらもエラーなく表示され、2つ目に `community.general` が出る
+
+  ```sh
+  ansible --version
+  ansible-galaxy collection list community.general
+  ```
 
 - [ ] 完了
 
@@ -389,8 +393,19 @@ restic のリポジトリを一度だけ初期化する。秘密の値がシェ�
 - `Pass -e ota_image_digest=...` → ダイジェストの形式を確かめる（`sha256:` と64桁の小文字16進数）
 - `Could not pull ...` → ダイジェストの写し間違い、または GHCR が private なのに `GHCR_USERNAME` / `GHCR_TOKEN` が無い
 - `The image has no valid org.opencontainers.image.created label` → ラベルを付ける CI より前の古いイメージ。最新の main のダイジェストを使う
-- ヘルスチェックで失敗し `Caddy was not running` → VPS 上で `cd /srv/ota-box/compose && sudo docker compose logs caddy` を見る。DNS（ステップ3）か、80/443 への到達性（ステップ2の手順3）が原因のことが多い
-- ヘルスチェックで失敗し `Caddy was running` → `sudo docker compose logs api` を見る。`MASTER_KEY is not set` など `app.env` の誤りが多い
+- ヘルスチェックで失敗し `Caddy was not running` → 🖥 VPS 上で Caddy のログを見る。DNS（ステップ3）か、80/443 への到達性（ステップ2の手順3）が原因のことが多い
+
+  ```sh
+  cd /srv/ota-box/compose
+  sudo docker compose logs caddy
+  ```
+
+- ヘルスチェックで失敗し `Caddy was running` → 🖥 VPS 上で APIサーバーのログを見る。`MASTER_KEY is not set` など `app.env` の誤りが多い
+
+  ```sh
+  cd /srv/ota-box/compose
+  sudo docker compose logs api
+  ```
 
 - [ ] 完了
 
@@ -415,7 +430,19 @@ restic のリポジトリを一度だけ初期化する。秘密の値がシェ�
 
 うまくいかないとき:
 
-- 招待メールが届かない → `sudo docker compose logs api` でメール送信のエラーを確かめる。`app.env` の SMTP の値を直したら `sudo docker compose up -d` で APIサーバーを作り直す。迷惑メールフォルダーと、送信ドメインの SPF / DKIM / DMARC も確かめる
+- 招待メールが届かない → 迷惑メールフォルダーと、送信ドメインの SPF / DKIM / DMARC を確かめる。そのうえで、APIサーバーのログでメール送信のエラーを確かめる
+
+  ```sh
+  cd /srv/ota-box/compose
+  sudo docker compose logs api
+  ```
+
+  `app.env` の SMTP の値を直した場合は、APIサーバーを作り直す
+
+  ```sh
+  cd /srv/ota-box/compose
+  sudo docker compose up -d
+  ```
 
 以降のユーザーは管理画面から招待する。
 
@@ -428,7 +455,12 @@ restic のリポジトリを一度だけ初期化する。秘密の値がシェ�
 すべて満たしたら構築完了。
 
 - [ ] ブラウザで `https://<ドメイン>/` を開き、証明書の警告なしにログイン画面が出る
-- [ ] VPS 上で `cd /srv/ota-box/compose && sudo docker compose ps` を実行し、`caddy` と `api` の `STATUS` が `Up` で、`api` の 8080 がホストに公開されていない（`PORTS` 列に `0.0.0.0:8080` が無い）
+- [ ] 🖥 VPS 上で次を実行し、`caddy` と `api` の `STATUS` が `Up` で、`api` の 8080 がホストに公開されていない（`PORTS` 列に `0.0.0.0:8080` が無い）
+
+  ```sh
+  cd /srv/ota-box/compose
+  sudo docker compose ps
+  ```
 - [ ] バックアップを手動で実行して成功する。完了通知 URL を設定した場合は、死活監視サービス側で完了が記録される
 
   ```sh
@@ -443,8 +475,13 @@ restic のリポジトリを一度だけ初期化する。秘密の値がシェ�
   ```
 
 - [ ] Docker の自動更新が効く設定になっている（`docs/design/infrastructure.md`「ホストの OS の設定」）
-  - `apt-cache policy | grep -i docker` で、Docker のリポジトリの行が `o=Docker,a=<コードネーム>,...` になっている（`n=` が無い）
-  - `sudo unattended-upgrade --dry-run --debug 2>&1 | grep -i 'allowed origins'` に Docker が含まれる
+
+  🖥 VPS 上で次を実行する。1つ目で Docker のリポジトリの行が `o=Docker,a=<コードネーム>,...` になっている（`n=` が無い）こと、2つ目の `Allowed origins` に Docker が含まれることを確かめる
+
+  ```sh
+  apt-cache policy | grep -i docker
+  sudo unattended-upgrade --dry-run --debug 2>&1 | grep -i 'allowed origins'
+  ```
 - [ ] 外部の死活チェックのサービスに `https://<ドメイン>/healthz` を登録し、正常と記録される
 - [ ] パスワードマネージャーに、ホストの `.env` と `app.env` の全項目、親鍵とその世代、restic のパスワード、ストレージの認証情報が揃っている（仕様書セクション10「バックアップ」）
 

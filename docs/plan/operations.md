@@ -52,7 +52,11 @@ main にマージすると、CI がイメージをビルドして GHCR に push 
 確認:
 
 - `PLAY RECAP` で `failed=0`。出力に `Deployed sha256:...` がある（同じものがすでに動いていれば `nothing to do`）
-- `curl -fsS https://<ドメイン>/healthz` が `ok` を返す
+- 💻 手元で次を実行し、`ok` が返る
+
+  ```sh
+  curl -fsS https://<ドメイン>/healthz
+  ```
 
 失敗したら [C-1](#c-1-デプロイが失敗した) へ。
 
@@ -83,9 +87,17 @@ main にマージすると、CI がイメージをビルドして GHCR に push 
 確認:
 
 - `PLAY RECAP` で `failed=0`
-- `curl -fsS https://<ドメイン>/healthz` が `ok` を返す
+- 💻 手元で次を実行し、`ok` が返る
 
-ドメインを変える場合は、先に DNS を設定し（構築手順書のステップ3）、VPS の `app.env` の `PUBLIC_BASE_URL` も同じドメインに直す（`sudoedit /srv/ota-box/app.env`）。
+  ```sh
+  curl -fsS https://<ドメイン>/healthz
+  ```
+
+ドメインを変える場合は、先に DNS を設定し（構築手順書のステップ3）、VPS の `app.env` の `PUBLIC_BASE_URL` も同じドメインに直す。🖥 VPS 上で次を実行して編集する。
+
+```sh
+sudoedit /srv/ota-box/app.env
+```
 
 ### A-4. タイムゾーンを変える
 
@@ -98,7 +110,11 @@ main にマージすると、CI がイメージをビルドして GHCR に push 
    ansible-playbook playbooks/setup.yml
    ```
 
-確認: VPS 上で `timedatectl` のタイムゾーンが新しい値になっている。
+確認: 🖥 VPS 上で次を実行し、`Time zone` が新しい値になっている。
+
+```sh
+timedatectl
+```
 
 ### A-5. TOTP をリセットする
 
@@ -186,7 +202,11 @@ GHCR に溜まった古い APIサーバーのイメージを消す。ロール�
 
 5. `history.tsv` を消す
 
-トークンをシェルの履歴に残したくない場合は、`read -rs GHCR_TOKEN && export GHCR_TOKEN` で入力してから `GHCR_TOKEN=<トークン>` の部分を省く。
+トークンをシェルの履歴に残したくない場合は、先に次を実行してトークンを入力し（入力は表示されない）、手順3・4のコマンドから `GHCR_TOKEN=<トークン>` の部分を省く。
+
+```sh
+read -rs GHCR_TOKEN && export GHCR_TOKEN
+```
 
 ### B-3. OS の機能更新
 
@@ -200,7 +220,11 @@ sudo apt-get upgrade
 [ -e /var/run/reboot-required ] && sudo systemctl reboot
 ```
 
-再起動した場合は、数分後に `curl -fsS https://<ドメイン>/healthz` が `ok` を返すことを確かめる（コンテナは自動で起動する）。
+再起動した場合は、数分後に 💻 手元で次を実行し、`ok` が返ることを確かめる（コンテナは自動で起動する）。
+
+```sh
+curl -fsS https://<ドメイン>/healthz
+```
 
 ## C. 障害対応
 
@@ -249,7 +273,14 @@ sudo tail -n 10 /srv/ota-box/state/deploy-history.tsv
    ansible-playbook playbooks/deploy.yml -e ota_image_digest=sha256:<戻す先のダイジェスト> -e ota_rollback=true
    ```
 
-確認: `PLAY RECAP` で `failed=0`、`curl -fsS https://<ドメイン>/healthz` が `ok`。
+確認:
+
+- `PLAY RECAP` で `failed=0`
+- 💻 手元で次を実行し、`ok` が返る
+
+  ```sh
+  curl -fsS https://<ドメイン>/healthz
+  ```
 
 `... is older than the database compatibility floor ...` で拒否された場合は、新しいバージョンが DB のスキーマを上げているため、イメージだけでは戻せない。DB も戻す必要がある（[C-3](#c-3-db-を戻して旧イメージで起動する)）。
 
@@ -284,7 +315,12 @@ sudo tail -n 10 /srv/ota-box/state/deploy-history.tsv
 確認:
 
 - `PLAY RECAP` で `failed=0`。最後に `Restored ... and started ...` と表示される
-- `curl -fsS https://<ドメイン>/healthz` が `ok` を返す
+- 💻 手元で次を実行し、`ok` が返る
+
+  ```sh
+  curl -fsS https://<ドメイン>/healthz
+  ```
+
 - 復旧前の DB は `/srv/ota-box/backups/before-restore-<日時>/` に退避されている。自動では消えないので、不要になったら手で消す
 
 うまくいかないとき:
@@ -299,7 +335,7 @@ sudo tail -n 10 /srv/ota-box/state/deploy-history.tsv
 |---|---|---|
 | バックアップに失敗しました | その日のバックアップが取れなかった。本文に理由がある | 下の「バックアップの失敗」 |
 | 監視チェックで異常を検出しました | ディスク使用率が80%超、または TLS 証明書の残り期間が少ない | 下の「ディスク使用率」「TLS 証明書」 |
-| 再起動が実行されました | 自動更新のための再起動が行われた | 対応不要。気になれば `curl -fsS https://<ドメイン>/healthz` |
+| 再起動が実行されました | 自動更新のための再起動が行われた | 対応不要。気になれば下の「再起動の後の確認」 |
 | 再起動待ちが 3 日以上続いています | 再起動が必要な更新が入ったのに、自動再起動が行われていない | 下の「再起動待ち」 |
 | デプロイに失敗しました | — | [C-1](#c-1-デプロイが失敗した) |
 
@@ -340,7 +376,11 @@ cd /srv/ota-box/compose
 sudo docker compose logs --tail 200 caddy | grep -i -E 'error|acme|certificate'
 ```
 
-DNS が VPS を向いているか（`dig +short A <ドメイン>`）、80/443 が外から届くか（事業者側のファイアウォール）を確かめる。
+あわせて、DNS が VPS を向いているかと、80/443 が外から届くか（事業者側のファイアウォール）を確かめる。DNS は 💻 手元で次を実行し、`<VPSのIP>` が返ることを確かめる。
+
+```sh
+dig +short A <ドメイン>
+```
 
 **再起動待ち**（🖥 VPS）
 
@@ -355,18 +395,35 @@ sudo tail -n 50 /var/log/unattended-upgrades/unattended-upgrades.log
 sudo systemctl reboot
 ```
 
-数分後に `curl -fsS https://<ドメイン>/healthz` が `ok` を返すことを確かめる。
+**再起動の後の確認**（💻 手元）
+
+数分後に次を実行し、`ok` が返ることを確かめる。
+
+```sh
+curl -fsS https://<ドメイン>/healthz
+```
 
 ### C-5. サービスに繋がらない
 
 実行場所: 💻 手元、🖥 VPS
 
-1. 💻 `curl -v https://<ドメイン>/healthz` で、どこで止まるかを見る
+1. 💻 手元で次を実行し、どこで止まるかを見る
+
+   ```sh
+   curl -v https://<ドメイン>/healthz
+   ```
+
    - 名前が引けない → DNS
    - 接続できない → VPS が止まっている、またはファイアウォール。2へ
    - 証明書のエラー → C-4 の「TLS 証明書」
    - `502` など → APIサーバーが応答していない。3へ
-2. 💻 `ssh <SSHユーザー>@<VPSのIP>` で入れるか確かめる。入れない場合は、事業者の管理画面で VPS の状態を確かめ、必要なら再起動する。VPS が失われていれば [C-7](#c-7-新しい-vps-に作り直す)
+2. 💻 手元から VPS に SSH で入れるか確かめる
+
+   ```sh
+   ssh <SSHユーザー>@<VPSのIP>
+   ```
+
+   入れない場合は、事業者の管理画面で VPS の状態を確かめ、必要なら再起動する。VPS が失われていれば [C-7](#c-7-新しい-vps-に作り直す)
 3. 🖥 コンテナの状態とログを見る
 
    ```sh
@@ -420,7 +477,13 @@ DB やビルドファイルが壊れた・消えた場合に、restic のバッ�
    chown 10001:10001 /srv/ota-box/data/db/ota-box.sqlite3
    ```
 
-6. ビルドファイルを戻す（`rsync` が無ければ `apt-get install -y rsync`）
+6. ビルドファイルを戻す。`rsync` が無い場合は、先に次を実行して入れる
+
+   ```sh
+   apt-get install -y rsync
+   ```
+
+   ビルドファイルを同期し、所有者を直す
 
    ```sh
    rsync -a --delete /srv/ota-box/restore-tmp/srv/ota-box/data/builds/ /srv/ota-box/data/builds/
@@ -441,7 +504,13 @@ DB やビルドファイルが壊れた・消えた場合に、restic のバッ�
    exit
    ```
 
-確認: `curl -fsS https://<ドメイン>/healthz` が `ok` を返し、配布ページが表示される。退避した `before-restore-<日時>/` は、不要になったら手で消す。
+確認: 💻 手元で次を実行して `ok` が返り、ブラウザで配布ページが表示される。
+
+```sh
+curl -fsS https://<ドメイン>/healthz
+```
+
+退避した `before-restore-<日時>/` は、不要になったら手で消す。
 
 ### C-7. 新しい VPS に作り直す
 
@@ -449,7 +518,12 @@ VPS ごと失った場合。仕様書セクション10「バックアップ」�
 
 1. [構築手順書](infrastructure-setup.md) のステップ2〜7を行う。違いは次のとおり
    - ステップ3: DNS を新しい VPS の IP に向け直す
-   - ステップ4: `inventory/hosts.yml` の `ansible_host` を新しい IP にする。手元の `~/.ssh/known_hosts` の古いホスト鍵は消す
+   - ステップ4: `inventory/hosts.yml` の `ansible_host` を新しい IP にする。同じ IP を使い回す場合は、ステップ2で SSH する前に、💻 手元の `~/.ssh/known_hosts` から古いホスト鍵を消す
+
+     ```sh
+     ssh-keygen -R <VPSのIP>
+     ```
+
    - ステップ6: 親鍵は**生成しない**。パスワードマネージャーにある、元の `MASTER_KEY` と `MASTER_KEY_GENERATION` をそのまま書く。親鍵を入れ替えたことがある場合は、バックアップを取った時点の世代の親鍵も必要（仕様書セクション10「バックアップ」の復旧手順と、セクション6.2「鍵の管理」に従う）
 2. 構築手順書のステップ8（`restic init`）は**行わない**。リポジトリはすでにある
 3. C-6 の手順1・2・4〜6で、DB とビルドファイルを置く（APIサーバーはまだ動いていないので、手順3は要らない）
