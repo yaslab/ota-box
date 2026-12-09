@@ -74,6 +74,7 @@
 - API定義の検査: CI で設計書の OpenAPI 定義（`docs/design/api/openapi.yaml`）を Redocly CLI の既定ルールで検査し、error があれば CI を失敗させる（lint は独立したジョブで、イメージのビルド・公開は止めない）（ADR-0010。詳細は `docs/design/infrastructure.md`）
 - コードの整形: APIサーバーの Swift のコードは `swift format` で整形する。CI で `swift format lint --strict` を実行し、整形されていないコードがあれば失敗させる（ADR-0012。詳細は `docs/design/infrastructure.md`）
 - Web UI の確認: CI でビルドしたイメージを起動し、実ブラウザで主要画面が JS のエラーなく開けることを確かめる。失敗した場合はイメージを公開しない（ADR-0013。詳細は `docs/design/infrastructure.md`）
+- CI の実行の絞り込み: ドキュメントだけを変えるプルリクエストでは、イメージのビルドとテストを省く（main への push では常にビルドする）。同じプルリクエストに新しい push があったら、前の CI の実行を止める（ADR-0015。詳細は `docs/design/infrastructure.md`）
 - メール送信: 招待メールとログイン通知メールを送るため、メール送信手段が別途必要になる。VPS からの直接送信は迷惑メール判定などで到達率が低いため、外部のメール送信サービス（SMTPリレー）経由とする
 - VPSのサイズ: メモリ **2GB程度**を前提とする。VPS上で動かすのは Caddy、APIサーバー、監視・ログ基盤（VictoriaMetrics、VictoriaLogs、Vector、node_exporter、Grafana）。監視・ログ基盤は Prometheus / Loki より省メモリな VictoriaMetrics / VictoriaLogs を使い、合計で 500MB 程度に収める（セクション10「監視・メトリクス」）。各コンテナには Compose でメモリ上限（`mem_limit`）を設定し、監視・ログ基盤の暴走でAPIサーバーが OOM で落ちないようにする
 - 月額目安: 数百〜1,500円（メモリ2GBクラスのVPS。転送量枠込み）

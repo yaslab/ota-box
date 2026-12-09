@@ -146,7 +146,7 @@ Ansible が作る VPS 上の配置。ベースディレクトリは `/srv/ota-bo
 
 Web UI の画面はすべて `web-ui.js` が描画するため、構文エラーや例外が1つ入るだけで全画面が使えなくなる。これを CI で見つけるため、ビルドしたイメージを起動して、Playwright（Chromium）で主要画面を開く（ADR-0013）。
 
-- 実行場所: CI のビルドのジョブ（`build`）で、`/healthz` の確認のあと、イメージの公開の前に `scripts/web-ui-smoke-test.sh <イメージ>` を実行する。失敗したら main でもイメージを公開しない。テストは `tools/web-ui-smoke-test/smoke.spec.mjs`
+- 実行場所: CI のビルドのジョブ（`build`）で、`/healthz` の確認のあと `scripts/web-ui-smoke-test.sh <イメージ>` を実行する。失敗したら `publish` ジョブが動かないので、main でもイメージを公開しない（「CI のジョブの構成」）。テストは `tools/web-ui-smoke-test/smoke.spec.mjs`
 - 準備（スクリプトが行う）: 使い捨ての DB でイメージを起動し（`MASTER_KEY` は毎回ランダム、`PUBLIC_BASE_URL` はブラウザが使う URL。CSRF の確認で Origin と比べるため）、`ota-box create-admin` で管理者を作る。メールを設定しないので、有効化の URL が標準出力に出る。テストが終わったらコンテナを消す。失敗したときはサーバーのログを表示する
 - テストの流れ
   1. ログインせずに開く画面: ログイン、パスワード再設定
@@ -155,6 +155,40 @@ Web UI の画面はすべて `web-ui.js` が描画するため、構文エラー
 - 各画面で確かめること: 期待する見出し（`#main h1`）が出ること、エラー表示（`.error`）が出ていないこと、捕まえられていない例外（`pageerror`）とコンソールのエラーが出ていないこと。CSP 違反もコンソールのエラーとして出るので、ここで見つかる。API の失敗によるコンソールの「Failed to load resource」は除く（ログイン画面で `/account` が 401 を返すのは正常なため）。予期しない API の失敗は、見出しの確認で見つかる
 - 画面の操作の細部（フォームの入力検証、ボタンごとの動き）は確かめない。ステップ8の受け入れ確認とリリース前の手動確認で行う
 - 手元で確かめるには、Docker と Node.js が必要。`tools/web-ui-smoke-test` で `npm ci` と `npx playwright install chromium` を実行してから、`scripts/web-ui-smoke-test.sh <イメージ>` を実行する。ポートは既定で 8080（`OTA_BOX_SMOKE_PORT` で変えられる）。2つ目以降の引数は `playwright test` にそのまま渡す
+
+## CI のジョブの構成
+
+`.github/workflows/ci.yml` のジョブは次のとおり（ADR-0016）。
+
+| ジョブ | 内容 | 動く条件 |
+|---|---|---|
+| `changes` | ビルドが要る変更かを調べる（「CI の実行の絞り込み」） | 常に |
+| `test` | Swift のテスト（`swift test`。debug ビルド） | `changes` がビルドが要ると判断したとき |
+| `build` | イメージのビルド（Dockerfile の中で release ビルド）、`/healthz` の確認、Web UI のスモークテスト、スキーマバージョンのラベルの確認 | 同上 |
+| `publish` | `build` が確かめたイメージを GHCR に push し、ダイジェストをジョブのサマリーに書く | main への push で、`test` と `build` の両方が成功したとき |
+| そのほか | OpenAPI の検査、swift format の検査、Dev Container の確認、QR の検査、シェルのテスト、Caddyfile の検証 | 常に |
+
+- `test` と `build` は並行して動く。2つのコンパイルは設定（debug と release）が違い、互いのビルド結果を使い回さないので、順番に動かす理由がない
+- `test` は、Dockerfile のビルド段階の Swift のイメージ（ダイジェスト固定）を Dockerfile から読み取り、`server/` をマウントして `swift test` を実行する。ビルド段階のイメージ自体はビルドしない
+- `build` は `docker/build-push-action` でイメージを1回でビルドする（`load: true`。push はしない）。main への push のときは、確かめたイメージを `docker save` で保存し、アーティファクト（保持1日）として `publish` に渡す
+- `publish` は、受け取ったファイルを `docker load` で読み込んで push する。ビルドし直さないので、確かめたイメージと公開するイメージは同じになる（ランタイム段階はビルドのたびに Debian のパッケージを更新するため、ビルドし直すと違うイメージになりうる）。`docker save` と `docker load` でイメージのダイジェストは変わらない（Docker 29、containerd のイメージストアで確認）
+- プルリクエストでは `publish` は動かず、イメージは公開しない
+
+## CI の実行の絞り込み
+
+CI（`.github/workflows/ci.yml`）の時間のほとんどは `test` ジョブと `build` ジョブの Swift のコンパイルで、それぞれ数分かかる（「CI のジョブの構成」）。ビルドが要らない実行を減らすため、次の2つを行う（ADR-0015）。
+
+- ドキュメントだけのプルリクエストではビルドのジョブを飛ばす
+  - 最初に `changes` ジョブが、プルリクエストで変わったファイルを調べる。`pull_request` のチェックアウトはマージコミットなので、その1つ目の親（ベースブランチ）との差分（`git diff --name-only --no-renames HEAD^1 HEAD`）を取る。`--no-renames` で名前の変更の前後を両方とも数えるので、`server/` から `docs/` へ移したファイルも `server/` の変更として扱われる
+  - 変わったファイルがすべて `docs/` の下か、ルートの `README.md`・`AGENTS.md`・`LICENSE` のときだけ、`test` ジョブと `build` ジョブを飛ばす（ジョブの `if`）。それ以外のパスが1つでもあればビルドする。差分が取れず空だった場合もビルドする
+  - main への push では、常にビルドする（イメージを公開するため）
+  - ほかのジョブ（OpenAPI の検査、swift format の検査、Dev Container の確認、QR の検査、シェルのテスト、Caddyfile の検証）は絞らずに毎回動かす。どれも1分以内に終わる。`docs/design/api/openapi.yaml` の検査もこちらに含まれる
+  - ワークフローの `paths` / `paths-ignore` は使わない。ワークフローごと動かなくなり、軽いジョブまで止まるため
+- 同じプルリクエストへの新しい push で、前の実行を止める
+  - `concurrency` のグループをプルリクエストの番号にし、`cancel-in-progress` をプルリクエストのときだけ有効にする
+  - main への push の実行はコミットごとに別のグループにして、止めない
+- 今は main のルールセットに必須のステータスチェックを設定していない。必須にする場合は、スキップされた `test` ジョブ・`build` ジョブがどう扱われるかを確かめてから決める
+- ビルドの入力になるファイル（`server/`、`tools/web-ui-smoke-test/`、`scripts/web-ui-smoke-test.sh`、ワークフロー）を、飛ばしてよいパスに置かないこと。置く場合は `changes` ジョブの列挙を見直す
 
 ## Dev Container（開発環境）
 

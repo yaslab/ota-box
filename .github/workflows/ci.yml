@@ -8,7 +8,55 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run still going for its older
+# commit: only the newest commit's result matters. Pushes to main are never
+# cancelled (each one publishes an image), so their group is the commit
+# (ADR-0015, docs/design/infrastructure.md "CI の実行の絞り込み").
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Decides whether the long test and build jobs are needed. A pull request
+  # that only changes documentation (docs/, the root README.md / AGENTS.md,
+  # LICENSE) cannot change the image, so both are skipped; any other path,
+  # including ones added later, runs it. Pushes to main always build. The
+  # light jobs below always run. Skipping with a job-level `if` (rather than
+  # `paths` on the trigger) keeps every check reported, so a check made
+  # required later is not left pending (ADR-0015).
+  changes:
+    name: Detect changes that need the build
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      # The pull_request checkout is the merge commit; its first parent is
+      # the base branch, so depth 2 is enough to list the PR's changes.
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+      - name: Check the changed files
+        id: check
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "Not a pull request: build"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # --no-renames lists both sides of a rename, so moving a file out
+          # of server/ into docs/ still counts as a server/ change.
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          echo "Changed files:"
+          echo "$files"
+          others=$(printf '%s\n' "$files" | grep -vE '^(docs/.*|README\.md|AGENTS\.md|LICENSE)$' || true)
+          if [ -z "$files" ] || [ -n "$others" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Documentation only: the test and build jobs are skipped"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # Catches a broken openapi.yaml (e.g. an unquoted `Content-Type: text/csv`
   # in a description). Default (recommended) ruleset: errors fail the job,
   # warnings do not. A job of its own so it runs alongside the long build and
@@ -123,29 +171,41 @@ jobs:
             caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
-  # Test and image build run in one job so the release build of the
-  # Dockerfile build stage is compiled once: the image build below reuses it
-  # from this runner's local Docker build cache. Split into two jobs, the
-  # image job compiled it again from scratch on another runner, and job time
-  # varies up to ~1.8x with the runner it lands on
-  # (docs/notes/github-actions-runner-performance.md).
-  build:
-    name: Build, test, verify and push container image
+  # The Swift tests (debug build) and the image (release build of the
+  # Dockerfile) are compiled in two jobs that run side by side: each
+  # compile takes about 4-7 minutes, and in one job they ran one after the
+  # other. The image is pushed by the publish job only after both have
+  # passed (ADR-0016, docs/design/infrastructure.md "CI のジョブの構成").
+  test:
+    name: Build and test (Swift)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
     steps:
       # v7 is required: this repository uses the SHA-256 object format,
       # which actions/checkout only supports since v6.0.3.
       - uses: actions/checkout@v7
-      # Tests run inside the Dockerfile build stage so the base image is
+      # Tests run in the Swift image of the Dockerfile build stage, read
+      # from the Dockerfile (as in swift-format-lint), so the base image is
       # specified in exactly one place (Dependabot does not update images
       # referenced from workflow files).
-      - name: Build the Dockerfile build stage
-        run: docker build --target build -t ota-box-build -f server/Dockerfile server/
-      - name: Test
-        run: docker run --rm ota-box-build swift test
+      - name: swift test
+        run: |
+          image=$(sed -n 's/^FROM \(.*swift:[^ ]*\) AS build$/\1/p' server/Dockerfile)
+          test -n "$image"
+          docker run --rm -v "$PWD/server:/src" -w /src "$image" swift test
+
+  # Builds the image (the release build happens inside it), boots it and
+  # runs the Web UI smoke test. It does not push: see the publish job.
+  build:
+    name: Build and verify container image
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
       - name: Compute image tag
         id: tag
         # Tag format is <commit-sha>-<build datetime UTC, YYYYMMDDHHMM> and a
@@ -169,20 +229,11 @@ jobs:
           version=$(tr '\n' ' ' < server/Sources/App/Migrations.swift | grep -Eo 'Migration\([[:space:]]*version: [0-9]+' | grep -Eo '[0-9]+' | sort -n | tail -n 1)
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Log in to GHCR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      # One job builds, boots and pushes the same image: the runtime stage
-      # changes on every build (Debian packages are upgraded), so the image
-      # that is verified must be the image that ships.
-      # No buildx builder is set up, so this uses the default Docker builder
-      # and takes the build stage from the cache of the step above. The
-      # runtime stage is not in that cache (`--target build` skips it), so
-      # its `apt-get upgrade` still runs on every build.
+      # The runtime stage changes on every build (Debian packages are
+      # upgraded), so the image that is verified here is saved as it is
+      # and the publish job pushes that very file, never a rebuild.
+      # No buildx builder is set up, so this uses the default Docker
+      # builder.
       - name: Build the image
         uses: docker/build-push-action@v7
         with:
@@ -230,14 +281,50 @@ jobs:
           echo "label=$label binary=$binary"
           test -n "$label"
           test "$label" = "$binary"
-      - name: Push the verified image and write its digest to the job summary
+      - name: Save the verified image for the publish job
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker save -o "$RUNNER_TEMP/image.tar" ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
+      - name: Upload the verified image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  # Pushes the image the build job verified, only once the Swift tests have
+  # passed too, and only for pushes to main (pull requests never publish).
+  publish:
+    name: Push the verified image
+    needs: [build, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download the verified image
+        uses: actions/download-artifact@v8
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      - name: Load the verified image
+        run: docker load -i "$RUNNER_TEMP/image.tar"
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the verified image and write its digest to the job summary
         run: |
-          docker push ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }})
+          image=ghcr.io/yaslab/ota-box-api:${{ needs.build.outputs.tag }}
+          docker push "$image"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")
           {
             echo "## Container image"
-            echo "- Tag: \`ghcr.io/yaslab/ota-box-api:${{ steps.tag.outputs.tag }}\`"
+            echo "- Tag: \`$image\`"
             echo "- Digest: \`$digest\`"
             echo "Deploys specify the digest, not the tag (docs/spec.md §4)."
           } >> "$GITHUB_STEP_SUMMARY"
