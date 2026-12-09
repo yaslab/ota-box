@@ -55,7 +55,7 @@
 | restic のパスワード | | ✔ | ホストの `.env` の `RESTIC_PASSWORD` | 管理者が生成する（例: `openssl rand -base64 32`）。失うとバックアップから復元できない |
 | バックアップの完了通知 URL | | ✔ | ホストの `.env` の `BACKUP_PING_URL` | 死活監視サービス（**未決**）。使わないなら空 |
 | 外部の死活チェック | | | サービス側に `https://<ドメイン>/healthz` を登録する（ステップ11） | 死活チェックのサービス（**未決**） |
-| GHCR の公開範囲 | public | | public なら何も置かない | **未決**。private にする場合は、classic の個人用アクセストークン（スコープは `read:packages` だけ）を作り、ユーザー名と一緒にホストの `.env` の `GHCR_USERNAME` / `GHCR_TOKEN` に置く（✔ 秘密） |
+| GHCR の公開範囲 | public | | public のままなら何も置かない | **未決**。パッケージ `ghcr.io/yaslab/ota-box-api` は public で作られており、設定では private に戻せない（`docs/notes/ghcr-package-visibility.md`）。private にするには、パッケージを作り直すか別のイメージ名で作る必要があり、構築とは別の作業になる（別の名前にする場合はデプロイスクリプト、Compose ファイル、`restore-db.yml` の変更も要る）。private にした場合は、classic の個人用アクセストークン（スコープは `read:packages` だけ）を作り、ユーザー名と一緒にホストの `.env` の `GHCR_USERNAME` / `GHCR_TOKEN` に置く（✔ 秘密） |
 
 親鍵（`MASTER_KEY`）はここでは用意しない。ステップ6で VPS 上で生成する。
 
@@ -483,6 +483,7 @@ restic のリポジトリを一度だけ初期化する。秘密の値がシェ�
   sudo unattended-upgrade --dry-run --debug 2>&1 | grep -i 'allowed origins'
   ```
 - [ ] 外部の死活チェックのサービスに `https://<ドメイン>/healthz` を登録し、正常と記録される
+- [ ] 管理者の GitHub アカウントで2段階認証が有効になっている（ADR-0004）。デプロイするイメージは GitHub の CI がビルドして GHCR に置くため、このアカウントが乗っ取られると本番に入るイメージも変えられる
 - [ ] パスワードマネージャーに、ホストの `.env` と `app.env` の全項目、親鍵とその世代、restic のパスワード、ストレージの認証情報が揃っている（仕様書セクション10「バックアップ」）
 
 実機での iOS OTA インストール、Android / Desktop の配布、テスターの招待からインストールまでの流れ、バックアップからの復元の確認は、実装計画のステップ8（MVP の受け入れ確認）で行う。

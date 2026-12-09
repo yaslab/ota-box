@@ -64,7 +64,19 @@ main にマージすると、CI がイメージをビルドして GHCR に push 
 
 毎週月曜 03:00（UTC）に、週次の再ビルド（`.github/workflows/rebuild-base.yml`）が main をキャッシュなしでビルドし直し、実行環境のセキュリティ更新を取り込んだイメージを GHCR に push する。**デプロイしないと本番には入らない**（仕様書セクション10「セキュリティパッチの自動適用」）。
 
-1. GitHub の Actions で「Weekly image rebuild」の最新の実行が成功していることを確かめる
+1. GitHub の Actions で「Weekly image rebuild」の最新の実行が成功していることを確かめる。今週の実行が無い場合は、ワークフローが無効になっていないかを 💻 手元で確かめる（`active` なら有効）
+
+   ```sh
+   gh api repos/yaslab/ota-box/actions/workflows/rebuild-base.yml --jq .state
+   ```
+
+   `active` 以外（`disabled_inactivity`、`disabled_manually` など）なら、Actions のタブで「Weekly image rebuild」を選び「Enable workflow」を押すか、次を実行して有効に戻す。そのうえで、同じ画面の「Run workflow」で手動で実行する
+
+   ```sh
+   gh api -X PUT repos/yaslab/ota-box/actions/workflows/rebuild-base.yml/enable
+   ```
+
+   public のリポジトリでは、一定期間コミットなどの動きが無いと、スケジュール実行のワークフローが GitHub によって自動で無効にされることがある（期間や条件は未確認）。開発が落ち着いた時期は特に注意する
 2. ジョブサマリーの「Container image (weekly rebuild)」の `Digest` から、`@` より後ろを控える
 3. [A-1](#a-1-新しいバージョンをデプロイする) の手順3以降と同じ
 
