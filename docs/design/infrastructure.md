@@ -33,6 +33,7 @@ flowchart LR
         db[("SQLite<br/>data/db/")]
         builds[("ビルド保存<br/>data/builds/")]
         timers["systemd タイマー<br/>バックアップ、チェック、再起動確認"]
+        monitoring["監視・ログ基盤<br/>Vector、VictoriaLogs / Metrics、Grafana<br/>（フェーズ1.5・未実装）"]
         api --> db
         api --> builds
         caddy -.->|"認可済みファイルの送出<br/>読み取り専用"| builds
@@ -50,19 +51,16 @@ flowchart LR
         backup_ping["バックアップ死活監視<br/>完了通知 URL"]
     end
 
-    monitoring["監視・ログ基盤<br/>Vector、VictoriaLogs / Metrics、Grafana<br/>（フェーズ1.5・未実装）"]
-
     tester -->|"HTTPS 443<br/>HTTP 80（HTTPS へのリダイレクト）"| caddy
     admin -->|"HTTPS 443<br/>HTTP 80（HTTPS へのリダイレクト）"| caddy
     ci_upload -->|"HTTPS 443<br/>アップロード"| caddy
     local -->|"SSH 22<br/>Ansible"| ufw
     ghcr -.->|"イメージを pull<br/>ダイジェスト指定"| deploy
-    caddy -->|"証明書の注文"| acme
-    acme -->|"ドメイン検証<br/>HTTP 80 / TLS 443"| caddy
+    caddy <-->|"証明書の注文 / ドメイン検証<br/>（HTTP 80、TLS 443）"| acme
     health -->|"GET /healthz<br/>HTTPS 443"| caddy
+    deploy -->|"デプロイ失敗の通知<br/>ota-box-notify（msmtp）"| smtp
     api -->|"招待メールとログイン通知メール"| smtp
     timers -->|"失敗・異常の通知（msmtp）"| smtp
-    deploy -->|"デプロイ失敗の通知<br/>ota-box-notify（msmtp）"| smtp
     timers -->|"restic"| s3
     timers -.->|"バックアップ完了 ping<br/>BACKUP_PING_URL"| backup_ping
     compose -.-> monitoring
