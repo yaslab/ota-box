@@ -2,6 +2,66 @@
 
 仕様書（`docs/spec.md` セクション4、10）の要件を実現するための詳細を書く。バージョンの固定と更新、ホストの構成とデプロイ、OpenAPI 定義の検査、Swift のコードの整形、Web UI のスモークテスト、開発環境（Dev Container）、大きなファイルの受け取りと送出、SQLite の設定、バックアップ、MVP の最小限の監視、構造化ログを書く。
 
+## インフラ構成図
+
+```mermaid
+flowchart LR
+    subgraph users["利用者"]
+        tester["テスター<br/>iOS / Android / Desktop"]
+        admin["管理者"]
+        ci_upload["CI（ビルドのアップロード）"]
+    end
+
+    subgraph github["GitHub"]
+        repo["リポジトリ<br/>yaslab/ota-box"]
+        actions["GitHub Actions<br/>テスト・イメージビルド"]
+        ghcr["GHCR<br/>ghcr.io/yaslab/ota-box-api"]
+        repo --> actions -->|"イメージを push"| ghcr
+    end
+
+    local["手元の実行環境<br/>Ansible（使い捨てコンテナ）"]
+
+    subgraph vps["VPS（Debian 13、x86_64）"]
+        ufw["ufw<br/>22、80、443/tcp のみ"]
+        subgraph compose["Docker Compose"]
+            caddy["Caddy<br/>80、443（443/udp 含む）"]
+            api["APIサーバー<br/>8080（ホストに非公開）"]
+            caddy -->|"reverse_proxy<br/>api:8080"| api
+        end
+        db[("SQLite<br/>data/db/")]
+        builds[("ビルド保存<br/>data/builds/")]
+        timers["systemd タイマー<br/>バックアップ、チェック、再起動確認"]
+        api --> db
+        api --> builds
+        caddy -.->|"認可済みファイルの送出<br/>読み取り専用"| builds
+        ufw --> caddy
+    end
+
+    subgraph external["外部サービス"]
+        smtp["SMTPリレー"]
+        s3["S3互換オブジェクトストレージ<br/>restic バックアップ先"]
+        health["死活チェック / 死活監視"]
+    end
+
+    monitoring["監視・ログ基盤<br/>Vector、VictoriaLogs / Metrics、Grafana<br/>（フェーズ1.5・未実装）"]
+
+    tester -->|"HTTPS 443"| ufw
+    admin -->|"HTTPS 443"| ufw
+    ci_upload -->|"HTTPS 443<br/>アップロード"| ufw
+    local -->|"SSH 22<br/>Ansible"| ufw
+    ghcr -->|"イメージを pull<br/>ダイジェスト指定"| vps
+    api -->|"招待・通知メール"| smtp
+    timers -->|"restic"| s3
+    timers -->|"失敗・異常の通知（msmtp）"| smtp
+    health -->|"GET /healthz"| ufw
+    timers -.->|"バックアップ完了通知"| health
+    compose -.-> monitoring
+```
+
+- 外から届くのは Caddy（80、443）だけ。APIサーバーの 8080 はホストに公開せず、Caddy 経由でのみ届く
+- デプロイは手元から Ansible（`deploy.yml`）で VPS 上のデプロイスクリプトを呼び、GHCR からダイジェスト指定でイメージを取得して入れ替える
+- 監視・ログ基盤はフェーズ1.5で足すもので、MVP では未実装。MVP の監視は systemd タイマーによるバックアップ・ディスク/TLS チェックと、外部の死活チェックでまかなう
+
 ## バージョンの固定と更新
 
 実行環境と言語・ライブラリの選択は ADR-0008 で決めた（x86_64、Debian 13、Swift 6.4、Hummingbird の最新のメジャーバージョン、sqlite-nio）。具体的なバージョンはドキュメントに書かず、次の場所で固定する。ドキュメントに書くと、更新のたびに実際とずれるため。
