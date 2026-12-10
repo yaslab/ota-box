@@ -22,9 +22,11 @@ flowchart LR
     local["手元の実行環境<br/>Ansible（使い捨てコンテナ）"]
 
     subgraph vps["VPS（Debian 13、x86_64）"]
-        ufw["ufw<br/>22、80、443/tcp のみ"]
+        ufw["ufw<br/>SSH 22 を守る"]
+        sshd["sshd"]
+        deploy["デプロイスクリプト<br/>/usr/local/sbin/ota-box-deploy"]
         subgraph compose["Docker Compose"]
-            caddy["Caddy<br/>80、443（443/udp 含む）"]
+            caddy["Caddy<br/>80、443（443/udp 含む）<br/>Docker の公開ポート（ufw を通らない）"]
             api["APIサーバー<br/>8080（ホストに非公開）"]
             caddy -->|"reverse_proxy<br/>api:8080"| api
         end
@@ -34,32 +36,39 @@ flowchart LR
         api --> db
         api --> builds
         caddy -.->|"認可済みファイルの送出<br/>読み取り専用"| builds
-        ufw --> caddy
+        ufw --> sshd -->|"Ansible（deploy.yml）が実行"| deploy
+        deploy -->|"docker compose up -d"| compose
+        timers -.->|"バックアップ対象（スナップショット）"| db
+        timers -.->|"バックアップ対象"| builds
     end
 
     subgraph external["外部サービス"]
         smtp["SMTPリレー"]
         s3["S3互換オブジェクトストレージ<br/>restic バックアップ先"]
-        health["死活チェック / 死活監視"]
+        health["外部死活チェック"]
+        backup_ping["バックアップ死活監視<br/>完了通知 URL"]
+        acme["ACME<br/>証明書の発行・更新"]
     end
 
     monitoring["監視・ログ基盤<br/>Vector、VictoriaLogs / Metrics、Grafana<br/>（フェーズ1.5・未実装）"]
 
-    tester -->|"HTTPS 443"| ufw
-    admin -->|"HTTPS 443"| ufw
-    ci_upload -->|"HTTPS 443<br/>アップロード"| ufw
+    tester -->|"HTTPS 443<br/>HTTP 80（リダイレクト・ACME）"| caddy
+    admin -->|"HTTPS 443<br/>HTTP 80（リダイレクト・ACME）"| caddy
+    ci_upload -->|"HTTPS 443<br/>アップロード"| caddy
     local -->|"SSH 22<br/>Ansible"| ufw
-    ghcr -->|"イメージを pull<br/>ダイジェスト指定"| vps
-    api -->|"招待・通知メール"| smtp
+    ghcr -.->|"イメージを pull<br/>ダイジェスト指定"| deploy
+    api -->|"招待メールとログイン通知メール"| smtp
     timers -->|"restic"| s3
     timers -->|"失敗・異常の通知（msmtp）"| smtp
-    health -->|"GET /healthz"| ufw
-    timers -.->|"バックアップ完了通知"| health
+    deploy -->|"デプロイ失敗の通知<br/>ota-box-notify（msmtp）"| smtp
+    health -->|"GET /healthz<br/>HTTPS 443"| caddy
+    timers -.->|"バックアップ完了 ping<br/>BACKUP_PING_URL"| backup_ping
+    caddy -->|"証明書の取得・更新"| acme
     compose -.-> monitoring
 ```
 
-- 外から届くのは Caddy（80、443）だけ。APIサーバーの 8080 はホストに公開せず、Caddy 経由でのみ届く
-- デプロイは手元から Ansible（`deploy.yml`）で VPS 上のデプロイスクリプトを呼び、GHCR からダイジェスト指定でイメージを取得して入れ替える
+- 外から届くのは Caddy（80、443）と SSH（22）だけ。Caddy の 80、443 は Docker の公開ポートで ufw を通らないため、Compose では Caddy 以外のポートをホストに公開しない。ufw が守るのは SSH 22。APIサーバーの 8080 はホストに公開せず、Caddy 経由でのみ届く
+- デプロイは手元から Ansible（`deploy.yml`）で SSH 経由に VPS 上のデプロイスクリプトを呼び、GHCR からダイジェスト指定でイメージを取得して入れ替える
 - 監視・ログ基盤はフェーズ1.5で足すもので、MVP では未実装。MVP の監視は systemd タイマーによるバックアップ・ディスク/TLS チェックと、外部の死活チェックでまかなう
 
 ## バージョンの固定と更新
