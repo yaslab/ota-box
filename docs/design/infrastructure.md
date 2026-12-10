@@ -28,12 +28,14 @@ flowchart LR
         subgraph compose["Docker Compose"]
             caddy["Caddy<br/>80、443（443/udp 含む）<br/>Docker の公開ポート（ufw を通らない）"]
             api["APIサーバー<br/>8080（ホストに非公開）"]
+            subgraph phase15["フェーズ1.5（未実装）"]
+                monitoring["監視・ログ基盤<br/>Vector、VictoriaLogs / Metrics、Grafana"]
+            end
             caddy -->|"reverse_proxy<br/>api:8080"| api
         end
         db[("SQLite<br/>data/db/")]
         builds[("ビルド保存<br/>data/builds/")]
         timers["systemd タイマー<br/>バックアップ、チェック、再起動確認"]
-        monitoring["監視・ログ基盤<br/>Vector、VictoriaLogs / Metrics、Grafana<br/>（フェーズ1.5・未実装）"]
         api --> db
         api --> builds
         caddy -.->|"認可済みファイルの送出<br/>読み取り専用"| builds
@@ -56,14 +58,13 @@ flowchart LR
     ci_upload -->|"HTTPS 443<br/>アップロード"| caddy
     local -->|"SSH 22<br/>Ansible"| ufw
     ghcr -.->|"イメージを pull<br/>ダイジェスト指定"| deploy
-    caddy <-->|"証明書の注文 / ドメイン検証<br/>（HTTP 80、TLS 443）"| acme
+    caddy <-->|"注文 / ドメイン検証<br/>HTTP 80、TLS 443"| acme
     health -->|"GET /healthz<br/>HTTPS 443"| caddy
     deploy -->|"デプロイ失敗の通知<br/>ota-box-notify（msmtp）"| smtp
     api -->|"招待メールとログイン通知メール"| smtp
     timers -->|"失敗・異常の通知（msmtp）"| smtp
     timers -->|"restic"| s3
     timers -.->|"バックアップ完了 ping<br/>BACKUP_PING_URL"| backup_ping
-    compose -.-> monitoring
 ```
 
 - 外から届くのは Caddy（80、443）と SSH（22）だけ。Caddy の 80、443 は Docker の公開ポートで ufw を通らないため、Compose では Caddy 以外のポートをホストに公開しない。ufw は受信を既定で拒否し、ホスト宛てでは SSH 22 のみを通す（80、443/tcp の許可ルールは Docker の公開ポートには効かない）。APIサーバーの 8080 はホストに公開せず、Caddy 経由でのみ届く
