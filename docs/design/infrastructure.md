@@ -2,6 +2,75 @@
 
 仕様書（`docs/spec.md` セクション4、10）の要件を実現するための詳細を書く。バージョンの固定と更新、ホストの構成とデプロイ、OpenAPI 定義の検査、Swift のコードの整形、Web UI のスモークテスト、開発環境（Dev Container）、大きなファイルの受け取りと送出、SQLite の設定、バックアップ、MVP の最小限の監視、構造化ログを書く。
 
+## インフラ構成図
+
+```mermaid
+flowchart LR
+    subgraph users["利用者"]
+        tester["テスター<br/>iOS / Android / Desktop"]
+        admin["管理者"]
+        ci_upload["CI（ビルドのアップロード）"]
+    end
+
+    subgraph github["GitHub"]
+        repo["リポジトリ<br/>yaslab/ota-box"]
+        actions["GitHub Actions<br/>テスト・イメージビルド"]
+        ghcr["GHCR<br/>ghcr.io/yaslab/ota-box-api"]
+        repo --> actions -->|"イメージを push"| ghcr
+    end
+
+    local["手元の実行環境<br/>Ansible（使い捨てコンテナ）"]
+
+    subgraph vps["VPS（Debian 13、x86_64）"]
+        ufw["ufw<br/>受信は既定で拒否<br/>ホスト宛ては SSH 22 のみ"]
+        sshd["sshd"]
+        deploy["デプロイスクリプト<br/>/usr/local/sbin/ota-box-deploy"]
+        subgraph compose["Docker Compose"]
+            caddy["Caddy<br/>80、443（443/udp 含む）<br/>Docker の公開ポート（ufw を通らない）"]
+            api["APIサーバー<br/>8080（ホストに非公開）"]
+            subgraph phase15["フェーズ1.5（未実装）"]
+                monitoring["監視・ログ基盤<br/>Vector、VictoriaLogs / Metrics、Grafana"]
+            end
+            caddy -->|"reverse_proxy<br/>api:8080"| api
+        end
+        db[("SQLite<br/>data/db/")]
+        builds[("ビルド保存<br/>data/builds/")]
+        timers["systemd タイマー<br/>バックアップ、チェック、再起動確認"]
+        api --> db
+        api --> builds
+        caddy -.->|"認可済みファイルの送出<br/>読み取り専用"| builds
+        ufw --> sshd -->|"Ansible（deploy.yml）が実行"| deploy
+        deploy -->|"docker compose up -d"| compose
+        timers -.->|"バックアップ対象（スナップショット）"| db
+        timers -.->|"バックアップ対象"| builds
+    end
+
+    subgraph external["外部サービス"]
+        acme["ACME<br/>証明書の発行・更新"]
+        health["外部死活チェック"]
+        smtp["SMTPリレー"]
+        s3["S3互換オブジェクトストレージ<br/>restic バックアップ先"]
+        backup_ping["バックアップ死活監視<br/>完了通知 URL"]
+    end
+
+    tester -->|"HTTPS 443<br/>HTTP 80（HTTPS へのリダイレクト）"| caddy
+    admin -->|"HTTPS 443<br/>HTTP 80（HTTPS へのリダイレクト）"| caddy
+    ci_upload -->|"HTTPS 443<br/>アップロード"| caddy
+    local -->|"SSH 22<br/>Ansible"| ufw
+    ghcr -.->|"イメージを pull<br/>ダイジェスト指定"| deploy
+    caddy <-->|"注文 / ドメイン検証<br/>HTTP 80、TLS 443"| acme
+    health -->|"GET /healthz<br/>HTTPS 443"| caddy
+    deploy -->|"デプロイ失敗の通知<br/>ota-box-notify（msmtp）"| smtp
+    api -->|"招待メールとログイン通知メール"| smtp
+    timers -->|"失敗・異常の通知（msmtp）"| smtp
+    timers -->|"restic"| s3
+    timers -.->|"バックアップ完了 ping<br/>BACKUP_PING_URL"| backup_ping
+```
+
+- 外から届くのは Caddy（80、443）と SSH（22）だけ。Caddy の 80、443 は Docker の公開ポートで ufw を通らないため、Compose では Caddy 以外のポートをホストに公開しない。ufw は受信を既定で拒否し、ホスト宛てでは SSH 22 のみを通す（80、443/tcp の許可ルールは Docker の公開ポートには効かない）。APIサーバーの 8080 はホストに公開せず、Caddy 経由でのみ届く
+- デプロイは手元から Ansible（`deploy.yml`）で SSH 経由に VPS 上のデプロイスクリプトを呼び、GHCR からダイジェスト指定でイメージを取得して入れ替える
+- 監視・ログ基盤はフェーズ1.5で足すもので、MVP では未実装。MVP の監視は systemd タイマーによるバックアップ・ディスク/TLS チェックと、外部の死活チェックでまかなう
+
 ## バージョンの固定と更新
 
 実行環境と言語・ライブラリの選択は ADR-0008 で決めた（x86_64、Debian 13、Swift 6.4、Hummingbird の最新のメジャーバージョン、sqlite-nio）。具体的なバージョンはドキュメントに書かず、次の場所で固定する。ドキュメントに書くと、更新のたびに実際とずれるため。
