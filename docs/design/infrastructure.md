@@ -22,7 +22,7 @@ flowchart LR
     local["手元の実行環境<br/>Ansible（使い捨てコンテナ）"]
 
     subgraph vps["VPS（Debian 13、x86_64）"]
-        ufw["ufw<br/>SSH 22 を守る"]
+        ufw["ufw<br/>受信は既定で拒否<br/>ホスト宛ては SSH 22 のみ"]
         sshd["sshd"]
         deploy["デプロイスクリプト<br/>/usr/local/sbin/ota-box-deploy"]
         subgraph compose["Docker Compose"]
@@ -43,31 +43,32 @@ flowchart LR
     end
 
     subgraph external["外部サービス"]
+        acme["ACME<br/>証明書の発行・更新"]
+        health["外部死活チェック"]
         smtp["SMTPリレー"]
         s3["S3互換オブジェクトストレージ<br/>restic バックアップ先"]
-        health["外部死活チェック"]
         backup_ping["バックアップ死活監視<br/>完了通知 URL"]
-        acme["ACME<br/>証明書の発行・更新"]
     end
 
     monitoring["監視・ログ基盤<br/>Vector、VictoriaLogs / Metrics、Grafana<br/>（フェーズ1.5・未実装）"]
 
-    tester -->|"HTTPS 443<br/>HTTP 80（リダイレクト・ACME）"| caddy
-    admin -->|"HTTPS 443<br/>HTTP 80（リダイレクト・ACME）"| caddy
+    tester -->|"HTTPS 443<br/>HTTP 80（HTTPS へのリダイレクト）"| caddy
+    admin -->|"HTTPS 443<br/>HTTP 80（HTTPS へのリダイレクト）"| caddy
     ci_upload -->|"HTTPS 443<br/>アップロード"| caddy
     local -->|"SSH 22<br/>Ansible"| ufw
     ghcr -.->|"イメージを pull<br/>ダイジェスト指定"| deploy
+    caddy -->|"証明書の注文"| acme
+    acme -->|"ドメイン検証<br/>HTTP 80 / TLS 443"| caddy
+    health -->|"GET /healthz<br/>HTTPS 443"| caddy
     api -->|"招待メールとログイン通知メール"| smtp
-    timers -->|"restic"| s3
     timers -->|"失敗・異常の通知（msmtp）"| smtp
     deploy -->|"デプロイ失敗の通知<br/>ota-box-notify（msmtp）"| smtp
-    health -->|"GET /healthz<br/>HTTPS 443"| caddy
+    timers -->|"restic"| s3
     timers -.->|"バックアップ完了 ping<br/>BACKUP_PING_URL"| backup_ping
-    caddy -->|"証明書の取得・更新"| acme
     compose -.-> monitoring
 ```
 
-- 外から届くのは Caddy（80、443）と SSH（22）だけ。Caddy の 80、443 は Docker の公開ポートで ufw を通らないため、Compose では Caddy 以外のポートをホストに公開しない。ufw が守るのは SSH 22。APIサーバーの 8080 はホストに公開せず、Caddy 経由でのみ届く
+- 外から届くのは Caddy（80、443）と SSH（22）だけ。Caddy の 80、443 は Docker の公開ポートで ufw を通らないため、Compose では Caddy 以外のポートをホストに公開しない。ufw は受信を既定で拒否し、ホスト宛てでは SSH 22 のみを通す（80、443/tcp の許可ルールは Docker の公開ポートには効かない）。APIサーバーの 8080 はホストに公開せず、Caddy 経由でのみ届く
 - デプロイは手元から Ansible（`deploy.yml`）で SSH 経由に VPS 上のデプロイスクリプトを呼び、GHCR からダイジェスト指定でイメージを取得して入れ替える
 - 監視・ログ基盤はフェーズ1.5で足すもので、MVP では未実装。MVP の監視は systemd タイマーによるバックアップ・ディスク/TLS チェックと、外部の死活チェックでまかなう
 
