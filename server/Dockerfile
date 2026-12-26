@@ -1,7 +1,7 @@
 # Build stage: pinned by digest for a reproducible compiler. This stage is
 # not shipped, so it does not need security patches; updates arrive as
 # Dependabot PRs that bump the digest.
-FROM docker.io/library/swift:6.4-trixie@sha256:c19ad401b9d3c02fa92251dde56db48af06be2fcb91336eb3a5547f18d8130f1 AS build
+FROM docker.io/library/swift:6.4-trixie@sha256:3c0599b4618b541167e27ac00aa9ad3de38e5354d272d8f32db130606ec31064 AS build
 WORKDIR /build
 COPY . .
 # The standard library is linked statically so the runtime image needs no
