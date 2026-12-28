@@ -5,7 +5,7 @@
 # Dependabot is configured to bump the Swift image in both Dockerfiles
 # in a single pull request (see .github/dependabot.yml); the CI check
 # is the safety net if that does not happen.
-FROM docker.io/library/swift:6.4-trixie@sha256:c19ad401b9d3c02fa92251dde56db48af06be2fcb91336eb3a5547f18d8130f1
+FROM docker.io/library/swift:6.4-trixie@sha256:3c0599b4618b541167e27ac00aa9ad3de38e5354d272d8f32db130606ec31064
 
 # Tools that CI also uses but that are not in the Swift image:
 # shellcheck and sqlite3 for the shell script tests. git and Node.js
